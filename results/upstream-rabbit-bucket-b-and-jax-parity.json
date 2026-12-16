@@ -1,0 +1,237 @@
+{
+  "schema": "verified_hep.upstream_rabbit_bucket_b_and_jax_parity.v1",
+  "timestamp_utc": "2026-12-16T03:07:45.721056+00:00",
+  "upstream_rabbit_sha": "cc42af608d3bc76c75577c41a3d4070c9771b828",
+  "summary": {
+    "total": 28,
+    "passed": 28,
+    "failed": 0,
+    "wall_clock_seconds": 245.51
+  },
+  "results": [
+    {
+      "test_file": "test_mcstat_continuous_m.py",
+      "passed": true,
+      "max_abs_diff": 2.6323906610059566e-08,
+      "max_rel_diff": 1.436253149744715e-08,
+      "elapsed_s": 45.6694,
+      "detail": "dx=1.44e-08 dnll=1.24e-14 dhess=2.63e-08 pd=True"
+    },
+    {
+      "test_file": "test_mcstat_fit.py",
+      "passed": true,
+      "max_abs_diff": 6.2781929099919864e-09,
+      "max_rel_diff": 6.2781929099919864e-09,
+      "elapsed_s": 7.8492,
+      "detail": "hessfree_vs_dense=9.99e-16 far_warmstart_dx=6.28e-09"
+    },
+    {
+      "test_file": "test_mcstat_fold_protections.py",
+      "passed": true,
+      "max_abs_diff": 2.220446049250313e-16,
+      "max_rel_diff": 2.220446049250313e-16,
+      "elapsed_s": 6.9945,
+      "detail": "taper+tanh JAX & Rust vs TF max_diff=2.22e-16"
+    },
+    {
+      "test_file": "test_mcstat_kfold.py",
+      "passed": true,
+      "max_abs_diff": 5.7184564639101154e-08,
+      "max_rel_diff": 1.8757931097290736e-08,
+      "elapsed_s": 13.9005,
+      "detail": "4-fold: dx=1.88e-08 dnll=2.55e-13 dhess=5.72e-08"
+    },
+    {
+      "test_file": "test_mcstat_outputs.py",
+      "passed": true,
+      "max_abs_diff": 5.551115123125783e-17,
+      "max_rel_diff": 5.551115123125783e-17,
+      "elapsed_s": 0.1101,
+      "detail": "weighted_chi2_sf_diff=0.00e+00 sandwich_quad_closure=5.55e-17"
+    },
+    {
+      "test_file": "test_bbstat_dynamic.py",
+      "passed": true,
+      "max_abs_diff": 2.1471713296250527e-13,
+      "max_rel_diff": 1.0828552481950711e-13,
+      "elapsed_s": 43.0909,
+      "detail": "gamma:1.42e-14 normal-multiplicative:1.62e-14 normal-additive:2.15e-13"
+    },
+    {
+      "test_file": "test_bbstat_toy_widths.py",
+      "passed": true,
+      "max_abs_diff": 0.0,
+      "max_rel_diff": 0.0,
+      "elapsed_s": 0.5944,
+      "detail": "all 3 BB-stat types _constraint_width max_diff=0.00e+00"
+    },
+    {
+      "test_file": "test_bbstat_toys_masked.py",
+      "passed": true,
+      "max_abs_diff": 0.0,
+      "max_rel_diff": 0.0,
+      "elapsed_s": 0.19,
+      "detail": "masked entries drift=0.00e+00"
+    },
+    {
+      "test_file": "test_beta_variations.py",
+      "passed": true,
+      "max_abs_diff": 3.410605131648481e-13,
+      "max_rel_diff": 3.7479177270862437e-16,
+      "elapsed_s": 51.5021,
+      "detail": "reco+masked_gen full expected_yield diff=3.41e-13 (rel=3.75e-16)"
+    },
+    {
+      "test_file": "test_residuals_zero_centres.py",
+      "passed": true,
+      "max_abs_diff": 1.6853185513809876e-13,
+      "max_rel_diff": 1.6853185513809876e-13,
+      "elapsed_s": 2.5443,
+      "detail": "zero_centre beta_diff=1.69e-13 lbeta_diff=9.95e-14 var_b0_finite=True"
+    },
+    {
+      "test_file": "test_toy_randomization.py",
+      "passed": true,
+      "max_abs_diff": 0.1685510398047131,
+      "max_rel_diff": 0.1685510398047131,
+      "elapsed_s": 2.7118,
+      "detail": "max off-diagonal toy correlation across 12 bins (N=400) = 0.1686"
+    },
+    {
+      "test_file": "test_trust_constr.py",
+      "passed": true,
+      "max_abs_diff": 2.637889906509372e-13,
+      "max_rel_diff": 1.0419292232331035e-13,
+      "elapsed_s": 8.5317,
+      "detail": "binding sig<=0.9: x_jx=[ 0.899999 -0.292874] x_ref=[ 0.899999 -0.292874] dx=8.88e-16"
+    },
+    {
+      "test_file": "test_trust_constr_warmstart.py",
+      "passed": true,
+      "max_abs_diff": 0.0,
+      "max_rel_diff": 0.0,
+      "elapsed_s": 0.0072,
+      "detail": "slack_override=True centred_barrier_diff=0.00e+00"
+    },
+    {
+      "test_file": "test_constraints_postfit.py",
+      "passed": true,
+      "max_abs_diff": 0.0,
+      "max_rel_diff": 0.0,
+      "elapsed_s": 0.0039,
+      "detail": "cov_held=0.00e+00 edm_rel=0.00e+00 release_dnll=0.00e+00"
+    },
+    {
+      "test_file": "test_face_held_impacts.py",
+      "passed": true,
+      "max_abs_diff": 2.7755575615628914e-17,
+      "max_rel_diff": 2.7755575615628914e-17,
+      "elapsed_s": 0.0032,
+      "detail": "curved-face traditional impact diff=2.78e-17"
+    },
+    {
+      "test_file": "test_saturated_blinding.py",
+      "passed": true,
+      "max_abs_diff": 0.0,
+      "max_rel_diff": 0.0,
+      "elapsed_s": 15.0359,
+      "detail": "ran_blinded=True warm_nll_diff=0.00e+00 dev=1.637536"
+    },
+    {
+      "test_file": "test_saturated_composite.py",
+      "passed": true,
+      "max_abs_diff": 0.0,
+      "max_rel_diff": 0.0,
+      "elapsed_s": 0.0754,
+      "detail": "npoi=1 npou=4 compute_diff=0.00e+00"
+    },
+    {
+      "test_file": "test_saturated_snapshot_path.py",
+      "passed": true,
+      "max_abs_diff": 0.0,
+      "max_rel_diff": 0.0,
+      "elapsed_s": 0.0004,
+      "detail": "p2=/tmp/foo/fit_proj_A_B.hdf5 p3=/tmp/foo/fit_proj_C.hdf5"
+    },
+    {
+      "test_file": "test_chi2_fit_response.py",
+      "passed": true,
+      "max_abs_diff": 1.1102230246251565e-16,
+      "max_rel_diff": 1.1102230246251565e-16,
+      "elapsed_s": 8.0766,
+      "detail": "ndf=9 (expected 9); 0-syst chi2=0.284273 vs 2*nll=0.284273 (d=1.11e-16)"
+    },
+    {
+      "test_file": "test_chi2_rank.py",
+      "passed": true,
+      "max_abs_diff": 8.881784197001252e-16,
+      "max_rel_diff": 1.7421604029549442e-16,
+      "elapsed_s": 0.001,
+      "detail": "rank=4 (ref 4) chi2_diff=8.88e-16"
+    },
+    {
+      "test_file": "test_chi2_singular.py",
+      "passed": true,
+      "max_abs_diff": 0.0,
+      "max_rel_diff": 0.0,
+      "elapsed_s": 0.0007,
+      "detail": "dup_ndf=3 chi2_diff=0.00e+00 nan_rejected=True"
+    },
+    {
+      "test_file": "test_limit_auxiliaries.py",
+      "passed": true,
+      "max_abs_diff": 1.1102230246251565e-16,
+      "max_rel_diff": 1.1102230246251565e-16,
+      "elapsed_s": 3.9782,
+      "detail": "muhat=1.500000 (1.5) sigma=0.707107 (0.707107) blinded_refused=True"
+    },
+    {
+      "test_file": "test_limit_curvature.py",
+      "passed": true,
+      "max_abs_diff": 0.0,
+      "max_rel_diff": 0.0,
+      "elapsed_s": 0.0021,
+      "detail": "flat direction message: Non-positive or numerically singular Hessian curvature in a combination of floating p"
+    },
+    {
+      "test_file": "test_datacard_converter.py",
+      "passed": true,
+      "max_abs_diff": 0.0,
+      "max_rel_diff": 0.0,
+      "elapsed_s": 2.3093,
+      "detail": "obs_diff=0.00e+00 norm_diff=0.00e+00 unmatched_raised=True"
+    },
+    {
+      "test_file": "test_auxiliary.py",
+      "passed": true,
+      "max_abs_diff": 0.0,
+      "max_rel_diff": 0.0,
+      "elapsed_s": 0.0208,
+      "detail": "cross-read with upstream rabbit.auxiliary diff=0.00e+00 dup_guard=True"
+    },
+    {
+      "test_file": "test_param_model_initial_params.py",
+      "passed": true,
+      "max_abs_diff": 0.0,
+      "max_rel_diff": 0.0,
+      "elapsed_s": 0.8459,
+      "detail": "xparamdefault_diff=0.00e+00 compute_diff=0.00e+00"
+    },
+    {
+      "test_file": "test_axis_model_cell_order.py",
+      "passed": true,
+      "max_abs_diff": 0.0,
+      "max_rel_diff": 0.0,
+      "elapsed_s": 0.7055,
+      "detail": "names_exact=True jx_vs_tf=0.00e+00 order_invariance=0.00e+00"
+    },
+    {
+      "test_file": "jax_3way_triangle_and_vmap_jit",
+      "passed": true,
+      "max_abs_diff": 2.696370904331502e-11,
+      "max_rel_diff": 2.696370904331502e-11,
+      "elapsed_s": 30.7405,
+      "detail": "sparse+BBfull+ext+JIT: JAX_vs_TF=4.24e-13 JAX_vs_Verus=2.70e-11 vmap_batched=0.00e+00"
+    }
+  ]
+}

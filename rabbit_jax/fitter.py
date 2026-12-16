@@ -1,0 +1,1234 @@
+"""Verus-Verified FP64 JAX Profile-Likelihood Fitter (`JaxFitter`) — 1:1 replacement for `WMass/rabbit`.
+
+ZERO TensorFlow dependency (`jax_enable_x64=True`).
+Core statistical, morphing, Barlow-Beeston, constraint, and impact formulas are
+generated directly from the Verus-verified SSA IR (`verus/` -> `_verified_kernels.py`).
+"""
+
+from __future__ import annotations
+
+import logging
+import math
+from types import SimpleNamespace
+from typing import Any, Callable, Optional, Sequence
+
+import jax
+
+jax.config.update("jax_enable_x64", True)
+
+import jax.numpy as jnp
+import numpy as np
+import scipy.optimize
+from scipy.stats import norm as scipy_norm
+
+from . import _verified_kernels as _vk
+from .bbstat import JaxBinByBinStat
+from .constraints import (
+    Constraint,
+    face_held_covariance,
+    face_held_impacts,
+    solve_trust_constr,
+    validate_minimizer_method,
+)
+from .diagnostics import (
+    JaxBlinding,
+    check_limit_covariance,
+    check_profile_unblinded,
+    chi2_fit_response,
+    chi2_pseudo_inverse,
+    compute_fit_response_terms_jax,
+    compute_gaussian_limit,
+    compute_likelihood_limit,
+    saturated_snapshot_path,
+)
+from .io_and_aux import (
+    JaxFitInputData,
+    SparseTensorData,
+    build_jax_external_terms,
+    compute_external_nll,
+)
+from .mcstat import (
+    build_mcstat_M,
+    check_pd_convergence,
+    compute_mcstat_bb_compensator,
+    continuous_m_penalty,
+    kfold_jackknife_nll,
+    mcstat_split_meat,
+    minimize_with_mcstat_warmstart,
+    opt_out_low_kstat_fold_templates,
+    sandwich_covariance,
+    share_noisy_fold_templates,
+)
+from .param_models import (
+    CompositeParamModel,
+    JaxParamModel,
+    SaturatedProjectModel,
+    load_model,
+    load_models,
+)
+
+logger = logging.getLogger(__name__)
+
+
+def _default_options(**overrides: Any) -> SimpleNamespace:
+    defaults = dict(
+        earlyStopping=-1,
+        noBinByBinStat=False,
+        binByBinStatMode="lite",
+        binByBinStatType="automatic",
+        binByBinStatDynamic=False,
+        minBBKstat=0.0,
+        covarianceFit=False,
+        chisqFit=False,
+        chisqVariance=None,
+        diagnostics=False,
+        minimizerMethod="trust-exact",
+        prefitUnconstrainedNuisanceUncertainty=0.0,
+        freezeParameters=[],
+        setConstraintMinimum=[],
+        unblind=[],
+        blindingGroup=[],
+        allowNegativeParam=True,
+        precondition=False,
+        preconditionBlocks="none",
+        jitCompile=True,
+        nDevices=1,
+        mcStatDebias="none",
+        mcStatFoldBound=None,
+        mcStatFoldBoundMode="taper",
+        mcStatFoldMinKstat=0.0,
+        mcStatFoldMaxDeviation=0.0,
+        constraints=[],
+        expectSignal=None,
+        globalImpactsFromJVP=True,
+        activeTol=1e-6,
+    )
+    defaults.update(overrides)
+    return SimpleNamespace(**defaults)
+
+
+def _rabbit_half_mthetaalpha(theta: jax.Array, symmetric: bool) -> jax.Array:
+    """Exact 1:1 `WMass/rabbit` C^2 `RabbitHalf` hinge (Verus-verified kernel)."""
+    if symmetric:
+        return theta
+    return _vk.rabbit_half_mthetaalpha(theta)
+
+
+class JaxFitter:
+    """Pure-JAX FP64 1:1 equivalent of `rabbit.fitter.Fitter` (zero TensorFlow)."""
+
+    def __init__(
+        self,
+        indata: JaxFitInputData,
+        param_model: JaxParamModel,
+        options: Optional[Any] = None,
+        *,
+        do_blinding: bool = False,
+        constraints: Optional[Sequence[Constraint]] = None,
+        regularizer: Optional[Callable[[jax.Array], jax.Array]] = None,
+    ) -> None:
+        self.indata = indata
+        self.param_model = param_model
+        self.options = _default_options() if options is None else options
+        self.dtype = jnp.float64
+        self.regularizer = regularizer
+        self.constraints: list[Constraint] = list(constraints or [])
+
+        # Validate likelihood flags matching upstream WMass/rabbit
+        self.chisqFit = bool(getattr(self.options, "chisqFit", False))
+        self.covarianceFit = bool(getattr(self.options, "covarianceFit", False))
+        self.chisqVariance = getattr(self.options, "chisqVariance", None)
+        if self.chisqVariance is not None and not self.chisqFit:
+            raise ValueError(
+                f"--chisqVariance {self.chisqVariance} only applies to --chisqFit: "
+                "--covarianceFit takes the data covariance of the input, and the "
+                "Poisson likelihood has no variance to choose."
+            )
+        if self.chisqFit and self.covarianceFit:
+            raise ValueError("Cannot specify both --chisqFit and --covarianceFit.")
+        if self.covarianceFit and getattr(indata, "data_cov_inv", None) is None:
+            raise RuntimeError(
+                "--covarianceFit needs a data covariance in the input tensor; "
+                "use --chisqFit for uncorrelated data variances."
+            )
+
+        # Parameter layout: [param_model.params (npoi + npou) | indata.systs (nsyst)]
+        self.npoi = int(param_model.npoi)
+        self.npou = int(param_model.npou)
+        self.nparams = int(param_model.nparams)
+        self.nsyst = int(indata.nsyst)
+        self.npar = self.nparams + self.nsyst
+
+        pm_names = [
+            p.decode("utf-8") if isinstance(p, bytes) else str(p)
+            for p in getattr(param_model, "params", [])
+        ]
+        syst_names = [
+            s.decode("utf-8") if isinstance(s, bytes) else str(s)
+            for s in getattr(indata, "systs", [])
+        ]
+        self.parms = np.array(pm_names + syst_names, dtype=object)
+        self._parm_to_idx = {nm: i for i, nm in enumerate(self.parms)}
+
+        # Constraint weights cw over [ParamModel params | systs]
+        cw_pm = np.zeros(self.nparams, dtype=np.float64)
+        prior_sigmas = getattr(param_model, "prior_sigmas", None)
+        if prior_sigmas is not None:
+            ps = np.asarray(prior_sigmas, dtype=np.float64).ravel()
+            for i in range(min(self.nparams, ps.size)):
+                if np.isfinite(ps[i]) and ps[i] > 0.0:
+                    cw_pm[i] = 1.0 / (ps[i] * ps[i])
+        cw_syst = np.asarray(indata.constraintweights, dtype=np.float64).ravel()
+        if cw_syst.size != self.nsyst:
+            cw_syst = np.ones(self.nsyst, dtype=np.float64)
+        self.cw_np = np.concatenate([cw_pm, cw_syst])
+        self.cw = jnp.asarray(self.cw_np, dtype=self.dtype)
+
+        # Defaults x0default, x, x0, frozen mask
+        xparam_def = np.asarray(param_model.xparamdefault, dtype=np.float64).ravel()
+        if xparam_def.size != self.nparams:
+            xparam_def = np.ones(self.nparams, dtype=np.float64)
+        self.x0default_np = np.concatenate([xparam_def, np.zeros(self.nsyst, dtype=np.float64)])
+        self.x = self.x0default_np.copy()
+        self.x0 = self.x0default_np.copy()
+        self.frozen_params: list[str] = []
+        self.frozen_mask = np.zeros(self.npar, dtype=bool)
+        self.cov = np.zeros((self.npar, self.npar), dtype=np.float64)
+        self.minimizer_result: Any = None
+        self.status: int = 0
+        self.edmval: float = 0.0
+
+        # Allow negative POI transform (positivity squaring when False)
+        self.allowNegativeParam = bool(getattr(param_model, "allowNegativeParam", True))
+
+        # Blinding collaborator
+        self.blinding = JaxBlinding(
+            indata,
+            param_model,
+            enabled=bool(do_blinding),
+            unblind=getattr(self.options, "unblind", ()),
+            blinding_group=getattr(self.options, "blindingGroup", ()),
+        )
+        if do_blinding:
+            self.blinding.arm()
+
+        # Observations & variances
+        self.nbins = int(indata.nbins)
+        self.nbinsfull = int(getattr(indata, "nbinsfull", self.nbins))
+        self.nobs_np = np.asarray(indata.data_obs, dtype=np.float64).ravel()[: self.nbins]
+        self.varnobs_np: Optional[np.ndarray] = None
+        if getattr(indata, "data_var", None) is not None:
+            self.varnobs_np = np.asarray(indata.data_var, dtype=np.float64).ravel()[: self.nbins]
+        self.data_cov_inv_j: Optional[jax.Array] = (
+            jnp.asarray(indata.data_cov_inv, dtype=self.dtype)
+            if getattr(indata, "data_cov_inv", None) is not None
+            else None
+        )
+
+        # MC nominal variance per bin (for --chisqVariance mc)
+        sumw2_np = np.asarray(indata.sumw2, dtype=np.float64)
+        self.mc_variance_np = np.sum(sumw2_np[: self.nbins], axis=-1)
+
+        # Bin-by-bin statistical treatment
+        self.bbstat = JaxBinByBinStat(
+            indata,
+            self.options,
+            chisq_fit=self.chisqFit,
+            covariance_fit=self.covarianceFit,
+            data_cov_inv=self.data_cov_inv_j,
+        )
+
+        # Prepare dense or sparse norm/logk arrays in JAX
+        self.sparse = isinstance(indata.norm, SparseTensorData)
+        if self.sparse:
+            self._norm_sp: SparseTensorData = indata.norm
+            self._norm_vals = jnp.asarray(self._norm_sp.values, dtype=self.dtype)
+            self._norm_rows = jnp.asarray(self._norm_sp.indices[:, 0], dtype=jnp.int32)
+            self._norm_cols = jnp.asarray(self._norm_sp.indices[:, 1], dtype=jnp.int32)
+            self._norm_dense_np = self._norm_sp.to_dense()
+            self._norm_dense_j = jnp.asarray(self._norm_dense_np, dtype=self.dtype)
+        else:
+            self._norm_dense_np = np.asarray(indata.norm, dtype=np.float64)
+            self._norm_dense_j = jnp.asarray(self._norm_dense_np, dtype=self.dtype)
+
+        self.symmetric_tensor = bool(getattr(indata, "symmetric_tensor", False))
+        self.systematic_type = str(getattr(indata, "systematic_type", "log_normal"))
+        self.nproc = int(self._norm_dense_np.shape[1])
+
+        # Prepare logk (dense or sparse)
+        self._has_logk = self.nsyst > 0 and getattr(indata, "logk", None) is not None
+        if self._has_logk:
+            if isinstance(indata.logk, SparseTensorData):
+                lk_sp: SparseTensorData = indata.logk
+                self._logk_is_sparse = True
+                if lk_sp.values.size > 0:
+                    self._lk_rows = jnp.asarray(lk_sp.indices[:, 0], dtype=jnp.int32)
+                    self._lk_cols = jnp.asarray(lk_sp.indices[:, 1], dtype=jnp.int32)
+                    self._lk_vals = jnp.asarray(lk_sp.values, dtype=self.dtype)
+                else:
+                    self._lk_rows = jnp.zeros((0,), dtype=jnp.int32)
+                    self._lk_cols = jnp.zeros((0,), dtype=jnp.int32)
+                    self._lk_vals = jnp.zeros((0,), dtype=self.dtype)
+                self._lk_nrows = int(lk_sp.dense_shape[0])
+            else:
+                self._logk_is_sparse = False
+                lk_np = np.asarray(indata.logk, dtype=np.float64)
+                if not self.symmetric_tensor and lk_np.ndim == 4:
+                    # Shape (nbinsfull, nproc, 2, nsyst) -> (nbinsfull, nproc, 2*nsyst)
+                    lk_flat = np.concatenate([lk_np[:, :, 0, :], lk_np[:, :, 1, :]], axis=-1)
+                    self._logk_dense_j = jnp.asarray(lk_flat, dtype=self.dtype)
+                else:
+                    self._logk_dense_j = jnp.asarray(lk_np, dtype=self.dtype)
+                # Pre-reshaped 2D matrices for fast BLAS DGEMV/DGEMM inside JIT/JVP/vmap
+                k_dim = int(self._logk_dense_j.shape[-1])
+                self._logk_obs_2d_j = self._logk_dense_j[: self.nbins].reshape((self.nbins * self.nproc, k_dim))
+                self._logk_full_2d_j = self._logk_dense_j.reshape((self.nbinsfull * self.nproc, k_dim))
+        else:
+            self._logk_is_sparse = False
+            self._logk_dense_j = None
+            self._logk_obs_2d_j = None
+            self._logk_full_2d_j = None
+
+        # External likelihood terms & MC-stat debiasing setup
+        self.mcStatDebias = str(getattr(self.options, "mcStatDebias", "none"))
+        raw_ext = list(getattr(indata, "external_terms", []) or [])
+        filtered_ext = []
+        self._mcstat_terms_raw = []
+        for t in raw_ext:
+            is_mc = bool(t.get("mcstat_variance") is not None) or str(t.get("name", "")).startswith("mcstat")
+            if is_mc:
+                self._mcstat_terms_raw.append(t)
+                if self.mcStatDebias == "continuousM":
+                    filtered_ext.append(t)
+            else:
+                filtered_ext.append(t)
+        self.external_terms = build_jax_external_terms(filtered_ext, self.parms, dtype=self.dtype)
+
+        # K-fold debiasing tensors (if present and active)
+        self._norm_folds_j: Optional[jax.Array] = None
+        self._logk_folds_j: Optional[jax.Array] = None
+        self._n_folds: Optional[int] = None
+        if self.mcStatDebias == "kfold" and getattr(indata, "norm_folds", None) is not None:
+            nf_np = np.asarray(indata.norm_folds, dtype=np.float64)
+            self._n_folds = int(nf_np.shape[0])
+            min_ks = float(getattr(self.options, "mcStatFoldMinKstat", 0.0) or 0.0)
+            max_dev = float(getattr(self.options, "mcStatFoldMaxDeviation", 0.0) or 0.0)
+            lk_f_np = (
+                np.asarray(indata.logk_folds, dtype=np.float64)
+                if getattr(indata, "logk_folds", None) is not None
+                else None
+            )
+            if min_ks > 0.0 and getattr(indata, "sumw2_folds", None) is not None:
+                opt_out = opt_out_low_kstat_fold_templates(
+                    self._norm_dense_np[: self.nbins],
+                    np.asarray(indata.sumw, dtype=np.float64)[: self.nbins],
+                    sumw2_np[: self.nbins],
+                    nf_np[:, : self.nbins],
+                    np.asarray(indata.sumw2_folds, dtype=np.float64)[:, : self.nbins],
+                    logk=None,
+                    logk_folds=lk_f_np,
+                    min_kstat=min_ks,
+                    systematic_type=self.systematic_type,
+                )
+                nf_np = opt_out["norm_folds"]
+                lk_f_np = opt_out.get("logk_folds", lk_f_np)
+            if max_dev > 0.0 and lk_f_np is not None and not self._logk_is_sparse and self._logk_dense_j is not None:
+                shared = share_noisy_fold_templates(
+                    self._norm_dense_np[: self.nbins],
+                    nf_np[:, : self.nbins],
+                    np.asarray(self._logk_dense_j)[: self.nbins],
+                    lk_f_np,
+                    max_dev=max_dev,
+                    systematic_type=self.systematic_type,
+                )
+                lk_f_np = shared["logk_folds"]
+            self._norm_folds_j = jnp.asarray(nf_np, dtype=self.dtype)
+            self._logk_folds_j = (
+                jnp.asarray(lk_f_np, dtype=self.dtype) if lk_f_np is not None else None
+            )
+
+        # Initialize observation state
+        self._nobs_j = jnp.asarray(self.nobs_np, dtype=self.dtype)
+        self._lognobs_j = jnp.log(jnp.where(self._nobs_j > 0.0, self._nobs_j, 1.0))
+        self._varnobs_j: Optional[jax.Array] = None
+        self._init_varnobs()
+
+        # Apply initial freezeParameters from options
+        for fp in getattr(self.options, "freezeParameters", []) or []:
+            self.freeze_params(fp)
+
+        # Compile JAX JIT kernels
+        self._build_jit_kernels()
+
+    def _init_varnobs(self) -> None:
+        if not self.chisqFit:
+            self._varnobs_j = None
+            return
+        if self.chisqVariance == "mc":
+            v = self.mc_variance_np
+        elif self.varnobs_np is not None:
+            v = self.varnobs_np
+        else:
+            v = self.nobs_np
+        if not np.all(np.isfinite(v) & (v > 0.0)):
+            raise ValueError("--chisqFit requires strictly positive finite per-bin variances.")
+        self._varnobs_j = jnp.asarray(v, dtype=self.dtype)
+
+    # --- State & Parameter Helpers -----------------------------------------
+
+    def defaultassign(self) -> None:
+        self.xdefaultassign()
+        self.bbstat.beta0_default_assign()
+        self.bbstat.beta_default_assign()
+
+    def xdefaultassign(self) -> None:
+        self.x = self.x0default_np.copy()
+        self.x0 = self.x0default_np.copy()
+
+    def set_nobs(
+        self, nobs: Any, varnobs: Optional[Any] = None
+    ) -> None:
+        n_arr = np.asarray(nobs, dtype=np.float64).ravel()[: self.nbins]
+        self.nobs_np = n_arr
+        self._nobs_j = jnp.asarray(n_arr, dtype=self.dtype)
+        self._lognobs_j = jnp.log(jnp.where(self._nobs_j > 0.0, self._nobs_j, 1.0))
+        if varnobs is not None:
+            v_arr = np.asarray(varnobs, dtype=np.float64).ravel()[: self.nbins]
+            if self.chisqFit and not np.all(np.isfinite(v_arr) & (v_arr > 0.0)):
+                raise ValueError("--chisqFit requires strictly positive finite data variances.")
+            self.varnobs_np = v_arr
+            self._varnobs_j = jnp.asarray(v_arr, dtype=self.dtype)
+        elif self.chisqFit:
+            self._init_varnobs()
+
+    def freeze_params(self, name_or_names: str | Sequence[str]) -> None:
+        names = [name_or_names] if isinstance(name_or_names, (str, bytes)) else list(name_or_names)
+        for nm in names:
+            s = nm.decode("utf-8") if isinstance(nm, bytes) else str(nm)
+            if s not in self._parm_to_idx:
+                raise KeyError(f"Unknown parameter to freeze: {s!r}")
+            idx = self._parm_to_idx[s]
+            self.frozen_mask[idx] = True
+            if s not in self.frozen_params:
+                self.frozen_params.append(s)
+
+    def unfreeze_params(self, name_or_names: str | Sequence[str]) -> None:
+        names = [name_or_names] if isinstance(name_or_names, (str, bytes)) else list(name_or_names)
+        for nm in names:
+            s = nm.decode("utf-8") if isinstance(nm, bytes) else str(nm)
+            if s in self._parm_to_idx:
+                self.frozen_mask[self._parm_to_idx[s]] = False
+            if s in self.frozen_params:
+                self.frozen_params.remove(s)
+
+    @property
+    def nfreeparms(self) -> int:
+        return int(np.count_nonzero((self.cw_np == 0.0) & (~self.frozen_mask)))
+
+    @property
+    def ndfsat(self) -> int:
+        return int(self.nbins - self.nfreeparms)
+
+    # --- Core Pure-JAX Physics Model & Likelihood --------------------------
+
+    def _to_physical_x(self, x: jax.Array) -> jax.Array:
+        """Apply additive blinding offsets (POIs + NOIs) and positivity squaring."""
+        if self.blinding.enabled:
+            x_poi = self.blinding.apply_poi(x[: self.npoi])
+            x_mid = x[self.npoi : self.nparams]
+            x_th = self.blinding.apply_theta(x[self.nparams :])
+            x_phys = jnp.concatenate([x_poi, x_mid, x_th], axis=0)
+        else:
+            x_phys = x
+        if (not self.allowNegativeParam) and self.npoi > 0:
+            poi_sq = jnp.square(x_phys[: self.npoi])
+            x_phys = jnp.concatenate([poi_sq, x_phys[self.npoi :]], axis=0)
+        return x_phys
+
+    def _expected_norm_jax(self, x: jax.Array, full: bool = False) -> jax.Array:
+        """Per-(bin, process) expected yields before Barlow-Beeston profiling."""
+        x_phys = self._to_physical_x(x)
+        x_pm = x_phys[: self.nparams]
+        theta = x_phys[self.nparams :]
+
+        nb = self.nbinsfull if full else self.nbins
+        rnorm = self.param_model.compute(x_pm, full=full)
+        if rnorm.shape[0] == 1 and nb > 1:
+            rnorm = jnp.broadcast_to(rnorm, (nb, self.nproc))
+        else:
+            rnorm = rnorm[:nb]
+
+        if not self._has_logk:
+            return self._norm_dense_j[:nb] * rnorm
+
+        mta = _rabbit_half_mthetaalpha(theta, self.symmetric_tensor)
+
+        if self._logk_is_sparse:
+            # Sparse CSR/COO matmul over norm non-zero entries (Verus-verified kernel)
+            nnz_norm = int(self._norm_vals.shape[0])
+            if self.systematic_type == "normal":
+                return _vk.expected_norm_sparse_normal(
+                    self._norm_vals,
+                    self._norm_rows,
+                    self._norm_cols,
+                    self._lk_vals,
+                    self._lk_rows,
+                    self._lk_cols,
+                    mta,
+                    rnorm,
+                    nnz_norm,
+                    self.nbinsfull,
+                    self.nproc,
+                    nb,
+                )
+            return _vk.expected_norm_sparse_log_normal(
+                self._norm_vals,
+                self._norm_rows,
+                self._norm_cols,
+                self._lk_vals,
+                self._lk_rows,
+                self._lk_cols,
+                mta,
+                rnorm,
+                nnz_norm,
+                self.nbinsfull,
+                self.nproc,
+                nb,
+            )
+
+        assert self._logk_dense_j is not None
+        lk_2d = self._logk_full_2d_j if full else self._logk_obs_2d_j
+        assert lk_2d is not None
+        if self.systematic_type == "normal":
+            return _vk.expected_norm_dense_normal(
+                self._norm_dense_j, lk_2d, mta, rnorm, nb, self.nproc
+            )
+        return _vk.expected_norm_dense_log_normal(
+            self._norm_dense_j, lk_2d, mta, rnorm, nb, self.nproc
+        )
+
+    def expected_yield(
+        self, x: Optional[Any] = None, *, profile: bool = True, full: bool = False
+    ) -> jax.Array:
+        xv = jnp.asarray(self.x if x is None else x, dtype=self.dtype)
+        norm = self._expected_norm_jax(xv, full=full)
+        nexp = jnp.sum(norm, axis=-1)
+        if self.bbstat.enabled:
+            nexp, _, _ = self.bbstat.profile_and_apply(
+                nexp,
+                norm,
+                self._nobs_j,
+                self._varnobs_j,
+                self._lognobs_j,
+                profile=profile,
+                full=full,
+            )
+        return nexp
+
+    def _compute_nll_jax(
+        self,
+        x: jax.Array,
+        nobs: jax.Array,
+        lognobs: jax.Array,
+        varnobs: Optional[jax.Array],
+        x0: jax.Array,
+        beta0: Optional[jax.Array],
+        profile: bool = True,
+        full_nll: bool = False,
+        use_kfold: bool = True,
+    ) -> jax.Array:
+        # K-fold jackknife debiasing path when active
+        if use_kfold and self.mcStatDebias == "kfold" and self._norm_folds_j is not None:
+            x_phys = self._to_physical_x(x)
+            lk_full = (
+                self._logk_dense_j[: self.nbins]
+                if self._logk_dense_j is not None
+                else jnp.zeros((self.nbins, self.nproc, 0), dtype=self.dtype)
+            )
+            lk_f = (
+                self._logk_folds_j[:, : self.nbins]
+                if self._logk_folds_j is not None
+                else None
+            )
+
+            def _param_to_rnorm_theta(xv: jax.Array) -> tuple[jax.Array, jax.Array]:
+                xp = self._to_physical_x(xv)
+                rn = self.param_model.compute(xp[: self.nparams], full=False)
+                if rn.shape[0] == 1 and self.nbins > 1:
+                    rn = jnp.broadcast_to(rn, (self.nbins, self.nproc))
+                return rn[: self.nbins], xp[self.nparams :]
+
+            fb_val = getattr(self.options, "mcStatFoldBound", 0.0)
+            fb_form = str(
+                getattr(
+                    self.options,
+                    "mcStatFoldBoundForm",
+                    getattr(self.options, "mcStatFoldBoundMode", "taper"),
+                )
+                or "taper"
+            )
+            data_nll = kfold_jackknife_nll(
+                x,
+                _param_to_rnorm_theta,
+                nobs,
+                self._norm_dense_j[: self.nbins],
+                self._norm_folds_j[:, : self.nbins],
+                lk_full,
+                logk_folds=lk_f,
+                sumw=jnp.asarray(self.indata.sumw, dtype=self.dtype)[: self.nbins],
+                sumw2=jnp.asarray(self.indata.sumw2, dtype=self.dtype)[: self.nbins],
+                chisq=self.chisqFit,
+                varnobs=varnobs,
+                bbstat=self.bbstat.enabled,
+                bbstat_type=self.bbstat.binByBinStatType,
+                bbstat_dynamic=bool(getattr(self.bbstat, "dynamic", False)),
+                symmetric=self.symmetric_tensor,
+                systematic_type=self.systematic_type,
+                fold_bound=0.0 if fb_val is None else float(fb_val),
+                fold_bound_form=fb_form,
+                debiased=True,
+            )
+            lc = _vk.gaussian_constraint_nll(x_phys, x0, self.cw)
+            ext = compute_external_nll(self.external_terms, x_phys, dtype=self.dtype, full_nll=full_nll)
+            total = data_nll + lc + (ext if ext is not None else 0.0)
+            if self.regularizer is not None:
+                total = total + self.regularizer(x_phys)
+            return total
+
+        # Standard path (Poisson / Chi2 / Covariance + full/lite/dynamic BB-stat)
+        x_phys = self._to_physical_x(x)
+        norm = self._expected_norm_jax(x, full=False)
+        nexp = jnp.sum(norm, axis=-1)
+
+        lbeta_val = jnp.asarray(0.0, dtype=self.dtype)
+        if self.bbstat.enabled:
+            nexp, norm, beta = self.bbstat.profile_and_apply(
+                nexp,
+                norm,
+                nobs,
+                varnobs,
+                lognobs,
+                profile=profile,
+                full=False,
+                beta0=beta0,
+            )
+            if beta is not None:
+                lbeta_val = self.bbstat.lbeta(beta, full_nll=full_nll, beta0=beta0)
+
+        if self.covarianceFit:
+            assert self.data_cov_inv_j is not None
+            data_nll = _vk.covariance_nll(nexp, nobs, self.data_cov_inv_j)
+        elif self.chisqFit:
+            assert varnobs is not None
+            data_nll = _vk.chisq_nll(nexp, nobs, varnobs)
+        else:
+            # Cancellation-free Baker-Cousins saturated Poisson NLL / 2 (Verus-verified kernel)
+            data_nll = _vk.poisson_saturated_nll(nexp, nobs)
+
+        # Gaussian constraint term on [ParamModel priors | systs] (Verus-verified kernels)
+        lc = _vk.gaussian_constraint_nll(x_phys, x0, self.cw)
+        if full_nll:
+            lc = lc + _vk.gaussian_constraint_full_offset(self.cw)
+
+        ext = compute_external_nll(self.external_terms, x_phys, dtype=self.dtype, full_nll=full_nll)
+        total = data_nll + lbeta_val + lc + (ext if ext is not None else 0.0)
+        if self.regularizer is not None:
+            total = total + self.regularizer(x_phys)
+        return total
+
+    def _build_jit_kernels(self) -> None:
+        """Build `jax.jit`-compiled loss, grad, exact forward-over-reverse HVP, Hessian, and `vmap` batched API."""
+        use_jit = bool(getattr(self.options, "jitCompile", True))
+        wrap = jax.jit if use_jit else (lambda fn: fn)
+
+        def _obj(x, nobs, lognobs, varnobs, x0, beta0):
+            return self._compute_nll_jax(x, nobs, lognobs, varnobs, x0, beta0, profile=True, full_nll=False)
+
+        def _val_grad(x, nobs, lognobs, varnobs, x0, beta0):
+            return jax.value_and_grad(_obj, argnums=0)(x, nobs, lognobs, varnobs, x0, beta0)
+
+        def _hessp_only(x, p, nobs, lognobs, varnobs, x0, beta0):
+            _, hv = jax.jvp(lambda z: jax.grad(_obj, argnums=0)(z, nobs, lognobs, varnobs, x0, beta0), (x,), (p,))
+            return hv
+
+        def _val_grad_hessp(x, p, nobs, lognobs, varnobs, x0, beta0):
+            val, grad = _val_grad(x, nobs, lognobs, varnobs, x0, beta0)
+            hv = _hessp_only(x, p, nobs, lognobs, varnobs, x0, beta0)
+            return val, grad, hv
+
+        def _val_grad_hess(x, nobs, lognobs, varnobs, x0, beta0):
+            val, grad = _val_grad(x, nobs, lognobs, varnobs, x0, beta0)
+            hess = jax.jacfwd(jax.grad(_obj, argnums=0), argnums=0)(x, nobs, lognobs, varnobs, x0, beta0)
+            return val, grad, hess
+
+        self._jit_val = wrap(_obj)
+        self._jit_val_grad = wrap(_val_grad)
+        self._jit_val_grad_hessp = wrap(_val_grad_hessp)
+        self._jit_hessp_chunk = wrap(
+            jax.vmap(_hessp_only, in_axes=(None, 0, None, None, None, None, None))
+        )
+        self._jit_val_grad_hess = wrap(_val_grad_hess)
+
+        # Batched API via jax.vmap over trailing/leading batch axis (1:1 with test_batched_api / test_batched_nll)
+        self._jit_val_batched = wrap(jax.vmap(_obj, in_axes=(0, None, None, None, None, None)))
+        self._jit_val_grad_batched = wrap(jax.vmap(_val_grad, in_axes=(0, None, None, None, None, None)))
+        self._jit_val_grad_hessp_batched = wrap(
+            jax.vmap(_val_grad_hessp, in_axes=(0, 0, None, None, None, None, None))
+        )
+        self._jit_val_grad_hess_batched = wrap(
+            jax.vmap(_val_grad_hess, in_axes=(0, None, None, None, None, None))
+        )
+
+    def _current_args(self) -> tuple[jax.Array, jax.Array, Optional[jax.Array], jax.Array, Optional[jax.Array]]:
+        beta0 = self.bbstat.beta0 if self.bbstat.enabled else None
+        return self._nobs_j, self._lognobs_j, self._varnobs_j, jnp.asarray(self.x0, dtype=self.dtype), beta0
+
+    def reduced_nll(self, x: Optional[Any] = None) -> float:
+        xv = jnp.asarray(self.x if x is None else x, dtype=self.dtype)
+        return float(self._jit_val(xv, *self._current_args()))
+
+    def loss_val(self, x: Optional[Any] = None) -> float:
+        return self.reduced_nll(x)
+
+    def loss_val_grad(self, x: Optional[Any] = None) -> tuple[float, np.ndarray]:
+        xv = jnp.asarray(self.x if x is None else x, dtype=self.dtype)
+        v, g = self._jit_val_grad(xv, *self._current_args())
+        g_np = np.asarray(g, dtype=np.float64).copy()
+        g_np[self.frozen_mask] = 0.0
+        return float(v), g_np
+
+    def loss_val_grad_hessp(self, p: Any, x: Optional[Any] = None) -> tuple[float, np.ndarray, np.ndarray]:
+        xv = jnp.asarray(self.x if x is None else x, dtype=self.dtype)
+        p_np = np.asarray(p, dtype=np.float64).ravel().copy()
+        p_np[self.frozen_mask] = 0.0
+        v, g, hv = self._jit_val_grad_hessp(xv, jnp.asarray(p_np, dtype=self.dtype), *self._current_args())
+        g_np = np.asarray(g, dtype=np.float64).copy()
+        hv_np = np.asarray(hv, dtype=np.float64).copy()
+        g_np[self.frozen_mask] = 0.0
+        hv_np[self.frozen_mask] = 0.0
+        return float(v), g_np, hv_np
+
+    def loss_val_grad_hess(self, x: Optional[Any] = None) -> tuple[float, np.ndarray, np.ndarray]:
+        xv = jnp.asarray(self.x if x is None else x, dtype=self.dtype)
+        args = self._current_args()
+        if self.npar <= 32:
+            v, g, h = self._jit_val_grad_hess(xv, *args)
+            g_np = np.asarray(g, dtype=np.float64).copy()
+            h_np = np.asarray(h, dtype=np.float64).copy()
+        else:
+            # Chunked exact forward-over-reverse HVP avoids multi-GB XLA unrolling on 300-2000+ systs
+            v, g = self._jit_val_grad(xv, *args)
+            g_np = np.asarray(g, dtype=np.float64).copy()
+            active = np.where(~self.frozen_mask)[0]
+            h_np = np.zeros((self.npar, self.npar), dtype=np.float64)
+            chunk = 16
+            eye_buf = np.zeros((chunk, self.npar), dtype=np.float64)
+            for start in range(0, active.size, chunk):
+                sl = active[start : start + chunk]
+                eye_buf.fill(0.0)
+                for row_i, col_i in enumerate(sl):
+                    eye_buf[row_i, col_i] = 1.0
+                hv_block = np.asarray(
+                    self._jit_hessp_chunk(xv, jnp.asarray(eye_buf, dtype=self.dtype), *args),
+                    dtype=np.float64,
+                )
+                h_np[sl, :] = hv_block[: sl.size, :]
+            h_np = 0.5 * (h_np + h_np.T)
+        g_np[self.frozen_mask] = 0.0
+        h_np[self.frozen_mask, :] = 0.0
+        h_np[:, self.frozen_mask] = 0.0
+        return float(v), g_np, h_np
+
+    # --- Batched JAX vmap API (1:1 replacement for TF batched_api / batched_nll) ---
+
+    def loss_val_batched(self, x_batch: np.ndarray) -> np.ndarray:
+        xb = jnp.asarray(x_batch, dtype=self.dtype)
+        return np.asarray(self._jit_val_batched(xb, *self._current_args()), dtype=np.float64)
+
+    def loss_val_grad_batched(self, x_batch: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        xb = jnp.asarray(x_batch, dtype=self.dtype)
+        v, g = self._jit_val_grad_batched(xb, *self._current_args())
+        g_np = np.asarray(g, dtype=np.float64).copy()
+        g_np[:, self.frozen_mask] = 0.0
+        return np.asarray(v, dtype=np.float64), g_np
+
+    def loss_val_grad_hessp_batched(
+        self, x_batch: np.ndarray, p_batch: np.ndarray
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        xb = jnp.asarray(x_batch, dtype=self.dtype)
+        pb = np.asarray(p_batch, dtype=np.float64).copy()
+        pb[:, self.frozen_mask] = 0.0
+        v, g, hv = self._jit_val_grad_hessp_batched(xb, jnp.asarray(pb, dtype=self.dtype), *self._current_args())
+        g_np = np.asarray(g, dtype=np.float64).copy()
+        hv_np = np.asarray(hv, dtype=np.float64).copy()
+        g_np[:, self.frozen_mask] = 0.0
+        hv_np[:, self.frozen_mask] = 0.0
+        return np.asarray(v, dtype=np.float64), g_np, hv_np
+
+    def hessians_batched(self, x_batch: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        xb = jnp.asarray(x_batch, dtype=self.dtype)
+        v, g, h = self._jit_val_grad_hess_batched(xb, *self._current_args())
+        g_np = np.asarray(g, dtype=np.float64).copy()
+        h_np = np.asarray(h, dtype=np.float64).copy()
+        g_np[:, self.frozen_mask] = 0.0
+        h_np[:, self.frozen_mask, :] = 0.0
+        h_np[:, :, self.frozen_mask] = 0.0
+        return np.asarray(v, dtype=np.float64), g_np, h_np
+
+    # --- Minimization (Unconstrained & Hard-Constrained) -------------------
+
+    def _compute_cov_and_edm(self) -> tuple[float, np.ndarray]:
+        _, g, h = self.loss_val_grad_hess()
+        active = np.where(~self.frozen_mask)[0]
+        cov = np.zeros((self.npar, self.npar), dtype=np.float64)
+        edm = 0.0
+        if active.size > 0:
+            h_act = 0.5 * (h[np.ix_(active, active)] + h[np.ix_(active, active)].T)
+            try:
+                cov_act = np.linalg.inv(h_act)
+            except np.linalg.LinAlgError:
+                cov_act = np.linalg.pinv(h_act)
+            cov[np.ix_(active, active)] = cov_act
+            g_act = g[active]
+            edm = float(0.5 * (g_act @ cov_act @ g_act))
+        self.cov = cov
+        self.edmval = edm
+        return edm, cov
+
+    def minimize(self, method: Optional[str] = None, maxiter: int = 500) -> Any:
+        m = str(method or getattr(self.options, "minimizerMethod", "trust-exact"))
+        active = np.where(~self.frozen_mask)[0]
+
+        if self.constraints:
+            validate_minimizer_method(m, bool(self.constraints))
+            cur_args = self._current_args()
+            res = solve_trust_constr(
+                loss_fn=lambda xv: self._compute_nll_jax(xv, *cur_args),
+                x0=self.x.copy(),
+                constraints=self.constraints,
+                method=m,
+                floating_mask=~self.frozen_mask,
+                to_physical=self._to_physical_x,
+                parms=[p.decode("utf-8") if isinstance(p, bytes) else str(p) for p in self.parms],
+                gtol=float(getattr(self.options, "minimizerGtol", 1e-10) or 1e-10),
+                xtol=float(getattr(self.options, "minimizerXtol", 1e-10) or 1e-10),
+                barrier_tol=float(getattr(self.options, "minimizerBarrierTol", 1e-10) or 1e-10),
+                maxiter=int(getattr(self.options, "minimizerMaxiter", maxiter) or maxiter),
+            )
+            self.x = np.asarray(res["x"], dtype=np.float64).copy()
+            pf = res.get("postfit")
+            if isinstance(pf, dict) and pf.get("cov_held") is not None:
+                self.cov = np.asarray(pf["cov_held"], dtype=np.float64).copy()
+                self.edmval = float(pf.get("edm_tangent", 0.0) or 0.0)
+            self.minimizer_result = res
+            self.status = 0 if res.get("success", False) else 1
+            return res
+
+        if active.size == 0:
+            self.cov = np.zeros((self.npar, self.npar), dtype=np.float64)
+            self.edmval = 0.0
+            self.status = 0
+            return SimpleNamespace(x=self.x.copy(), success=True, fun=self.reduced_nll())
+
+        x_base = self.x.copy()
+
+        def _expand(z: np.ndarray) -> np.ndarray:
+            full = x_base.copy()
+            full[active] = z
+            return full
+
+        def _fun_and_grad(z: np.ndarray) -> tuple[float, np.ndarray]:
+            val, g = self.loss_val_grad(_expand(z))
+            return val, g[active]
+
+        def _hess(z: np.ndarray) -> np.ndarray:
+            _, _, h = self.loss_val_grad_hess(_expand(z))
+            ha = h[np.ix_(active, active)]
+            return 0.5 * (ha + ha.T)
+
+        def _hessp(z: np.ndarray, p: np.ndarray) -> np.ndarray:
+            p_full = np.zeros(self.npar, dtype=np.float64)
+            p_full[active] = p
+            _, _, hv = self.loss_val_grad_hessp(p_full, _expand(z))
+            return hv[active]
+
+        scipy_method = "trust-exact" if m in ("trust-exact", "tf-trust-exact") else m
+        z0 = x_base[active].copy()
+        if scipy_method in ("trust-exact", "dogleg", "trust-ncg"):
+            res = scipy.optimize.minimize(
+                _fun_and_grad,
+                z0,
+                method=scipy_method,
+                jac=True,
+                hess=_hess,
+                options={"gtol": 1e-10, "maxiter": maxiter},
+            )
+        elif scipy_method == "trust-krylov":
+            res = scipy.optimize.minimize(
+                _fun_and_grad,
+                z0,
+                method="trust-krylov",
+                jac=True,
+                hessp=_hessp,
+                options={"gtol": 1e-10, "maxiter": maxiter},
+            )
+        else:
+            res = scipy.optimize.minimize(
+                _fun_and_grad,
+                z0,
+                method="BFGS",
+                jac=True,
+                options={"gtol": 1e-10, "maxiter": maxiter},
+            )
+
+        self.x = _expand(np.asarray(res.x, dtype=np.float64))
+        self.minimizer_result = res
+        edm, _ = self._compute_cov_and_edm()
+        grad_norm = float(np.linalg.norm(res.jac))
+        self.status = 0 if (res.success or (np.isfinite(edm) and abs(edm) < 1e-5) or grad_norm < 1e-6) else 1
+        return res
+
+    # --- Post-fit Diagnostics: Significance, Limits, Scans, Impacts, Chi2 --
+
+    def profiled_nll_at_poi(self, param: str, value: float, mapping: Any = None) -> float:
+        idx = self._parm_to_idx[param]
+        saved_x = self.x.copy()
+        saved_frozen = self.frozen_mask.copy()
+        saved_fnames = list(self.frozen_params)
+        saved_cov = self.cov.copy()
+        saved_res = self.minimizer_result
+        try:
+            self.x[idx] = float(value)
+            self.freeze_params(param)
+            self.minimize()
+            return self.reduced_nll()
+        finally:
+            self.x = saved_x
+            self.frozen_mask = saved_frozen
+            self.frozen_params = saved_fnames
+            self.cov = saved_cov
+            self.minimizer_result = saved_res
+
+    def significance(self, param: str) -> dict[str, float]:
+        if param not in self._parm_to_idx:
+            raise ValueError(f"significance: unknown parameter {param!r}")
+        idx = self._parm_to_idx[param]
+        if idx >= self.npoi:
+            raise ValueError(f"significance: {param} is not a POI")
+        if self.frozen_mask[idx]:
+            raise ValueError(f"significance: {param} is frozen in this fit")
+        check_profile_unblinded(self.blinding, param_index=idx)
+
+        mu_hat = float(self.x[idx])
+        if not self.allowNegativeParam:
+            mu_hat = mu_hat * mu_hat
+        if mu_hat <= 0.0:
+            return {"q0": 0.0, "Z": 0.0, "p0": 0.5, "poi_hat": mu_hat}
+
+        nll_min = self.reduced_nll()
+        nll_0 = self.profiled_nll_at_poi(param, 0.0)
+        q0 = max(2.0 * (nll_0 - nll_min), 0.0)
+        z0 = math.sqrt(q0)
+        p0 = float(scipy_norm.sf(z0))
+        return {"q0": q0, "Z": z0, "p0": p0, "poi_hat": mu_hat}
+
+    def nll_scan(
+        self, param: str, scan_range: float = 2.0, n_points: int = 7
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        idx = self._parm_to_idx[param]
+        x_hat = float(self.x[idx])
+        sigma = math.sqrt(max(float(self.cov[idx, idx]), 1e-12))
+        grid = np.linspace(x_hat - scan_range * sigma, x_hat + scan_range * sigma, int(n_points))
+        nlls = np.empty(grid.size, dtype=np.float64)
+        edms = np.empty(grid.size, dtype=np.float64)
+        saved_x = self.x.copy()
+        saved_frozen = self.frozen_mask.copy()
+        saved_fnames = list(self.frozen_params)
+        saved_cov = self.cov.copy()
+        try:
+            self.freeze_params(param)
+            for k, gv in enumerate(grid):
+                self.x = saved_x.copy()
+                self.x[idx] = float(gv)
+                self.minimize()
+                nlls[k] = self.reduced_nll()
+                edms[k] = self.edmval
+        finally:
+            self.x = saved_x
+            self.frozen_mask = saved_frozen
+            self.frozen_params = saved_fnames
+            self.cov = saved_cov
+        d2nll = 2.0 * (nlls - float(np.min(nlls)))
+        return grid, d2nll, edms
+
+    def global_impacts_parms(self) -> tuple[np.ndarray, np.ndarray]:
+        """Exact likelihood-based global impacts (JVP/AD wrt x0 and beta0 + data-stat remainder clamping)."""
+        # Targets: POIs + NOIs
+        noi_global = [self.nparams + int(i) for i in getattr(self.indata, "noiidxs", [])]
+        targets = list(range(self.npoi)) + noi_global
+        n_t = len(targets)
+        n_groups = len(getattr(self.indata, "systgroups", []))
+        if n_t == 0:
+            return np.zeros((0, self.nsyst), dtype=np.float64), np.zeros((0, n_groups + 2), dtype=np.float64)
+
+        x_j = jnp.asarray(self.x, dtype=self.dtype)
+        nobs_j, lognobs_j, varnobs_j, x0_j, beta0_j = self._current_args()
+
+        # d^2 L / (dx dx0) = -diag(cw)
+        cov_t = self.cov[targets, :]  # (n_t, npar)
+        # Per-syst x0 impact: C[t, nparams + s] * sqrt(max(cw[nparams + s], 0)) (Verus-verified kernel)
+        cw_s = self.cw_np[self.nparams :]
+        imp_syst = np.asarray(
+            _vk.global_impacts_x0(
+                jnp.asarray(cov_t[:, self.nparams :], dtype=self.dtype),
+                jnp.asarray(cw_s, dtype=self.dtype),
+            ),
+            dtype=np.float64,
+        )
+
+        # Grouped impacts: [syst groups | stat | binByBinStat]
+        grouped = np.zeros((n_t, n_groups + 2), dtype=np.float64)
+        sgroup_idxs = getattr(self.indata, "systgroupidxs", [])
+        for g_idx, members in enumerate(sgroup_idxs):
+            if len(members) > 0:
+                grouped[:, g_idx] = np.sqrt(np.sum(imp_syst[:, members] ** 2, axis=1))
+
+        # Bin-by-bin stat global impact via exact JAX Jacobian d(grad_x)/d(beta0)
+        var_bb = np.zeros(n_t, dtype=np.float64)
+        if self.bbstat.enabled and beta0_j is not None:
+            def _grad_wrt_x(b0):
+                return jax.grad(
+                    lambda xv: self._compute_nll_jax(xv, nobs_j, lognobs_j, varnobs_j, x0_j, b0, True, False)
+                )(x_j)
+
+            jac_b0 = np.asarray(jax.jacrev(_grad_wrt_x)(beta0_j), dtype=np.float64)
+            jac_b0 = jac_b0.reshape((self.npar, -1))
+            var_b0 = np.asarray(self.bbstat.residuals_beta0_variance(beta0_j), dtype=np.float64).ravel()
+            dx_db0 = -cov_t @ jac_b0  # (n_t, n_beta)
+            var_bb = np.sum((dx_db0 ** 2) * var_b0[None, :], axis=1)
+        grouped[:, n_groups + 1] = np.sqrt(np.maximum(var_bb, 0.0))
+
+        # Data stat remainder (clamped >= 0, Verus-verified kernel)
+        var_tot = np.array([self.cov[t, t] for t in targets], dtype=np.float64)
+        grouped[:, n_groups] = np.asarray(
+            _vk.global_impacts_data_stat_rem(
+                jnp.asarray(var_tot, dtype=self.dtype),
+                jnp.asarray(cov_t, dtype=self.dtype),
+                jnp.asarray(self.cw_np, dtype=self.dtype),
+                jnp.asarray(var_bb, dtype=self.dtype),
+            ),
+            dtype=np.float64,
+        )
+        return imp_syst, grouped
+
+    def chi2_mapping_response(
+        self,
+        mapping_fn: Optional[Callable[[jax.Array], jax.Array]] = None,
+        *,
+        ndf_reduction: int = 0,
+        rtol: float = 1e-10,
+    ) -> dict[str, Any]:
+        """Compute postfit mapping chi2 via exact JAX fit-response scores & rank-reduced pseudo-inverse."""
+        if mapping_fn is None:
+            mapping_fn = lambda xv: self.expected_yield(xv, profile=True, full=False)
+
+        x_j = jnp.asarray(self.x, dtype=self.dtype)
+        nobs_j, lognobs_j, varnobs_j, x0_j, beta0_j = self._current_args()
+
+        def _res_fn(xv, nobs_v):
+            return mapping_fn(xv) - nobs_v
+
+        def _nll_fn(xv, nobs_v, x0_v):
+            ln_v = jnp.log(jnp.where(nobs_v > 0.0, nobs_v, 1.0))
+            return self._compute_nll_jax(xv, nobs_v, ln_v, varnobs_j, x0_v, beta0_j, True, False)
+
+        terms = compute_fit_response_terms_jax(_res_fn, _nll_fn, x_j, nobs_j, x0_j)
+        var_n = (
+            np.asarray(varnobs_j, dtype=np.float64)
+            if varnobs_j is not None
+            else np.maximum(self.nobs_np, 0.0)
+        )
+        var_x0 = np.where(self.cw_np > 0.0, 1.0 / np.where(self.cw_np > 0.0, self.cw_np, 1.0), 0.0)
+        return chi2_fit_response(
+            res=terms["res"],
+            res_n=terms["res_n"],
+            score_n=terms["score_n"],
+            var_n=None if self.covarianceFit else var_n,
+            data_cov_inv=np.asarray(self.data_cov_inv_j, dtype=np.float64) if self.covarianceFit else None,
+            score_x0=terms["score_x0"],
+            var_x0=var_x0,
+            floating_mask=~self.frozen_mask,
+            ndf_reduction=ndf_reduction,
+            rtol=rtol,
+        )
+
+    def run_projected_saturated_fit(
+        self,
+        output_indices: Sequence[int] | dict[str, Sequence[int]],
+        n_groups: int,
+        *,
+        mapping_tag: str = "projected",
+        parent_snapshot_path: Optional[str] = None,
+    ) -> dict[str, Any]:
+        """Run blinded projected saturated composite fit warm-started at the main fit's physical minimum."""
+        if isinstance(output_indices, dict):
+            idx_map = output_indices
+        else:
+            first_ch = next(iter(self.indata.channel_info.keys()), "ch0")
+            idx_map = {first_ch: np.asarray(output_indices, dtype=np.int64)}
+        sat_model = SaturatedProjectModel(self.indata, self.indata.channel_info, idx_map)
+        comp_model = CompositeParamModel([self.param_model, sat_model])
+        sat_fitter = JaxFitter(
+            self.indata,
+            comp_model,
+            self.options,
+            do_blinding=self.blinding.enabled,
+            constraints=self.constraints,
+            regularizer=self.regularizer,
+        )
+        sat_fitter.set_nobs(self.nobs_np, self.varnobs_np)
+        # Warm-start at main fit's stored coordinates (preserving blinding!) + sat scales = 1.0
+        n_orig = self.nparams
+        n_sat = sat_model.nparams
+        sat_fitter.x[:n_orig] = self.x[:n_orig]
+        sat_fitter.x[n_orig : n_orig + n_sat] = 1.0  # sqrt(1.0) = 1.0 identity!
+        sat_fitter.x[n_orig + n_sat :] = self.x[n_orig:]
+        sat_fitter.x0[:n_orig] = self.x0[:n_orig]
+        sat_fitter.x0[n_orig + n_sat :] = self.x0[n_orig:]
+
+        nll_main = self.reduced_nll()
+        nll_warm = sat_fitter.reduced_nll()
+        sat_fitter.minimize()
+        nll_sat = sat_fitter.reduced_nll()
+        deviance = max(2.0 * (nll_main - nll_sat), 0.0)
+        return {
+            "fitter": sat_fitter,
+            "nll_main": nll_main,
+            "nll_warm": nll_warm,
+            "nll_sat": nll_sat,
+            "deviance": deviance,
+            "snapshot_path": saturated_snapshot_path(parent_snapshot_path, mapping_tag),
+            "ran_blinded": bool(sat_fitter.blinding.enabled),
+        }
+
+    def toyassign(
+        self,
+        rng: Optional[np.random.Generator] = None,
+        *,
+        randomize_parameters: bool = False,
+        bayesian: bool = False,
+    ) -> None:
+        """Draw independent pseudodata + constraint centres (matching `test_toy_randomization.py`)."""
+        gen = np.random.default_rng() if rng is None else rng
+        nexp = np.asarray(self.expected_yield(profile=False, full=False), dtype=np.float64)
+        if self.chisqFit:
+            var = self.mc_variance_np if self.chisqVariance == "mc" else (
+                self.varnobs_np if self.varnobs_np is not None else np.maximum(nexp, 0.0)
+            )
+            toy_obs = gen.normal(loc=nexp, scale=np.sqrt(np.maximum(var, 0.0)))
+            self.set_nobs(toy_obs, var)
+        else:
+            toy_obs = gen.poisson(np.maximum(nexp, 0.0)).astype(np.float64)
+            self.set_nobs(toy_obs)
+
+        # Independent normal draws per constrained nuisance centre x0
+        x0_new = self.x.copy()
+        con = self.cw_np > 0.0
+        std_x0 = np.where(con, 1.0 / np.sqrt(np.where(con, self.cw_np, 1.0)), 0.0)
+        x0_new = x0_new + gen.normal(0.0, 1.0, size=self.npar) * std_x0
+        self.x0 = x0_new
+
+        if randomize_parameters:
+            x_start = self.x.copy()
+            x_start[con] = x_start[con] + gen.normal(0.0, 1.0, size=int(np.count_nonzero(con))) * std_x0[con]
+            self.x = x_start
+            self.bbstat.randomize_postfit(gen)
+        elif bayesian:
+            self.bbstat.randomize_bayes(gen)
+        else:
+            self.bbstat.randomize_frequentist(gen)
+
+
+def make_fitter(
+    indata: JaxFitInputData,
+    param_model: JaxParamModel,
+    options: Optional[Any] = None,
+    *,
+    do_blinding: bool = False,
+    constraints: Optional[Sequence[Constraint]] = None,
+    regularizer: Optional[Callable[[jax.Array], jax.Array]] = None,
+) -> JaxFitter:
+    return JaxFitter(
+        indata,
+        param_model,
+        options,
+        do_blinding=do_blinding,
+        constraints=constraints,
+        regularizer=regularizer,
+    )
+
+
+def run_jax_fit(
+    h5_path: str,
+    *,
+    param_model: str | Sequence[str] = "Mu",
+    asimov: bool = False,
+    bbstat: str = "lite",
+    bbstat_type: str = "gamma",
+    bbstat_dynamic: bool = False,
+    likelihood: str = "poisson",
+    chisq_variance: Optional[str] = None,
+    blind: bool = False,
+    mcstat_debias: str = "none",
+    minimizer: str = "trust-exact",
+) -> dict[str, Any]:
+    """High-level single-call entry point for fitting a rabbit HDF5 workspace."""
+    indata = JaxFitInputData(h5_path)
+    if isinstance(param_model, str):
+        pm_tokens = param_model.strip().split()
+        if len(pm_tokens) == 1:
+            key = pm_tokens[0].lower()
+            spec = ["Mu"] if key == "mu" else (["Ones"] if key == "ones" else pm_tokens)
+        else:
+            spec = pm_tokens
+    else:
+        spec = list(param_model)
+
+    pm = load_models([spec], indata, allowNegativeParam=True)
+    like_l = str(likelihood).lower()
+    opts = _default_options(
+        noBinByBinStat=(str(bbstat).lower() == "none"),
+        binByBinStatMode="lite" if str(bbstat).lower() == "none" else str(bbstat).lower(),
+        binByBinStatType=str(bbstat_type),
+        binByBinStatDynamic=bool(bbstat_dynamic),
+        chisqFit=(like_l == "chi2"),
+        covarianceFit=(like_l == "covariance"),
+        chisqVariance=chisq_variance if like_l == "chi2" else None,
+        mcStatDebias=str(mcstat_debias),
+        minimizerMethod=str(minimizer),
+    )
+    f = JaxFitter(indata, pm, opts, do_blinding=bool(blind))
+    f.defaultassign()
+    if asimov:
+        obs_a = np.sum(f._norm_dense_np[: f.nbins], axis=-1)
+        if opts.chisqFit and opts.chisqVariance == "mc":
+            f.set_nobs(obs_a, f.mc_variance_np)
+        else:
+            f.set_nobs(obs_a)
+    f.minimize()
+    nll = f.reduced_nll()
+    _, grad = f.loss_val_grad()
+    errs = np.sqrt(np.maximum(np.diag(f.cov), 0.0))
+    return {
+        "fitter": f,
+        "param_names": [str(p) for p in f.parms],
+        "params": f.x.tolist(),
+        "errors": errs.tolist(),
+        "covariance": f.cov.tolist(),
+        "nll": float(nll),
+        "data_nll": float(nll),
+        "grad_norm": float(np.linalg.norm(grad)),
+        "edmval": float(f.edmval),
+        "converged": bool(f.status == 0),
+        "ndfsat": int(f.ndfsat),
+    }

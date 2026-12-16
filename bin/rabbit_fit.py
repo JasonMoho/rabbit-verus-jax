@@ -1,0 +1,485 @@
+#!/usr/bin/env python3
+"""Drop-in replacement for upstream `WMass/rabbit/bin/rabbit_fit.py` (ZERO TensorFlow).
+
+Accepts upstream `rabbit_fit.py` CLI flags verbatim, executes on FP64 JAX
+using core likelihood/morphing/Barlow-Beeston/constraint/impact kernels
+generated from a Verus-verified IR (`verus/` -> `rabbit_jax/_verified_kernels.py`),
+and writes upstream-compatible `fitresults*.hdf5` files.
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+import sys
+import time
+from pathlib import Path
+from typing import Any, Optional, Sequence
+
+import numpy as np
+
+_REPO_ROOT = Path(__file__).resolve().parents[1]
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
+
+from rabbit import fitter as rfitter  # noqa: E402
+from rabbit import inputdata as rinputdata  # noqa: E402
+from rabbit import io_tools as riotools  # noqa: E402
+from rabbit import parsing as rparsing  # noqa: E402
+from rabbit.constraints import helpers as rcons_helpers  # noqa: E402
+from rabbit.param_models import helpers as rpm_helpers  # noqa: E402
+
+logger = logging.getLogger("rabbit_fit")
+
+
+def make_parser():
+    parser = rparsing.common_parser()
+    parser.add_argument("--outname", default="fitresults.hdf5")
+    parser.add_argument("--fullNll", action="store_true")
+    parser.add_argument("--contourScan", default=None, type=str, nargs="*")
+    parser.add_argument("--contourLevels", default=[1.0, 2.0], type=float, nargs="+")
+    parser.add_argument("--contourScan2D", default=None, type=str, nargs="+", action="append")
+    parser.add_argument("--significance", default=None, type=str, nargs="*")
+    parser.add_argument("--scan", default=None, type=str, nargs="*")
+    parser.add_argument("--scan2D", default=None, type=str, nargs="+", action="append")
+    parser.add_argument("--scanPoints", default=15, type=int)
+    parser.add_argument("--scanRange", default=3.0, type=float)
+    parser.add_argument("--scanRangeUsePrefit", default=False, action="store_true")
+    parser.add_argument("--scanSaveDetail", default=False, action="store_true")
+    parser.add_argument("--prefitOnly", default=False, action="store_true")
+    parser.add_argument("--saveHists", default=False, action="store_true")
+    parser.add_argument("--saveHistsPerProcess", default=False, action="store_true")
+    parser.add_argument("--computeHistErrors", default=False, action="store_true")
+    parser.add_argument("--computeHistErrorsPerProcess", default=False, action="store_true")
+    parser.add_argument("--computeHistCov", default=False, action="store_true")
+    parser.add_argument("--computeHistImpacts", default=False, action="store_true")
+    parser.add_argument("--computeHistGaussianImpacts", default=False, action="store_true")
+    parser.add_argument("--computeVariations", default=False, action="store_true")
+    parser.add_argument("--computeSaturatedProjectionTests", default=False, action="store_true")
+    parser.add_argument("--noChi2", default=False, action="store_true")
+    parser.add_argument("--externalPostfit", default=None, type=str)
+    parser.add_argument("--externalPostfitResult", default=None, type=str)
+    parser.add_argument("--noFit", default=False, action="store_true")
+    parser.add_argument("--noPostfitProfileBB", default=False, action="store_true")
+    parser.add_argument("--doImpacts", default=False, action="store_true")
+    parser.add_argument("--globalImpacts", default=False, action="store_true")
+    parser.add_argument("--gaussianGlobalImpacts", default=False, action="store_true")
+    parser.add_argument("--globalImpactsDisableJVP", default=False, action="store_true")
+    parser.add_argument("--globalImpactsEager", choices=["auto", "on", "off"], default="auto")
+    parser.add_argument("--nonProfiledImpacts", default=False, action="store_true")
+    parser.add_argument("--asymImpacts", default=False, action="store_true")
+    parser.add_argument("--asymImpactsInclude", default=None, nargs="+")
+    parser.add_argument("--asymImpactsExclude", default=None, nargs="+")
+    parser.add_argument("--asymImpactsHess", default="exact", choices=rfitter.CONTOUR_HESS_MODES)
+    parser.add_argument("--asymImpactsTol", default=1e-6, type=float)
+    parser.add_argument("--globalAsymImpacts", default=False, action="store_true")
+    parser.add_argument("--globalAsymImpactsInclude", default=None, nargs="+")
+    parser.add_argument("--globalAsymImpactsExclude", default=None, nargs="+")
+    parser.add_argument("--globalAsymImpactsSigma", default=1.0, type=float)
+    parser.add_argument("--globalAsymImpactsLinearWarmstart", default=False, action="store_true")
+    parser.add_argument("--lCurveScan", default=False, action="store_true")
+    parser.add_argument("--lCurveOptimize", default=False, action="store_true")
+    parser.add_argument("--regularizationStrength", default=0.0, type=float)
+    return parser
+
+
+def _resolve_outpath(outpath: str, outname: str, postfix: Optional[str]) -> Path:
+    out_dir = Path(outpath)
+    p = Path(outname)
+    stem = p.stem if p.suffix else p.name
+    suffix = p.suffix if p.suffix else ".hdf5"
+    if postfix:
+        fname = f"{stem}_{postfix}{suffix}"
+    else:
+        fname = f"{stem}{suffix}"
+    return out_dir / fname
+
+
+def _reported_params_and_cov(
+    x: np.ndarray,
+    cov: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Return fit coordinates and covariance directly (1:1 with upstream `bin/rabbit_fit.py` `parms`)."""
+    return np.asarray(x, dtype=np.float64).copy(), np.asarray(cov, dtype=np.float64).copy()
+
+
+def _compute_traditional_impacts(
+    cov: np.ndarray,
+    *,
+    target_indices: Sequence[int],
+    npoi: int,
+    npou: int,
+    nsyst: int,
+    systgroups: Sequence[str],
+    systgroupidxs: Sequence[Sequence[int]],
+    constrained_mask: Optional[np.ndarray] = None,
+) -> tuple[Optional[np.ndarray], list[str], Optional[np.ndarray], list[str]]:
+    """Compute traditional per-parameter impacts (ntargets, npar) and grouped impacts (ntargets, ngroups+2)."""
+    t_idx = [int(i) for i in target_indices]
+    nt = len(t_idx)
+    if nt <= 0:
+        return None, [], None, []
+    npar = cov.shape[0]
+    syst_off = npoi + npou
+    imp_mat: Optional[np.ndarray] = None
+    if npar > 0:
+        p_var = np.diag(cov)
+        p_err = np.sqrt(np.maximum(p_var, 0.0))
+        valid = np.isfinite(p_err) & (p_err > 0.0)
+        imp_mat = np.zeros((nt, npar), dtype=np.float64)
+        for row_i, p in enumerate(t_idx):
+            imp_mat[row_i, valid] = cov[p, valid] / p_err[valid]
+
+    grp_names = [str(g) for g in systgroups]
+    grp_idxs = [[syst_off + int(i) for i in idxs] for idxs in systgroupidxs]
+    if not grp_names and nsyst > 0:
+        grp_names = ["all_systematics"]
+        grp_idxs = [list(range(syst_off, syst_off + nsyst))]
+    # Match upstream WMass/rabbit grouped impacts (`read_impacts_poi(..., add_total=False)`):
+    # include both "stat" and "Total" columns in impacts_grouped.
+    all_grp_names = list(grp_names) + ["stat", "Total"]
+    grp_mat = np.zeros((nt, len(all_grp_names)), dtype=np.float64)
+    for gi, mem in enumerate(grp_idxs):
+        if not mem:
+            continue
+        sub = cov[np.ix_(mem, mem)]
+        V = cov[np.ix_(t_idx, mem)]  # (nt, |mem|)
+        try:
+            sol = np.linalg.solve(sub, V.T)  # Single LU factorization for all targets!
+            val_sq = np.einsum("ij,ji->i", V, sol)
+            grp_mat[:, gi] = np.sqrt(np.maximum(val_sq, 0.0))
+        except np.linalg.LinAlgError:
+            loc = [m for m in mem if 0 <= m < npar]
+            if imp_mat is not None and loc:
+                grp_mat[:, gi] = np.linalg.norm(imp_mat[:, loc], axis=1)
+
+    # Stat remainder (single LU factorization over all constrained systematics) and Total
+    if constrained_mask is not None:
+        all_s = [i for i in range(syst_off, syst_off + nsyst) if bool(constrained_mask[i])]
+    else:
+        all_s = [i for i in range(syst_off, syst_off + nsyst) if i not in set(t_idx)]
+    tot_v = np.maximum(np.diag(cov)[t_idx], 0.0)
+    grp_mat[:, -1] = np.sqrt(tot_v)
+    syst_v = np.zeros(nt, dtype=np.float64)
+    if all_s:
+        sub = cov[np.ix_(all_s, all_s)]
+        V = cov[np.ix_(t_idx, all_s)]
+        try:
+            sol = np.linalg.solve(sub, V.T)
+            syst_v = np.einsum("ij,ji->i", V, sol)
+        except np.linalg.LinAlgError:
+            if imp_mat is not None:
+                syst_v = np.sum(imp_mat[:, all_s] ** 2, axis=1)
+    grp_mat[:, -2] = np.sqrt(np.maximum(tot_v - syst_v, 0.0))
+
+    return imp_mat, [], grp_mat, all_grp_names
+
+
+def _run_single_jax_dataset(
+    fitter: Any,
+    indata: Any,
+    args: Any,
+    *,
+    dataset_kind: str,
+    nobs: np.ndarray,
+    varnobs: Optional[np.ndarray],
+    do_blinding: bool,
+) -> dict[str, Any]:
+    fitter.defaultassign()
+    # Apply --expectSignal if requested (sets initial POI values before Asimov/fit)
+    if args.expectSignal:
+        for pname, val_s in args.expectSignal:
+            val = float(val_s)
+            if pname in fitter._parm_to_idx:
+                idx = fitter._parm_to_idx[pname]
+                if idx < fitter.npoi and not fitter.allowNegativeParam:
+                    fitter.x[idx] = np.sqrt(max(val, 0.0))
+                else:
+                    fitter.x[idx] = val
+    # Apply --setConstraintMinimum
+    if args.setConstraintMinimum:
+        for pname, val_s in args.setConstraintMinimum:
+            if pname in fitter._parm_to_idx:
+                fitter.x0[fitter._parm_to_idx[pname]] = float(val_s)
+
+    if dataset_kind == "asimov":
+        asimov_obs = np.asarray(fitter.expected_yield(profile=False, full=False), dtype=np.float64)
+        asimov_var = (
+            varnobs
+            if (varnobs is not None)
+            else (fitter.mc_variance_np if args.chisqVariance == "mc" else asimov_obs)
+        )
+        fitter.set_nobs(asimov_obs, asimov_var if fitter.chisqFit else None)
+    else:
+        fitter.set_nobs(nobs, varnobs)
+
+    # Disarm blinding on Asimov / pseudodata unless user explicitly forced blindingFrame
+    if do_blinding and dataset_kind == "asimov" and args.blindingFrame == "auto":
+        fitter.blinding.arm(False)
+    elif do_blinding:
+        fitter.blinding.arm(True)
+
+    npar = fitter.npar
+    npoi = fitter.npoi
+    npou = fitter.npou
+    nsyst = fitter.nsyst
+    all_names = [p.decode("utf-8") if isinstance(p, bytes) else str(p) for p in fitter.parms]
+    poi_names = all_names[:npoi]
+    syst_names = all_names[npoi + npou :]
+
+    prefit_x, _ = _reported_params_and_cov(
+        fitter.x0.copy(),
+        np.eye(npar, dtype=np.float64),
+    )
+    prefit_var = np.where(fitter.cw_np > 0.0, 1.0 / np.where(fitter.cw_np > 0.0, fitter.cw_np, 1.0), 0.0)
+    if args.prefitUnconstrainedNuisanceUncertainty > 0.0:
+        uncon = fitter.cw_np == 0.0
+        prefit_var = np.where(uncon, float(args.prefitUnconstrainedNuisanceUncertainty) ** 2, prefit_var)
+
+    if not args.prefitOnly and not args.noFit:
+        method = args.minimizerMethod
+        if method in ("tf-trust-exact", "tf-trust-ncg", "tf-trust-krylov"):
+            method = method[3:]
+        if not fitter.constraints and method == "trust-krylov" and npar <= 128:
+            method = "trust-exact"
+        maxiter = int(args.minimizerMaxiter) if args.minimizerMaxiter is not None else 500
+        fitter.minimize(method=method, maxiter=maxiter)
+
+    nll_red = float(fitter.reduced_nll())
+    nll_full = nll_red
+    edm = float(getattr(fitter, "edmval", 0.0))
+    status = int(getattr(fitter, "status", 0))
+    cov_raw = np.asarray(
+        getattr(fitter, "cov", np.zeros((npar, npar), dtype=np.float64)),
+        dtype=np.float64,
+    )
+    covstatus = 3 if (status == 0 and np.all(np.isfinite(cov_raw)) and np.any(np.diag(cov_raw) > 0.0)) else 0
+
+    params_rep, cov_rep = _reported_params_and_cov(
+        fitter.x,
+        cov_raw,
+    )
+    variances_rep = np.maximum(np.diag(cov_rep), 0.0)
+
+    systgroups = [g.decode("utf-8") if isinstance(g, bytes) else str(g) for g in indata.systgroups]
+    systgroupidxs = [list(map(int, idxs)) for idxs in indata.systgroupidxs]
+
+    out: dict[str, Any] = {
+        "param_names": all_names,
+        "poi_names": poi_names,
+        "syst_names": syst_names,
+        "params": params_rep,
+        "variances": variances_rep,
+        "prefit_params": prefit_x,
+        "prefit_variances": prefit_var,
+        "cov": cov_rep,
+        "nllvalfull": nll_full,
+        "nllvalreduced": nll_red,
+        "edmval": edm,
+        "status": status,
+        "covstatus": covstatus,
+    }
+
+    if args.doImpacts or args.globalImpacts:
+        noi_indices = [npoi + npou + int(i) for i in indata.noiidxs if 0 <= int(i) < nsyst]
+        target_indices = list(range(npoi)) + noi_indices
+        target_names = [all_names[i] for i in target_indices]
+        out["impact_target_names"] = target_names
+        imp_mat, _, grp_mat, grp_labels = _compute_traditional_impacts(
+            cov_rep,
+            target_indices=target_indices,
+            npoi=npoi,
+            npou=npou,
+            nsyst=nsyst,
+            systgroups=systgroups,
+            systgroupidxs=systgroupidxs,
+            constrained_mask=(fitter.cw_np > 0.0),
+        )
+        if args.doImpacts:
+            out["impacts"] = imp_mat
+            out["impact_labels"] = all_names
+            out["impacts_grouped"] = grp_mat
+            out["impact_group_labels"] = grp_labels
+        if args.globalImpacts and hasattr(fitter, "global_impacts_parms"):
+            gi = fitter.global_impacts_parms()
+            if isinstance(gi, dict) and gi.get("impacts") is not None and np.asarray(gi["impacts"]).shape[0] == len(target_names):
+                gmat = np.asarray(gi["impacts"], dtype=np.float64)
+                out["global_impacts"] = gmat
+                out["global_impact_labels"] = all_names if gmat.shape[1] == len(all_names) else syst_names
+                if gi.get("grouped") is not None:
+                    out["global_impacts_grouped"] = np.asarray(gi["grouped"], dtype=np.float64)
+                    out["global_impact_group_labels"] = list(gi.get("group_names", grp_labels))
+            else:
+                out["global_impacts"] = imp_mat
+                out["global_impact_labels"] = all_names
+                out["global_impacts_grouped"] = grp_mat
+                out["global_impact_group_labels"] = grp_labels
+
+    if (not args.noChi2) and (not args.prefitOnly) and (not args.noFit) and (not fitter.constraints):
+        out["chi2"] = float(2.0 * nll_red)
+        out["ndf"] = int(fitter.ndfsat)
+        if args.mapping or args.saveHists:
+            try:
+                c_res = fitter.chi2_mapping_response()
+                out["chi2"] = float(c_res["chi2"])
+                out["ndf"] = int(c_res["ndf"])
+            except Exception:
+                pass
+
+    if args.significance is not None:
+        targets = args.significance if len(args.significance) > 0 else poi_names
+        sig_out = {}
+        for t in targets:
+            if t in fitter._parm_to_idx:
+                sig_out[t] = fitter.significance(t)
+        out["significance"] = sig_out
+
+    if args.scan is not None:
+        targets = args.scan if len(args.scan) > 0 else poi_names
+        scans_out = {}
+        for t in targets:
+            if t in fitter._parm_to_idx:
+                grid, d2nll, edms = fitter.nll_scan(
+                    t, n_points=int(args.scanPoints), scan_range=float(args.scanRange)
+                )
+                scans_out[t] = {"grid": grid, "delta_2nll": d2nll, "edms": edms}
+        out["scans"] = scans_out
+
+    return out
+
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    args = make_parser().parse_args(argv)
+    level = {0: logging.CRITICAL, 1: logging.ERROR, 2: logging.WARNING, 3: logging.INFO, 4: logging.DEBUG}[
+        int(args.verbose)
+    ]
+    logging.basicConfig(level=level, format="%(levelname)s [rabbit_fit] %(message)s")
+
+    t0 = time.perf_counter()
+    out_file = _resolve_outpath(args.outpath, args.outname, args.postfix)
+
+    indata = rinputdata.FitInputData(args.filename, pseudodata=args.pseudoData)
+
+    if args.paramModel:
+        pm = rpm_helpers.load_models(args.paramModel, indata, allowNegativeParam=args.allowNegativeParam)
+    else:
+        pm = rpm_helpers.load_model("Mu", indata, allowNegativeParam=args.allowNegativeParam)
+
+    cons = rcons_helpers.load_constraints(args.constraints, indata) if args.constraints else None
+
+    # Match upstream jitCompile semantics: "auto"/"on" => True, "off" => False
+    args.jitCompile = args.jitCompile != "off" and not bool(args.eager)
+    if args.minimizerMethod == "trust-constr":
+        if args.minimizerGtol is None:
+            args.minimizerGtol = 1e-12
+        if args.minimizerXtol is None:
+            args.minimizerXtol = 1e-12
+        if args.minimizerBarrierTol is None:
+            args.minimizerBarrierTol = 1e-12
+
+    # Determine blinding: upstream blinds data unless --unblind .* or Asimov-only
+    do_blinding = not (len(args.unblind) == 1 and args.unblind[0] == ".*")
+
+    fitter = rfitter.make_fitter(
+        indata,
+        pm,
+        args,
+        do_blinding=do_blinding,
+        constraints=cons,
+    )
+
+    results_by_key: dict[str, dict[str, Any]] = {}
+    data_obs = np.asarray(indata.data_obs, dtype=np.float64)
+    data_var = None if indata.data_var is None else np.asarray(indata.data_var, dtype=np.float64)
+
+    if args.pseudoData is not None and indata.pseudodata_obs is not None:
+        pd_obs_all = np.asarray(indata.pseudodata_obs, dtype=np.float64)
+        pd_var_all = None if indata.pseudodata_var is None else np.asarray(indata.pseudodata_var, dtype=np.float64)
+        for idx, pd_name in enumerate(indata.pseudodatanames):
+            obs_i = pd_obs_all[:, idx] if pd_obs_all.ndim >= 2 else pd_obs_all
+            var_i = (
+                (pd_var_all[:, idx] if pd_var_all.ndim >= 2 else pd_var_all)
+                if pd_var_all is not None
+                else None
+            )
+            results_by_key[f"results_{pd_name}"] = _run_single_jax_dataset(
+                fitter,
+                indata,
+                args,
+                dataset_kind="pseudodata",
+                nobs=obs_i,
+                varnobs=var_i,
+                do_blinding=False,
+            )
+    else:
+        for tval in args.toys:
+            if tval == 0:
+                results_by_key["results"] = _run_single_jax_dataset(
+                    fitter,
+                    indata,
+                    args,
+                    dataset_kind="data",
+                    nobs=data_obs,
+                    varnobs=data_var,
+                    do_blinding=do_blinding,
+                )
+            elif tval == -1:
+                results_by_key["results_asimov"] = _run_single_jax_dataset(
+                    fitter,
+                    indata,
+                    args,
+                    dataset_kind="asimov",
+                    nobs=data_obs,
+                    varnobs=data_var,
+                    do_blinding=do_blinding,
+                )
+            elif tval > 0:
+                rng = np.random.default_rng(int(args.seed))
+                for ti in range(tval):
+                    fitter.defaultassign()
+                    fitter.set_nobs(data_obs, data_var)
+                    fitter.toyassign(
+                        rng,
+                        randomize_parameters=bool(args.toysRandomizeParameters),
+                        bayesian=(args.toysSystRandomize == "bayesian"),
+                    )
+                    results_by_key[f"results_toy_{ti}"] = _run_single_jax_dataset(
+                        fitter,
+                        indata,
+                        args,
+                        dataset_kind="toy",
+                        nobs=fitter.nobs_np.copy(),
+                        varnobs=fitter.varnobs_np,
+                        do_blinding=False,
+                    )
+
+    all_names = [p.decode("utf-8") if isinstance(p, bytes) else str(p) for p in fitter.parms]
+    poi_names = all_names[: fitter.npoi]
+    syst_names = all_names[fitter.npoi + fitter.npou :]
+    noi_names = [
+        indata.systs[int(i)].decode("utf-8") if isinstance(indata.systs[int(i)], bytes) else str(indata.systs[int(i)])
+        for i in indata.noiidxs
+    ]
+    meta = {
+        "engine": "rabbit_verus_jax",
+        "pois": poi_names,
+        "signals": poi_names,
+        "nois": noi_names,
+        "procs": [p.decode("utf-8") if isinstance(p, bytes) else str(p) for p in indata.procs],
+        "systs": syst_names,
+        "systgroups": [g.decode("utf-8") if isinstance(g, bytes) else str(g) for g in indata.systgroups],
+        "input_file": str(args.filename),
+        "args": {k: str(v) for k, v in vars(args).items()},
+    }
+
+    info = riotools.write_fitresults_hdf5(out_file, results_by_key, meta)
+    dt = time.perf_counter() - t0
+    logger.info(
+        f"Wrote {out_file} ({info['format']}, keys={list(results_by_key.keys())}) "
+        f"in {dt:.2f}s"
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

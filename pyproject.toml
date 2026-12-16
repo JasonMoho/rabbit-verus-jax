@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "rabbit-verus-jax"
+version = "2.0.0"
+description = "Drop-in TensorFlow-free implementation of WMass/rabbit whose core JAX FP64 kernels are generated from a Verus-verified IR"
+readme = "README.md"
+license = {text = "Apache-2.0"}
+requires-python = ">=3.10"
+dependencies = [
+    "numpy>=1.24",
+    "scipy>=1.11",
+    "h5py>=3.9",
+    "jax>=0.4.28",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0", "uproot>=5.0"]
+
+[tool.setuptools]
+script-files = ["bin/rabbit_fit.py", "bin/rabbit_text2hdf5.py"]
+
+[tool.setuptools.packages.find]
+include = ["rabbit*", "rabbit_jax*"]

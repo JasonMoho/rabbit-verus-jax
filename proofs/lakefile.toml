@@ -1,0 +1,6 @@
+name = "rabbit_formal"
+version = "1.0.0"
+defaultTargets = ["Formal"]
+
+[[lean_lib]]
+name = "Formal"

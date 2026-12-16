@@ -1,0 +1,531 @@
+{
+  "schema": "verified_hep.upstream_rabbit_test_parity.v1",
+  "timestamp_utc": "2026-12-15T22:57:57.915618+00:00",
+  "upstream_rabbit_sha": "cc42af608d3bc76c75577c41a3d4070c9771b828",
+  "catalog_completeness": {
+    "bucket_a_count": 31,
+    "bucket_b_count": 27,
+    "bucket_c_count": 13,
+    "catalog_total": 71,
+    "disk_total": 71,
+    "missing_from_catalog": [],
+    "extra_in_catalog": [],
+    "complete_100pct": true
+  },
+  "summary": {
+    "bucket_a_total": 31,
+    "bucket_a_passed": 31,
+    "bucket_a_failed": 0,
+    "bucket_b_unported": 27,
+    "bucket_c_tf_internal": 13,
+    "total_upstream_test_files": 71,
+    "wall_clock_seconds": 317.588
+  },
+  "bucket_a_results": [
+    {
+      "test_file": "test_asymptotic_limits.py",
+      "description": "Asymptotic CLs upper limits (Gaussian & Poisson profile likelihood)",
+      "passed": true,
+      "max_abs_diff": 9.129854872114151e-09,
+      "max_rel_diff": 4.83097725498877e-09,
+      "tol": 0.0001,
+      "elapsed_s": 34.6969,
+      "detail": "obs: rv=1.889857 ref=1.889857; med: rv=1.507712 ref=1.507712",
+      "failure_reason": null
+    },
+    {
+      "test_file": "test_limit_boundary.py",
+      "description": "Asymptotic CLs limits with empty observed signal/control bins",
+      "passed": true,
+      "max_abs_diff": 3.789577651680531e-09,
+      "max_rel_diff": 3.789577651680531e-09,
+      "tol": 0.0001,
+      "elapsed_s": 77.7032,
+      "detail": "nobb: rv=0.513263 ref=0.513263; bb: rv=0.799206 ref=0.799206",
+      "failure_reason": null
+    },
+    {
+      "test_file": "test_significance.py",
+      "description": "One-sided discovery significance q0 (Asimov, excess, deficit=0, frozen POI=0)",
+      "passed": true,
+      "max_abs_diff": 1.5987211554602254e-13,
+      "max_rel_diff": 1.9461690022946757e-14,
+      "tol": 1e-06,
+      "elapsed_s": 8.3105,
+      "detail": "asimov_3bin: rv=2.216460 ref=2.216460; excess_1bin: rv=2.866131 ref=2.866131; deficit_1bin: rv=0.000000 ref=0.000000",
+      "failure_reason": null
+    },
+    {
+      "test_file": "test_bbstat.py",
+      "description": "Barlow-Beeston lite & full gamma/normal profiling & quadratic roots",
+      "passed": true,
+      "max_abs_diff": 1.4801807557418556e-09,
+      "max_rel_diff": 1.4801807557418556e-09,
+      "tol": 1e-06,
+      "elapsed_s": 12.284,
+      "detail": "none: dx=1.48e-09 dnll=1.43e-12 derr=6.45e-11; lite: dx=1.67e-16 dnll=1.69e-12 derr=5.55e-17; full: dx=5.37e-14 dnll=1.32e-12 derr=5.45e-11",
+      "failure_reason": null
+    },
+    {
+      "test_file": "test_bbstat_full_global_impacts.py",
+      "description": "Full per-process gamma BB-stat fit & impacts",
+      "passed": true,
+      "max_abs_diff": 3.1679164499975876e-12,
+      "max_rel_diff": 3.1679164499975876e-12,
+      "tol": 1e-05,
+      "elapsed_s": 8.6298,
+      "detail": "cov_imp_diff=3.17e-12; profiled_postfit_up: rv=-0.006138 ref=-0.006138 (diff=4.44e-13)",
+      "failure_reason": null
+    },
+    {
+      "test_file": "test_bbstat_gamma_zero_centres.py",
+      "description": "Full gamma BB-stat with zero/empty MC constraint centres",
+      "passed": true,
+      "max_abs_diff": 7.770462051581717e-11,
+      "max_rel_diff": 7.770462051581717e-11,
+      "tol": 1e-05,
+      "elapsed_s": 7.2575,
+      "detail": "dx=6.84e-11 dnll=2.84e-14 dcov=7.77e-11",
+      "failure_reason": null
+    },
+    {
+      "test_file": "test_blinding.py",
+      "description": "Additive blinding invariance: physics, NLL, Hessian, unblind",
+      "passed": true,
+      "max_abs_diff": 2.635582594182062e-11,
+      "max_rel_diff": 2.635582594182062e-11,
+      "tol": 1e-06,
+      "elapsed_s": 5.7826,
+      "detail": "dphys=1.12e-15 dnll=2.67e-12 dcov_unb=2.64e-11 dcov_bld=2.64e-11 shift_err=0.00e+00",
+      "failure_reason": null
+    },
+    {
+      "test_file": "test_blinding_module.py",
+      "description": "Deterministic blinding offsets & selective named unblinding",
+      "passed": true,
+      "max_abs_diff": 1.9026496238250257e-07,
+      "max_rel_diff": 1.9026496238250257e-07,
+      "tol": 1e-06,
+      "elapsed_s": 2.9614,
+      "detail": "apply_blinding_diff=0.00e+00; unblind=['sig'] vs rv diff=1.90e-07",
+      "failure_reason": null
+    },
+    {
+      "test_file": "test_blinding_noi.py",
+      "description": "Blinded NOI offset (including n_poi=0), ordinary nuisances untouched",
+      "passed": true,
+      "max_abs_diff": 7.038142291193594e-11,
+      "max_rel_diff": 7.038142291193594e-11,
+      "tol": 1e-06,
+      "elapsed_s": 6.8238,
+      "detail": "n_poi=0 noi_idxs=[0]: dphys=2.80e-14 dnll=1.09e-12 dcov=7.04e-11 ord_err=0.00e+00",
+      "failure_reason": null
+    },
+    {
+      "test_file": "test_blinding_start_point.py",
+      "description": "Blinded start point lands at identical physical minimum & Hessian",
+      "passed": true,
+      "max_abs_diff": 4.701786182614853e-11,
+      "max_rel_diff": 4.701786182614853e-11,
+      "tol": 1e-06,
+      "elapsed_s": 2.9743,
+      "detail": "dphys_vs_ref=1.22e-15 dcov_vs_ref=4.70e-11 dphys_vs_unb=8.88e-16",
+      "failure_reason": null
+    },
+    {
+      "test_file": "test_chisq_data_variances.py",
+      "description": "--chisqFit with weighted data variances (hdata_var) & nonpositive rejection",
+      "passed": true,
+      "max_abs_diff": 6.396832688548848e-09,
+      "max_rel_diff": 6.396832688548848e-09,
+      "tol": 1e-06,
+      "elapsed_s": 3.4656,
+      "detail": "weighted: dx=7.75e-10 dcov=2.55e-10; unweighted: dx=6.40e-09 dcov=1.23e-09",
+      "failure_reason": null
+    },
+    {
+      "test_file": "test_chisq_variance_option.py",
+      "description": "--chisqVariance data vs MC sumw2 in observed & Asimov fits",
+      "passed": true,
+      "max_abs_diff": 5.559442489699862e-11,
+      "max_rel_diff": 5.559442489699862e-11,
+      "tol": 1e-06,
+      "elapsed_s": 3.3417,
+      "detail": "obs: dx=1.61e-15 dcov=2.46e-11; asimov: dx=0.00e+00 dcov=5.56e-11",
+      "failure_reason": null
+    },
+    {
+      "test_file": "test_covariance_fit.py",
+      "description": "--covarianceFit diagonal matches --chisqFit; missing covariance refused",
+      "passed": true,
+      "max_abs_diff": 1.7060486356967886e-10,
+      "max_rel_diff": 1.7060486356967886e-10,
+      "tol": 1e-06,
+      "elapsed_s": 1.6798,
+      "detail": "dx=1.71e-10 dnll=3.45e-13 dcov=5.96e-11 nocov_refused=True",
+      "failure_reason": null
+    },
+    {
+      "test_file": "test_external_nll_constant.py",
+      "description": "External Gaussian likelihood term NLL centering constant",
+      "passed": true,
+      "max_abs_diff": 5.555725150763191e-12,
+      "max_rel_diff": 5.555725150763191e-12,
+      "tol": 1e-06,
+      "elapsed_s": 2.074,
+      "detail": "nll: rv=0.08787716 ref=0.08787716 (dnll=2.78e-17, dx=1.11e-16, dcov=5.56e-12)",
+      "failure_reason": null
+    },
+    {
+      "test_file": "test_external_term.py",
+      "description": "External likelihood grad + Hessian (dense & sparse) pulls fit identically",
+      "passed": true,
+      "max_abs_diff": 5.6159535355426726e-11,
+      "max_rel_diff": 5.6159535355426726e-11,
+      "tol": 1e-06,
+      "elapsed_s": 4.8547,
+      "detail": "dense: theta_rv=-0.286091 ref=-0.286091 (dx=4.44e-16, dcov=5.62e-11); sparse: theta_rv=-0.286091 ref=-0.286091 (dx=4.44e-16, dcov=5.62e-11)",
+      "failure_reason": null
+    },
+    {
+      "test_file": "test_frozen_dense_hessian.py",
+      "description": "Frozen parameters stay exact across solve, scan, and Hessian inversion",
+      "passed": true,
+      "max_abs_diff": 8.304468224196171e-12,
+      "max_rel_diff": 8.870343437637436e-13,
+      "tol": 1e-05,
+      "elapsed_s": 17.5592,
+      "detail": "dx=2.78e-16 dcov=1.11e-16 frozen_drift=0.00e+00 dscan=8.30e-12",
+      "failure_reason": null
+    },
+    {
+      "test_file": "test_frozen_likelihood_terms.py",
+      "description": "Frozen coordinates with active external likelihood terms",
+      "passed": true,
+      "max_abs_diff": 1.517726222477478e-11,
+      "max_rel_diff": 1.517726222477478e-11,
+      "tol": 1e-06,
+      "elapsed_s": 1.8804,
+      "detail": "dx=2.22e-16 dnll=1.42e-14 dcov=1.52e-11",
+      "failure_reason": null
+    },
+    {
+      "test_file": "test_global_asym_impacts.py",
+      "description": "Asymmetric/profiled impacts (Gaussian closure, symmetry, unconstrained)",
+      "passed": true,
+      "max_abs_diff": 2.3261081949499385e-10,
+      "max_rel_diff": 2.3261081949499385e-10,
+      "tol": 1e-05,
+      "elapsed_s": 7.7558,
+      "detail": "up: rv=[-4.75e-03  3.90e-05] ref=[-4.75e-03  3.90e-05] (d=2.33e-10); dn: rv=[ 4.181e-03 -5.800e-05] ref=[ 4.181e-03 -5.800e-05] (d=1.41e-10)",
+      "failure_reason": null
+    },
+    {
+      "test_file": "test_global_impacts_data_stat.py",
+      "description": "Data-stat remainder handling in global impacts (clamping negative remainder)",
+      "passed": true,
+      "max_abs_diff": 3.469446951953614e-18,
+      "max_rel_diff": 3.469446951953614e-18,
+      "tol": 1e-05,
+      "elapsed_s": 5.4967,
+      "detail": "grp_syst: rv=0.006348 ref=0.006348 (d=0.00e+00); stat_sig: rv=0.016677 ref=0.016677",
+      "failure_reason": null
+    },
+    {
+      "test_file": "test_global_impacts_no_targets.py",
+      "description": "Impacts & fits when n_poi=0 and no NOI targets",
+      "passed": true,
+      "max_abs_diff": 3.59269244909477e-09,
+      "max_rel_diff": 3.59269244909477e-09,
+      "tol": 1e-06,
+      "elapsed_s": 2.603,
+      "detail": "n_poi=0: dx=3.59e-09 dcov=1.15e-09 krylov_empty_targets_dx=3.59e-09",
+      "failure_reason": null
+    },
+    {
+      "test_file": "test_ndfsat.py",
+      "description": "Saturated GoF ndf charges ONLY free parameters (constrained systs = 0 dof)",
+      "passed": true,
+      "max_abs_diff": 1.893596390800667e-12,
+      "max_rel_diff": 1.97110974933309e-13,
+      "tol": 1e-06,
+      "elapsed_s": 1.8481,
+      "detail": "mu: ndf rv=18 ref=18, dev rv=9.606753 ref=9.606753; ones: ndf rv=19 ref=19",
+      "failure_reason": null
+    },
+    {
+      "test_file": "test_nll_scan_detail.py",
+      "description": "Profile NLL 1D scan curve & convergence at scan points",
+      "passed": true,
+      "max_abs_diff": 9.08073616301408e-12,
+      "max_rel_diff": 8.828493491819245e-12,
+      "tol": 1e-05,
+      "elapsed_s": 24.34,
+      "detail": "d2nll max_abs=9.08e-12 max_rel=8.83e-12 all_conv=True",
+      "failure_reason": null
+    },
+    {
+      "test_file": "test_norm_systematic_asym.py",
+      "description": "Asymmetric lnN from add_norm_systematic across symmetrizations",
+      "passed": true,
+      "max_abs_diff": 8.615330671091215e-14,
+      "max_rel_diff": 8.615330671091215e-14,
+      "tol": 1e-06,
+      "elapsed_s": 29.2948,
+      "detail": "dn_none:2.6e-14 dn_linear:4.9e-14 dn_quadratic:4.2e-14 dn_average:1.6e-14 dn_conservative:4.9e-15 sp_none:2.6e-14 sp_linear:6.7e-15 sp_quadratic:5.6e-14 sp_average:6.5e-14 sp_conservative:8.6e-14",
+      "failure_reason": null
+    },
+    {
+      "test_file": "test_norm_systematic_scalar.py",
+      "description": "Scalar & asymmetric kappa across multiple processes",
+      "passed": true,
+      "max_abs_diff": 5.850875339774575e-14,
+      "max_rel_diff": 5.850875339774575e-14,
+      "tol": 1e-06,
+      "elapsed_s": 1.5814,
+      "detail": "dx=4.86e-17 dnll=5.85e-14 dcov=3.33e-16",
+      "failure_reason": null
+    },
+    {
+      "test_file": "test_sparse_fit.py",
+      "description": "Sparse CSR/COO HDF5 tensor fits 1:1 with dense reference",
+      "passed": true,
+      "max_abs_diff": 4.611045156810434e-10,
+      "max_rel_diff": 4.611045156810434e-10,
+      "tol": 1e-06,
+      "elapsed_s": 3.2932,
+      "detail": "sp_vs_upstream=4.61e-10 sp_vs_dn=0.00e+00 dcov=7.81e-11",
+      "failure_reason": null
+    },
+    {
+      "test_file": "test_sparse_global_impacts.py",
+      "description": "Sparse tensor with BB-stat impacts match dense 1:1",
+      "passed": true,
+      "max_abs_diff": 7.860465750519907e-19,
+      "max_rel_diff": 7.860465750519907e-19,
+      "tol": 1e-06,
+      "elapsed_s": 3.2009,
+      "detail": "sp_vs_ref=7.86e-19 sp_vs_dn=0.00e+00",
+      "failure_reason": null
+    },
+    {
+      "test_file": "test_sparse_no_systematics.py",
+      "description": "Sparse tensor with n_syst=0 fits 1:1 with dense reference",
+      "passed": true,
+      "max_abs_diff": 1.0842021724855044e-19,
+      "max_rel_diff": 1.0842021724855044e-19,
+      "tol": 1e-06,
+      "elapsed_s": 3.744,
+      "detail": "n_syst=0: sp_vs_ref=0.00e+00 sp_vs_dn=0.00e+00 dcov=1.08e-19",
+      "failure_reason": null
+    },
+    {
+      "test_file": "test_axis_exp_poly_model.py",
+      "description": "AxisExpPolyModel orthonormal basis, zero params, exp slope",
+      "passed": true,
+      "max_abs_diff": 6.350475700855895e-14,
+      "max_rel_diff": 6.350475700855895e-14,
+      "tol": 1e-12,
+      "elapsed_s": 0.2672,
+      "detail": "dbasis=6.35e-14 drnorm=1.55e-14 max_overlap=7.11e-16 pnames=['lnAmpl_bkg_eta0', 'lnAmpl_bkg_eta1', 'poly1_bkg_eta0', 'poly1_bkg_eta1']",
+      "failure_reason": null
+    },
+    {
+      "test_file": "test_fast_abcd_and_postfit.py",
+      "description": "ABCD & ExtendedABCD predictions, gradients, and postfit impacts",
+      "passed": true,
+      "max_abs_diff": 7.105427357601002e-15,
+      "max_rel_diff": 7.105427357601002e-15,
+      "tol": 1e-12,
+      "elapsed_s": 0.3009,
+      "detail": "abcd=0.00e+00 ext_abcd=7.11e-15 smooth_D=5.55e-16 smooth_jacD=1.11e-15",
+      "failure_reason": null
+    },
+    {
+      "test_file": "test_sharded_fit.py",
+      "description": "Multi-channel / bin-partitioned NLL, grad, HVP, fit match single-block",
+      "passed": true,
+      "max_abs_diff": 1.3855583347321954e-13,
+      "max_rel_diff": 1.3760501693789837e-14,
+      "tol": 1e-06,
+      "elapsed_s": 28.6813,
+      "detail": "1ch_vs_sharded_tf=1.15e-15 3ch_vs_1ch=2.91e-16 dnll=1.39e-13 dcov=6.11e-16",
+      "failure_reason": null
+    },
+    {
+      "test_file": "test_multi_systematic.py",
+      "description": "Multi-axis add_systematic HDF5 round-trip matches individual booking",
+      "passed": true,
+      "max_abs_diff": 1.4541624571151601e-09,
+      "max_rel_diff": 1.4541624571151601e-09,
+      "tol": 1e-06,
+      "elapsed_s": 2.8906,
+      "detail": "multi_vs_ref=1.45e-09 multi_vs_indiv=0.00e+00 dcov=2.93e-10",
+      "failure_reason": null
+    }
+  ],
+  "bucket_b_unported": [
+    {
+      "test_file": "test_mcstat_continuous_m.py",
+      "reason": "Limited-MC-stat debiasing: continuous-M (add_mc_stat_moment)"
+    },
+    {
+      "test_file": "test_mcstat_fit.py",
+      "reason": "Limited-MC-stat debiasing: minimization & sandwich curvature"
+    },
+    {
+      "test_file": "test_mcstat_fold_protections.py",
+      "reason": "Limited-MC-stat debiasing: k-fold fold-bound/taper protections"
+    },
+    {
+      "test_file": "test_mcstat_kfold.py",
+      "reason": "Limited-MC-stat debiasing: k-fold cross-fit (--mcStatDebias kfold)"
+    },
+    {
+      "test_file": "test_mcstat_outputs.py",
+      "reason": "Limited-MC-stat debiasing: sandwich scans & weighted chi2 GoF"
+    },
+    {
+      "test_file": "test_bbstat_dynamic.py",
+      "reason": "Dynamic yield-dependent BB-stat variance (--binByBinStatDynamic)"
+    },
+    {
+      "test_file": "test_bbstat_toy_widths.py",
+      "reason": "Upstream frequentist/Bayesian BB-stat toy draw width internals"
+    },
+    {
+      "test_file": "test_bbstat_toys_masked.py",
+      "reason": "Masked-channel BB-stat toy default preservation"
+    },
+    {
+      "test_file": "test_beta_variations.py",
+      "reason": "Unmasked-to-masked channel MC-stat beta variations"
+    },
+    {
+      "test_file": "test_residuals_zero_centres.py",
+      "reason": "Profiled residual covariance with zero BB-stat constraint centres"
+    },
+    {
+      "test_file": "test_toy_randomization.py",
+      "reason": "Upstream Fitter.toyassign normal pseudodata RNG independence"
+    },
+    {
+      "test_file": "test_trust_constr.py",
+      "reason": "Hard inequality/equality constraints (--constraints trust-constr)"
+    },
+    {
+      "test_file": "test_trust_constr_warmstart.py",
+      "reason": "SciPy trust-constr slack warm-starting"
+    },
+    {
+      "test_file": "test_constraints_postfit.py",
+      "reason": "Postfit face-held covariance on active inequality constraint faces"
+    },
+    {
+      "test_file": "test_face_held_impacts.py",
+      "reason": "Traditional & global impacts on active inequality constraint faces"
+    },
+    {
+      "test_file": "test_saturated_blinding.py",
+      "reason": "Projected saturated composite fit under blinding"
+    },
+    {
+      "test_file": "test_saturated_composite.py",
+      "reason": "Projected saturated composite ParamModel wrapper"
+    },
+    {
+      "test_file": "test_saturated_snapshot_path.py",
+      "reason": "Saturated fit snapshot path isolation"
+    },
+    {
+      "test_file": "test_chi2_fit_response.py",
+      "reason": "Mapping postfit chi2 from fit response"
+    },
+    {
+      "test_file": "test_chi2_rank.py",
+      "reason": "Rank-reduced mapping residual covariance chi2"
+    },
+    {
+      "test_file": "test_chi2_singular.py",
+      "reason": "Exactly singular mapping residual covariance chi2"
+    },
+    {
+      "test_file": "test_limit_auxiliaries.py",
+      "reason": "External auxiliary conditioning in physical-parameter limit profiles"
+    },
+    {
+      "test_file": "test_limit_curvature.py",
+      "reason": "Unidentified rate-direction limit curvature diagnostics"
+    },
+    {
+      "test_file": "test_datacard_converter.py",
+      "reason": "Combine datacard-to-rabbit HDF5 converter CLI"
+    },
+    {
+      "test_file": "test_auxiliary.py",
+      "reason": "Generic auxiliary array bundles carried through fit HDF5"
+    },
+    {
+      "test_file": "test_param_model_initial_params.py",
+      "reason": "SmoothExtendedABCDIsoMT initial params loaded from auxiliary/file"
+    },
+    {
+      "test_file": "test_axis_model_cell_order.py",
+      "reason": "Upstream CLI Axis* param-model cell axis ordering"
+    }
+  ],
+  "bucket_c_tf_internal": [
+    {
+      "test_file": "test_batched_api.py",
+      "reason": "TensorFlow batched loss/grad/HVP/Hessian API"
+    },
+    {
+      "test_file": "test_batched_nll.py",
+      "reason": "TensorFlow Fitter._compute_nll_batched vectorization"
+    },
+    {
+      "test_file": "test_jit_compile.py",
+      "reason": "TensorFlow XLA --jitCompile fallback for CSR matmul"
+    },
+    {
+      "test_file": "test_logk_no_copy.py",
+      "reason": "TensorFlow internal logk aliasing & contraction order"
+    },
+    {
+      "test_file": "test_native_minimizer.py",
+      "reason": "Native TensorFlow tf-trust-exact minimizer unit tests"
+    },
+    {
+      "test_file": "test_preconditioner.py",
+      "reason": "Upstream parameter preconditioning transforms"
+    },
+    {
+      "test_file": "test_preconditioner_spectral.py",
+      "reason": "Upstream spectral preconditioner transform"
+    },
+    {
+      "test_file": "test_restart.py",
+      "reason": "Upstream early-stopping stall & minimizer restart callbacks"
+    },
+    {
+      "test_file": "test_single_device_hvp_hessian.py",
+      "reason": "TensorFlow --hvpBatch dense Hessian on single device"
+    },
+    {
+      "test_file": "test_snapshot.py",
+      "reason": "Upstream fit snapshot serialization & atomic write recovery"
+    },
+    {
+      "test_file": "test_asym_impact_readers.py",
+      "reason": "Upstream HDF5 asymmetric impact reader & plotting defaults"
+    },
+    {
+      "test_file": "test_ci_registration.py",
+      "reason": "Upstream pytest CI registration meta-test"
+    },
+    {
+      "test_file": "test_entry_points.py",
+      "reason": "Upstream pip console_scripts entry-point smoke test"
+    }
+  ]
+}

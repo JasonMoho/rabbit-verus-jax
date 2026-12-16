@@ -1,0 +1,58 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  verus-verify-and-drift-check:
+    name: Verus IR Proofs & Generated JAX Drift Check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust 1.100.1 & Verus
+        run: |
+          rustup toolchain install 1.100.1
+          VERUS_TAG="release/0.2026.12.13.c2ee748"
+          mkdir -p "$HOME/.local/verus"
+          curl -sSL "https://github.com/verus-lang/verus/releases/download/${VERUS_TAG}/verus-0.2026.12.13.c2ee748-x86-linux.zip" -o /tmp/verus.zip
+          unzip -q /tmp/verus.zip -d "$HOME/.local/verus"
+
+      - name: Verify Verus IR and check generated JAX kernels byte-for-byte
+        run: |
+          bash verus/build.sh rabbit_jax/_verified_kernels.py --check
+
+  lean4-verify:
+    name: Lean 4 Real-Analysis Proofs
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install elan & Lean 4
+        run: |
+          curl -sSf https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> $GITHUB_PATH
+
+      - name: Verify Lean 4 theorems (0 sorry)
+        working-directory: proofs
+        run: lake build
+
+  pytest-suite:
+    name: Drop-in Rabbit & Generated JAX Kernel Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          pip install --upgrade pip
+          pip install -e ".[dev]"
+
+      - name: Run test suite (zero TensorFlow)
+        run: pytest -v tests/

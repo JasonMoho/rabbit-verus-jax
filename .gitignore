@@ -1,0 +1,12 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+build/
+dist/
+verus/build/
+proofs/.lake/
+*.hdf5
+*.root
+*.dylib
+*.so
