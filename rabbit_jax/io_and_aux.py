@@ -23,6 +23,14 @@ from pathlib import Path
 from typing import Any, Iterable, Optional, Sequence, Union
 
 import h5py
+
+os.environ.setdefault("JAX_USE_SIMPLIFIED_JAXPR_CONSTANTS", "1")
+os.environ.setdefault("XLA_PYTHON_CLIENT_PREALLOCATE", "false")
+os.environ.setdefault("XLA_PYTHON_CLIENT_ALLOCATOR", "platform")
+if "xla_gpu_autotune_level" not in os.environ.get("XLA_FLAGS", ""):
+    _cur_xla = os.environ.get("XLA_FLAGS", "").strip()
+    os.environ["XLA_FLAGS"] = (f"{_cur_xla} --xla_gpu_autotune_level=0").strip()
+
 import jax
 
 jax.config.update("jax_enable_x64", True)
@@ -1338,7 +1346,10 @@ class JaxFitInputData:
                 )
             else:
                 self.norm = jnp.asarray(read_h5_array(f["hnorm"]))
-                self.logk = jnp.asarray(read_h5_array(f["hlogk"]))
+                # Keep dense logk on host CPU memory until JaxFitter performs
+                # any fold preprocessing / reshaping and uploads a single copy
+                # to GPU (prevents 2x-3x multi-GB GPU OOM on 18k-bin fits).
+                self.logk = read_h5_array(f["hlogk"])
                 self.logk_csr = None
 
             if "hbetavariations" in f.keys():
@@ -1401,7 +1412,9 @@ class JaxFitInputData:
                 )
 
             if "hnorm_folds" in f.keys():
-                self.norm_folds = jnp.asarray(read_h5_array(f["hnorm_folds"]))
+                # Keep fold tensors in host NumPy memory so opt-out and noisy-template
+                # sharing run in-place on CPU with zero GPU spike before a single upload.
+                self.norm_folds = read_h5_array(f["hnorm_folds"])
                 self.mcstat_fold_k = int(
                     f.attrs.get("mcstat_fold_k", self.norm_folds.shape[0])
                 )
@@ -1411,23 +1424,21 @@ class JaxFitInputData:
                         "variances (hsumw2_folds); rewrite it with the current "
                         "TensorWriter."
                     )
-                self.sumw2_folds = jnp.asarray(read_h5_array(f["hsumw2_folds"]))
+                self.sumw2_folds = read_h5_array(f["hsumw2_folds"])
             else:
                 self.norm_folds = None
                 self.sumw2_folds = None
                 self.mcstat_fold_k = None
 
             if "hlogk_folds" in f.keys():
-                self.logk_folds = jnp.asarray(read_h5_array(f["hlogk_folds"]))
+                self.logk_folds = read_h5_array(f["hlogk_folds"])
             else:
                 self.logk_folds = None
 
             if "hlogk_folds_delta" in f.keys():
-                self.logk_folds_delta = jnp.asarray(
-                    read_h5_array(f["hlogk_folds_delta"])
-                )
-                self.mcstat_folded_syst_idx = jnp.asarray(
-                    read_h5_array(f["hmcstat_folded_syst_idx"])
+                self.logk_folds_delta = read_h5_array(f["hlogk_folds_delta"])
+                self.mcstat_folded_syst_idx = read_h5_array(
+                    f["hmcstat_folded_syst_idx"]
                 )
             else:
                 self.logk_folds_delta = None

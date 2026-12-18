@@ -79,9 +79,22 @@ def _read_fallback_group(g: h5py.Group) -> dict[str, Any]:
             vals = np.asarray(item["values"][...], dtype=np.float64)
             var = np.asarray(item["variances"][...], dtype=np.float64) if "variances" in item else None
             axes: dict[str, list[str]] = {}
-            for ak in item.keys():
-                if ak.startswith("axes_"):
-                    aname = ak[len("axes_") :]
+            if "axis_names" in item.attrs:
+                ordered_axes = [
+                    s.decode("utf-8") if isinstance(s, bytes) else str(s)
+                    for s in item.attrs["axis_names"]
+                ]
+            else:
+                raw_axes = [ak[len("axes_") :] for ak in item.keys() if ak.startswith("axes_")]
+                if set(raw_axes) == {"parms", "impacts"}:
+                    ordered_axes = ["parms", "impacts"]
+                elif set(raw_axes) == {"parms_x", "parms_y"}:
+                    ordered_axes = ["parms_x", "parms_y"]
+                else:
+                    ordered_axes = raw_axes
+            for aname in ordered_axes:
+                ak = f"axes_{aname}"
+                if ak in item:
                     axes[aname] = [
                         s.decode("utf-8") if isinstance(s, bytes) else str(s)
                         for s in item[ak][...]
@@ -443,6 +456,7 @@ def write_fitresults_hdf5(
                     lbls = [str(x) for x in r.get(labels_key, systs)]
                     if mat.shape == (len(target_names), len(lbls)):
                         gm = g.create_group(hname)
+                        gm.attrs["axis_names"] = ["parms", "impacts"]
                         gm.create_dataset("axes_parms", data=np.array(target_names, dtype=object), dtype=vlen_str)
                         gm.create_dataset("axes_impacts", data=np.array(lbls, dtype=object), dtype=vlen_str)
                         gm.create_dataset("values", data=mat)

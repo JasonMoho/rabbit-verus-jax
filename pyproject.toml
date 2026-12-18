@@ -24,3 +24,6 @@ script-files = ["bin/rabbit_fit.py", "bin/rabbit_text2hdf5.py"]
 
 [tool.setuptools.packages.find]
 include = ["rabbit*", "rabbit_jax*"]
+
+[tool.pytest.ini_options]
+python_files = ["test_*.py", "fuzz_*.py"]

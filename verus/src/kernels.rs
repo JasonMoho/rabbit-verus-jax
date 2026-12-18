@@ -320,21 +320,25 @@ pub fn build_poisson_saturated_nll() -> (k: Kernel)
     let c_min = b.c(ConstVal::MinPos1e300);
     let c_thresh = b.c(ConstVal::TaylorThresh1e4);
 
-    let nexp_safe = b.max(nexp, c_min);
+    let nexp_pos = b.max(nexp, c_min);
     let pos = b.gt(nobs, c0);
     let n_safe = b.where_(pos, nobs, c1);
-    let diff = b.sub(nexp_safe, n_safe);
+    let nexp_for_pos = b.where_(pos, nexp_pos, c1);
+    let diff = b.sub(nexp_for_pos, n_safe);
     let u = b.div(diff, n_safe);
     let taylor = emit_bc_taylor_5th(&mut b, u);
 
     let abs_u = b.abs(u);
     let small = b.lt(abs_u, c_thresh);
     let large = b.not_(small);
-    let l1p = b.safe_log1p(u, large);
-    let exact = b.sub(u, l1p);
-    let chosen = b.where_(small, taylor, exact);
-    let pois_pos = b.mul(n_safe, chosen);
-    let per_bin = b.where_(pos, pois_pos, nexp_safe);
+    let log_nexp = b.safe_log(nexp_for_pos, large);
+    let log_nobs = b.safe_log(n_safe, large);
+    let log_ratio = b.sub(log_nexp, log_nobs);
+    let n_log_ratio = b.mul(n_safe, log_ratio);
+    let exact_pos = b.sub(diff, n_log_ratio);
+    let taylor_pos = b.mul(n_safe, taylor);
+    let pois_pos = b.where_(small, taylor_pos, exact_pos);
+    let per_bin = b.where_(pos, pois_pos, nexp);
     let out = b.sum_all(per_bin);
     b.finish(out, Rank::Scalar)
 }
@@ -593,7 +597,12 @@ pub fn build_bb_profile_poisson_normal_mult_full() -> (k: Kernel)
     let neg_nobs = b.neg(nobs);
     let qbeta = b.mul(neg_nobs, n2k_sum);
     let nbeta = emit_quad_positive_root(&mut b, c1, pbeta, qbeta, Rank::Vec1D);
-    let ratio = b.div(nobs, nbeta);
+    let c0 = b.c(ConstVal::Int(0));
+    let nbeta_pos = b.gt(nbeta, c0);
+    let nobs_pos = b.gt(nobs, c0);
+    let ratio_raw = b.safe_div(nobs, nbeta, nbeta_pos);
+    let ratio_pos = b.where_(nbeta_pos, ratio_raw, c0);
+    let ratio = b.where_(nobs_pos, ratio_pos, c0);
     let r_m1 = b.sub(ratio, c1);
     let r_m1_2d = b.expand_last_1d(r_m1);
     let step_num = b.mul(r_m1_2d, norm_p);
@@ -670,7 +679,12 @@ pub fn build_bb_profile_poisson_normal_add_full() -> (k: Kernel)
     let p2 = b.sub(p1, norm_p);
     let pbeta = b.sum_last_2d(p2);
     let nbeta = emit_quad_positive_root(&mut b, c1, pbeta, qbeta, Rank::Vec1D);
-    let ratio = b.div(nobs, nbeta);
+    let c0 = b.c(ConstVal::Int(0));
+    let nbeta_pos = b.gt(nbeta, c0);
+    let nobs_pos = b.gt(nobs, c0);
+    let ratio_raw = b.safe_div(nobs, nbeta, nbeta_pos);
+    let ratio_pos = b.where_(nbeta_pos, ratio_raw, c0);
+    let ratio = b.where_(nobs_pos, ratio_pos, c0);
     let r_m1 = b.sub(ratio, c1);
     let r_m1_2d = b.expand_last_1d(r_m1);
     let step = b.mul(r_m1_2d, sbeta);

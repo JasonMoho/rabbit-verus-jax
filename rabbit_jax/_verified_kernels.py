@@ -88,33 +88,37 @@ def poisson_saturated_nll(nexp, nobs):
     _v6 = jnp.maximum(nexp, _v4)
     _v7 = (nobs > _v2)
     _v8 = jnp.where(_v7, nobs, _v3)
-    _v9 = (_v6 - _v8)
-    _v10 = (_v9 / _v8)
-    _v11 = (1.0 / 2.0)
-    _v12 = (1.0 / 3.0)
-    _v13 = (1.0 / 4.0)
-    _v14 = (1.0 / 5.0)
-    _v15 = (1.0 / 6.0)
-    _v16 = (_v10 * _v10)
-    _v17 = (_v10 * _v15)
-    _v18 = (_v14 - _v17)
-    _v19 = (_v10 * _v18)
-    _v20 = (_v13 - _v19)
-    _v21 = (_v10 * _v20)
-    _v22 = (_v12 - _v21)
-    _v23 = (_v10 * _v22)
-    _v24 = (_v11 - _v23)
-    _v25 = (_v16 * _v24)
-    _v26 = jnp.abs(_v10)
-    _v27 = (_v26 < _v5)
-    _v28 = (~_v27)
-    _v29 = jnp.log1p(jnp.where(_v28, _v10, 0.0))
-    _v30 = (_v10 - _v29)
-    _v31 = jnp.where(_v27, _v25, _v30)
-    _v32 = (_v8 * _v31)
-    _v33 = jnp.where(_v7, _v32, _v6)
-    _v34 = jnp.sum(_v33)
-    return _v34
+    _v9 = jnp.where(_v7, _v6, _v3)
+    _v10 = (_v9 - _v8)
+    _v11 = (_v10 / _v8)
+    _v12 = (1.0 / 2.0)
+    _v13 = (1.0 / 3.0)
+    _v14 = (1.0 / 4.0)
+    _v15 = (1.0 / 5.0)
+    _v16 = (1.0 / 6.0)
+    _v17 = (_v11 * _v11)
+    _v18 = (_v11 * _v16)
+    _v19 = (_v15 - _v18)
+    _v20 = (_v11 * _v19)
+    _v21 = (_v14 - _v20)
+    _v22 = (_v11 * _v21)
+    _v23 = (_v13 - _v22)
+    _v24 = (_v11 * _v23)
+    _v25 = (_v12 - _v24)
+    _v26 = (_v17 * _v25)
+    _v27 = jnp.abs(_v11)
+    _v28 = (_v27 < _v5)
+    _v29 = (~_v28)
+    _v30 = jnp.log(jnp.where(_v29, _v9, 1.0))
+    _v31 = jnp.log(jnp.where(_v29, _v8, 1.0))
+    _v32 = (_v30 - _v31)
+    _v33 = (_v8 * _v32)
+    _v34 = (_v10 - _v33)
+    _v35 = (_v8 * _v26)
+    _v36 = jnp.where(_v28, _v35, _v34)
+    _v37 = jnp.where(_v7, _v36, nexp)
+    _v38 = jnp.sum(_v37)
+    return _v38
 
 
 def chisq_nll(nexp, nobs, varnobs):
@@ -265,14 +269,19 @@ def bb_profile_poisson_normal_mult_full(norm_profile, nobs, kstat, b0, betamask)
     _v26 = (_v25 + _v24)
     _v27 = (_v18 * _v26)
     _v28 = (_v27 / _v5)
-    _v29 = (nobs / _v28)
-    _v30 = (_v29 - _v5)
-    _v31 = _v30[..., None]
-    _v32 = (_v31 * norm_profile)
-    _v33 = (_v32 / kstat)
-    _v34 = (b0 + _v33)
-    _v35 = jnp.where(betamask, b0, _v34)
-    return _v35
+    _v29 = 0.0
+    _v30 = (_v28 > _v29)
+    _v31 = (nobs > _v29)
+    _v32 = (nobs / jnp.where(_v30, _v28, 1.0))
+    _v33 = jnp.where(_v30, _v32, _v29)
+    _v34 = jnp.where(_v31, _v33, _v29)
+    _v35 = (_v34 - _v5)
+    _v36 = _v35[..., None]
+    _v37 = (_v36 * norm_profile)
+    _v38 = (_v37 / kstat)
+    _v39 = (b0 + _v38)
+    _v40 = jnp.where(betamask, b0, _v39)
+    return _v40
 
 
 def bb_profile_poisson_normal_add_lite(nexp_profile, nobs, sbeta, varbeta, b0):
@@ -326,12 +335,17 @@ def bb_profile_poisson_normal_add_full(norm_profile, nobs, sbeta, varbeta, b0):
     _v23 = (_v22 + _v21)
     _v24 = (_v15 * _v23)
     _v25 = (_v24 / _v5)
-    _v26 = (nobs / _v25)
-    _v27 = (_v26 - _v5)
-    _v28 = _v27[..., None]
-    _v29 = (_v28 * sbeta)
-    _v30 = (b0 + _v29)
-    return _v30
+    _v26 = 0.0
+    _v27 = (_v25 > _v26)
+    _v28 = (nobs > _v26)
+    _v29 = (nobs / jnp.where(_v27, _v25, 1.0))
+    _v30 = jnp.where(_v27, _v29, _v26)
+    _v31 = jnp.where(_v28, _v30, _v26)
+    _v32 = (_v31 - _v5)
+    _v33 = _v32[..., None]
+    _v34 = (_v33 * sbeta)
+    _v35 = (b0 + _v34)
+    return _v35
 
 
 def bb_profile_chisq_gamma_lite(n_active_safe, n_zero_var, nobs, varnobs, kstat, b0, betamask):

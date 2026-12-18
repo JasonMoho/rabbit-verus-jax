@@ -265,7 +265,7 @@ def common_parser() -> argparse.ArgumentParser:
         default="taper",
         choices=["taper", "tanh"],
     )
-    parser.add_argument("--covMode", default="observed", choices=["observed", "fisher"])
+    parser.add_argument("--covMode", default="observed", choices=["observed", "fisher", "sandwich"])
     parser.add_argument("--paramModel", default=None, nargs="+", action="append")
     parser.add_argument("-m", "--mapping", nargs="+", action="append", default=[])
     parser.add_argument("--compositeMapping", action="store_true")

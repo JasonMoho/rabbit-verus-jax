@@ -9,12 +9,22 @@ and writes upstream-compatible `fitresults*.hdf5` files.
 
 from __future__ import annotations
 
+import atexit
 import logging
+import logging.handlers
 import os
 import sys
 import time
 from pathlib import Path
 from typing import Any, Optional, Sequence
+
+# Configure JAX/XLA memory defaults BEFORE any transitive `import jax`.
+os.environ.setdefault("JAX_USE_SIMPLIFIED_JAXPR_CONSTANTS", "1")
+os.environ.setdefault("XLA_PYTHON_CLIENT_PREALLOCATE", "false")
+os.environ.setdefault("XLA_PYTHON_CLIENT_ALLOCATOR", "platform")
+if "xla_gpu_autotune_level" not in os.environ.get("XLA_FLAGS", ""):
+    _cur_xla = os.environ.get("XLA_FLAGS", "").strip()
+    os.environ["XLA_FLAGS"] = (f"{_cur_xla} --xla_gpu_autotune_level=0").strip()
 
 import numpy as np
 
@@ -28,6 +38,7 @@ from rabbit import io_tools as riotools  # noqa: E402
 from rabbit import parsing as rparsing  # noqa: E402
 from rabbit.constraints import helpers as rcons_helpers  # noqa: E402
 from rabbit.param_models import helpers as rpm_helpers  # noqa: E402
+from rabbit_jax import _verified_dispatch as _vd  # noqa: E402
 
 logger = logging.getLogger("rabbit_fit")
 
@@ -57,7 +68,7 @@ def make_parser():
     parser.add_argument("--computeVariations", default=False, action="store_true")
     parser.add_argument("--computeSaturatedProjectionTests", default=False, action="store_true")
     parser.add_argument("--noChi2", default=False, action="store_true")
-    parser.add_argument("--externalPostfit", default=None, type=str)
+    parser.add_argument("--externalPostfit", "--snapshot", dest="externalPostfit", default=None, type=str)
     parser.add_argument("--externalPostfitResult", default=None, type=str)
     parser.add_argument("--noFit", default=False, action="store_true")
     parser.add_argument("--noPostfitProfileBB", default=False, action="store_true")
@@ -139,21 +150,37 @@ def _compute_traditional_impacts(
     # include both "stat" and "Total" columns in impacts_grouped.
     all_grp_names = list(grp_names) + ["stat", "Total"]
     grp_mat = np.zeros((nt, len(all_grp_names)), dtype=np.float64)
+    import jax
+    import jax.numpy as jnp
+
+    use_gpu_solve = any(d.platform == "gpu" for d in jax.devices())
+
+    def _fast_quad_solve(sub_m: np.ndarray, v_mat: np.ndarray) -> np.ndarray:
+        if use_gpu_solve and sub_m.shape[0] >= 256:
+            sol_j = jnp.linalg.solve(
+                jnp.asarray(sub_m, dtype=jnp.float64),
+                jnp.asarray(v_mat.T, dtype=jnp.float64),
+            )
+            sol_np = np.asarray(sol_j, dtype=np.float64)
+            if np.all(np.isfinite(sol_np)):
+                return np.einsum("ij,ji->i", v_mat, sol_np)
+        sol_np = np.linalg.solve(sub_m, v_mat.T)
+        return np.einsum("ij,ji->i", v_mat, sol_np)
+
     for gi, mem in enumerate(grp_idxs):
         if not mem:
             continue
         sub = cov[np.ix_(mem, mem)]
         V = cov[np.ix_(t_idx, mem)]  # (nt, |mem|)
         try:
-            sol = np.linalg.solve(sub, V.T)  # Single LU factorization for all targets!
-            val_sq = np.einsum("ij,ji->i", V, sol)
+            val_sq = _fast_quad_solve(sub, V)
             grp_mat[:, gi] = np.sqrt(np.maximum(val_sq, 0.0))
-        except np.linalg.LinAlgError:
+        except Exception:
             loc = [m for m in mem if 0 <= m < npar]
             if imp_mat is not None and loc:
                 grp_mat[:, gi] = np.linalg.norm(imp_mat[:, loc], axis=1)
 
-    # Stat remainder (single LU factorization over all constrained systematics) and Total
+    # Stat remainder (single GPU/LU solve over all constrained systematics) and Total
     if constrained_mask is not None:
         all_s = [i for i in range(syst_off, syst_off + nsyst) if bool(constrained_mask[i])]
     else:
@@ -165,9 +192,8 @@ def _compute_traditional_impacts(
         sub = cov[np.ix_(all_s, all_s)]
         V = cov[np.ix_(t_idx, all_s)]
         try:
-            sol = np.linalg.solve(sub, V.T)
-            syst_v = np.einsum("ij,ji->i", V, sol)
-        except np.linalg.LinAlgError:
+            syst_v = _fast_quad_solve(sub, V)
+        except Exception:
             if imp_mat is not None:
                 syst_v = np.sum(imp_mat[:, all_s] ** 2, axis=1)
     grp_mat[:, -2] = np.sqrt(np.maximum(tot_v - syst_v, 0.0))
@@ -219,6 +245,34 @@ def _run_single_jax_dataset(
     elif do_blinding:
         fitter.blinding.arm(True)
 
+    # Restore external postfit / snapshot parameters (and optional covariance) before fitting or --noFit
+    if args.externalPostfit is not None:
+        fitter.load_fitresult(
+            args.externalPostfit,
+            args.externalPostfitResult,
+            profile=not bool(args.noPostfitProfileBB),
+        )
+
+    # Build Verus-verified fit dispatch plan (enforces zero silent fallbacks across
+    # --covMode, --mcStatDebias, --externalPostfit/--snapshot + --noFit, --globalImpacts).
+    dispatch_req = _vd.FitDispatchRequest(
+        cov_mode=_vd.CovMode(str(args.covMode)),
+        debias_mode=_vd.DebiasMode(str(args.mcStatDebias)),
+        debias_cov_mode=_vd.DebiasCovMode(str(args.mcStatDebiasCov)),
+        has_folds=bool(getattr(fitter, "_fold_debias_active", lambda: False)()),
+        has_mcstat_m=bool(getattr(fitter, "mcstat_M", None) is not None),
+        want_global_impacts=bool(args.globalImpacts),
+        global_impacts_ok=True,
+        has_external_postfit=(args.externalPostfit is not None),
+        external_has_cov=bool(getattr(fitter, "external_cov_loaded", False)),
+        no_fit=bool(args.noFit),
+        prefit_only=bool(args.prefitOnly),
+        no_hessian=bool(args.noHessian),
+        no_edm=bool(args.noEDM),
+        is_asimov=(dataset_kind == "asimov"),
+    )
+    plan = _vd.build_fit_dispatch_plan(dispatch_req)
+
     npar = fitter.npar
     npoi = fitter.npoi
     npou = fitter.npou
@@ -236,127 +290,233 @@ def _run_single_jax_dataset(
         uncon = fitter.cw_np == 0.0
         prefit_var = np.where(uncon, float(args.prefitUnconstrainedNuisanceUncertainty) ** 2, prefit_var)
 
-    if not args.prefitOnly and not args.noFit:
-        method = args.minimizerMethod
-        if method in ("tf-trust-exact", "tf-trust-ncg", "tf-trust-krylov"):
-            method = method[3:]
-        if not fitter.constraints and method == "trust-krylov" and npar <= 128:
-            method = "trust-exact"
-        maxiter = int(args.minimizerMaxiter) if args.minimizerMaxiter is not None else 500
-        fitter.minimize(method=method, maxiter=maxiter)
+    # For Asimov datasets with MC-stat de-biasing, recentre the objective and switch covMode to fisher
+    is_asimov_debiased = (dataset_kind == "asimov") and plan.debias_active
+    if is_asimov_debiased:
+        fitter.set_mcstat_asimov(True)
 
-    nll_red = float(fitter.reduced_nll())
-    nll_full = nll_red
-    edm = float(getattr(fitter, "edmval", 0.0))
-    status = int(getattr(fitter, "status", 0))
-    cov_raw = np.asarray(
-        getattr(fitter, "cov", np.zeros((npar, npar), dtype=np.float64)),
-        dtype=np.float64,
-    )
-    covstatus = 3 if (status == 0 and np.all(np.isfinite(cov_raw)) and np.any(np.diag(cov_raw) > 0.0)) else 0
+    try:
+        if plan.run_minimize:
+            method = args.minimizerMethod
+            if method in ("tf-trust-exact", "tf-trust-ncg", "tf-trust-krylov"):
+                method = method[3:]
+            if not fitter.constraints and method == "trust-krylov" and npar <= 128:
+                method = "trust-exact"
+            maxiter = int(args.minimizerMaxiter) if args.minimizerMaxiter is not None else None
+            fitter.minimize(
+                method=method,
+                maxiter=maxiter,
+                mcstat_warm_start=(plan.restore_snapshot == _vd.SnapshotRestoreMode.NONE),
+            )
+        elif plan.recompute_cov:
+            # --noFit with snapshot (or no external cov): Verus plan mandates recomputing cov/EDM
+            fitter.compute_postfit_covariances(cov_mode=plan.effective_cov_mode.value)
+            fitter.status = 0
 
-    params_rep, cov_rep = _reported_params_and_cov(
-        fitter.x,
-        cov_raw,
-    )
-    variances_rep = np.maximum(np.diag(cov_rep), 0.0)
-
-    systgroups = [g.decode("utf-8") if isinstance(g, bytes) else str(g) for g in indata.systgroups]
-    systgroupidxs = [list(map(int, idxs)) for idxs in indata.systgroupidxs]
-
-    out: dict[str, Any] = {
-        "param_names": all_names,
-        "poi_names": poi_names,
-        "syst_names": syst_names,
-        "params": params_rep,
-        "variances": variances_rep,
-        "prefit_params": prefit_x,
-        "prefit_variances": prefit_var,
-        "cov": cov_rep,
-        "nllvalfull": nll_full,
-        "nllvalreduced": nll_red,
-        "edmval": edm,
-        "status": status,
-        "covstatus": covstatus,
-    }
-
-    if args.doImpacts or args.globalImpacts:
-        noi_indices = [npoi + npou + int(i) for i in indata.noiidxs if 0 <= int(i) < nsyst]
-        target_indices = list(range(npoi)) + noi_indices
-        target_names = [all_names[i] for i in target_indices]
-        out["impact_target_names"] = target_names
-        imp_mat, _, grp_mat, grp_labels = _compute_traditional_impacts(
-            cov_rep,
-            target_indices=target_indices,
-            npoi=npoi,
-            npou=npou,
-            nsyst=nsyst,
-            systgroups=systgroups,
-            systgroupidxs=systgroupidxs,
-            constrained_mask=(fitter.cw_np > 0.0),
+        nll_red = float(fitter.reduced_nll())
+        nll_full = nll_red
+        edm = float(getattr(fitter, "edmval", 0.0))
+        status = int(getattr(fitter, "status", 0))
+        cov_raw = np.asarray(
+            getattr(fitter, "cov", np.zeros((npar, npar), dtype=np.float64)),
+            dtype=np.float64,
         )
-        if args.doImpacts:
-            out["impacts"] = imp_mat
-            out["impact_labels"] = all_names
-            out["impacts_grouped"] = grp_mat
-            out["impact_group_labels"] = grp_labels
-        if args.globalImpacts and hasattr(fitter, "global_impacts_parms"):
-            gi = fitter.global_impacts_parms()
-            if isinstance(gi, dict) and gi.get("impacts") is not None and np.asarray(gi["impacts"]).shape[0] == len(target_names):
-                gmat = np.asarray(gi["impacts"], dtype=np.float64)
+        covstatus = 3 if (status == 0 and np.all(np.isfinite(cov_raw)) and np.any(np.diag(cov_raw) > 0.0)) else 0
+
+        params_rep, cov_rep = _reported_params_and_cov(
+            fitter.x,
+            cov_raw,
+        )
+        variances_rep = np.maximum(np.diag(cov_rep), 0.0)
+
+        systgroups = [g.decode("utf-8") if isinstance(g, bytes) else str(g) for g in indata.systgroups]
+        systgroupidxs = [list(map(int, idxs)) for idxs in indata.systgroupidxs]
+
+        out: dict[str, Any] = {
+            "param_names": all_names,
+            "poi_names": poi_names,
+            "syst_names": syst_names,
+            "params": params_rep,
+            "variances": variances_rep,
+            "prefit_params": prefit_x,
+            "prefit_variances": prefit_var,
+            "cov": cov_rep,
+            "nllvalfull": nll_full,
+            "nllvalreduced": nll_red,
+            "edmval": edm,
+            "status": status,
+            "covstatus": covstatus,
+        }
+
+        if args.doImpacts or args.globalImpacts:
+            noi_indices = [npoi + npou + int(i) for i in indata.noiidxs if 0 <= int(i) < nsyst]
+            target_indices = list(range(npoi)) + noi_indices
+            target_names = [all_names[i] for i in target_indices]
+            out["impact_target_names"] = target_names
+            imp_mat, _, grp_mat, grp_labels = _compute_traditional_impacts(
+                cov_rep,
+                target_indices=target_indices,
+                npoi=npoi,
+                npou=npou,
+                nsyst=nsyst,
+                systgroups=systgroups,
+                systgroupidxs=systgroupidxs,
+                constrained_mask=(fitter.cw_np > 0.0),
+            )
+            if args.doImpacts:
+                out["impacts"] = imp_mat
+                out["impact_labels"] = all_names
+                out["impacts_grouped"] = grp_mat
+                out["impact_group_labels"] = grp_labels
+            if args.globalImpacts:
+                gi_err: Optional[Exception] = None
+                gmat = None
+                ggrp = None
+                g_labels = list(grp_labels)
+                try:
+                    if not hasattr(fitter, "global_impacts_parms"):
+                        raise RuntimeError("Fitter does not expose global_impacts_parms()")
+                    gi_cov = getattr(fitter, "cov_curv", None) if (plan.debias_active or plan.use_sandwich_cov) else None
+                    gi_extra = getattr(fitter, "mcstat_extra_var", None) if (plan.debias_active or plan.use_sandwich_cov) else None
+                    gi = fitter.global_impacts_parms(cov=gi_cov, mcstat_extra_var=gi_extra)
+                    if isinstance(gi, tuple) and len(gi) == 2:
+                        gmat = np.asarray(gi[0], dtype=np.float64)
+                        ggrp = np.asarray(gi[1], dtype=np.float64)
+                        g_labels = (
+                            list(fitter.global_impact_group_labels(has_mcstat_extra=(gi_extra is not None)))
+                            if hasattr(fitter, "global_impact_group_labels")
+                            else list(grp_labels)
+                        )
+                    elif isinstance(gi, dict) and gi.get("impacts") is not None:
+                        gmat = np.asarray(gi["impacts"], dtype=np.float64)
+                        ggrp = np.asarray(gi["grouped"], dtype=np.float64) if gi.get("grouped") is not None else None
+                        g_labels = list(gi.get("group_names", grp_labels))
+                    else:
+                        raise RuntimeError(f"Unexpected return value from global_impacts_parms(): {type(gi)!r}")
+                    if not np.all(np.isfinite(gmat)) or (ggrp is not None and not np.all(np.isfinite(ggrp))):
+                        raise RuntimeError("Non-finite values produced by global_impacts_parms()")
+                    gi_ok = True
+                except Exception as exc:
+                    gi_ok = False
+                    gi_err = exc
+
+                # Verus-verified zero-silent-fallback enforcement: NEVER fall back to traditional impacts!
+                gi_plan = _vd.build_fit_dispatch_plan(
+                    _vd.FitDispatchRequest(
+                        cov_mode=dispatch_req.cov_mode,
+                        debias_mode=dispatch_req.debias_mode,
+                        debias_cov_mode=dispatch_req.debias_cov_mode,
+                        has_folds=dispatch_req.has_folds,
+                        has_mcstat_m=dispatch_req.has_mcstat_m,
+                        want_global_impacts=True,
+                        global_impacts_ok=gi_ok,
+                        has_external_postfit=dispatch_req.has_external_postfit,
+                        external_has_cov=dispatch_req.external_has_cov,
+                        no_fit=dispatch_req.no_fit,
+                        prefit_only=dispatch_req.prefit_only,
+                        no_hessian=dispatch_req.no_hessian,
+                        no_edm=dispatch_req.no_edm,
+                        is_asimov=dispatch_req.is_asimov,
+                    )
+                )
+                if gi_plan.abort_on_global_impacts_failure or gi_plan.global_impacts_outcome == _vd.GlobalImpactsOutcome.HARD_ERROR:
+                    raise RuntimeError(
+                        f"--globalImpacts failed (Verus dispatch forbids silent fallback to traditional impacts): {gi_err}"
+                    ) from gi_err
+
+                assert gmat is not None
                 out["global_impacts"] = gmat
                 out["global_impact_labels"] = all_names if gmat.shape[1] == len(all_names) else syst_names
-                if gi.get("grouped") is not None:
-                    out["global_impacts_grouped"] = np.asarray(gi["grouped"], dtype=np.float64)
-                    out["global_impact_group_labels"] = list(gi.get("group_names", grp_labels))
+                if ggrp is not None:
+                    out["global_impacts_grouped"] = ggrp
+                    out["global_impact_group_labels"] = g_labels
+
+        if (not args.noChi2) and (not args.prefitOnly) and (not args.noFit) and (not fitter.constraints):
+            out["chi2"] = float(2.0 * nll_red)
+            out["ndf"] = int(fitter.ndfsat)
+            if args.mapping or args.saveHists:
+                try:
+                    c_res = fitter.chi2_mapping_response()
+                    out["chi2"] = float(c_res["chi2"])
+                    out["ndf"] = int(c_res["ndf"])
+                except Exception:
+                    pass
+
+        if args.significance is not None:
+            targets = args.significance if len(args.significance) > 0 else poi_names
+            sig_out = {}
+            for t in targets:
+                if t in fitter._parm_to_idx:
+                    sig_out[t] = fitter.significance(t)
+            out["significance"] = sig_out
+
+        if args.scan is not None:
+            targets = args.scan if len(args.scan) > 0 else poi_names
+            scans_out = {}
+            for t in targets:
+                if t in fitter._parm_to_idx:
+                    grid, d2nll, edms = fitter.nll_scan(
+                        t, n_points=int(args.scanPoints), scan_range=float(args.scanRange)
+                    )
+                    scans_out[t] = {"grid": grid, "delta_2nll": d2nll, "edms": edms}
+            out["scans"] = scans_out
+
+        return out
+    finally:
+        if is_asimov_debiased:
+            fitter.set_mcstat_asimov(False)
+
+
+def _configure_logging(verbose: int) -> None:
+    """Configure buffered logging for rabbit loggers while silencing JAX internal DEBUG spam."""
+    level = {0: logging.CRITICAL, 1: logging.ERROR, 2: logging.WARNING, 3: logging.INFO, 4: logging.DEBUG}[
+        int(verbose)
+    ]
+    fmt = logging.Formatter("%(levelname)s [rabbit_fit] %(message)s")
+    stream_handler = logging.StreamHandler()
+    stream_handler.setFormatter(fmt)
+    # Buffer DEBUG/INFO log records in memory (flushed on WARNING+ or capacity or at exit)
+    # so writing verbose logs to networked filesystems (e.g. Ceph) never stalls execution.
+    mem_handler = logging.handlers.MemoryHandler(
+        capacity=256,
+        flushLevel=logging.WARNING,
+        target=stream_handler,
+        flushOnClose=True,
+    )
+
+    def _safe_flush() -> None:
+        try:
+            st = getattr(stream_handler, "stream", None)
+            if st is not None and not getattr(st, "closed", False):
+                mem_handler.flush()
             else:
-                out["global_impacts"] = imp_mat
-                out["global_impact_labels"] = all_names
-                out["global_impacts_grouped"] = grp_mat
-                out["global_impact_group_labels"] = grp_labels
+                mem_handler.buffer.clear()
+        except Exception:
+            pass
 
-    if (not args.noChi2) and (not args.prefitOnly) and (not args.noFit) and (not fitter.constraints):
-        out["chi2"] = float(2.0 * nll_red)
-        out["ndf"] = int(fitter.ndfsat)
-        if args.mapping or args.saveHists:
-            try:
-                c_res = fitter.chi2_mapping_response()
-                out["chi2"] = float(c_res["chi2"])
-                out["ndf"] = int(c_res["ndf"])
-            except Exception:
-                pass
+    atexit.register(_safe_flush)
 
-    if args.significance is not None:
-        targets = args.significance if len(args.significance) > 0 else poi_names
-        sig_out = {}
-        for t in targets:
-            if t in fitter._parm_to_idx:
-                sig_out[t] = fitter.significance(t)
-        out["significance"] = sig_out
+    root = logging.getLogger()
+    root.handlers.clear()
+    root.setLevel(logging.WARNING)
+    root.addHandler(mem_handler)
 
-    if args.scan is not None:
-        targets = args.scan if len(args.scan) > 0 else poi_names
-        scans_out = {}
-        for t in targets:
-            if t in fitter._parm_to_idx:
-                grid, d2nll, edms = fitter.nll_scan(
-                    t, n_points=int(args.scanPoints), scan_range=float(args.scanRange)
-                )
-                scans_out[t] = {"grid": grid, "delta_2nll": d2nll, "edms": edms}
-        out["scans"] = scans_out
+    for noisy in ("jax", "jax._src", "jaxlib", "absl", "h5py", "matplotlib"):
+        logging.getLogger(noisy).setLevel(logging.WARNING)
 
-    return out
+    for name in ("rabbit", "rabbit_fit", "rabbit_jax"):
+        lg = logging.getLogger(name)
+        lg.setLevel(level)
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
     args = make_parser().parse_args(argv)
-    level = {0: logging.CRITICAL, 1: logging.ERROR, 2: logging.WARNING, 3: logging.INFO, 4: logging.DEBUG}[
-        int(args.verbose)
-    ]
-    logging.basicConfig(level=level, format="%(levelname)s [rabbit_fit] %(message)s")
+    _configure_logging(int(args.verbose))
 
     t0 = time.perf_counter()
     out_file = _resolve_outpath(args.outpath, args.outname, args.postfix)
+    if args.snapshotFile is None and float(getattr(args, "snapshotInterval", 0.0) or 0.0) > 0.0:
+        args.snapshotFile = str(out_file.with_name(f"{out_file.stem}_snapshot.hdf5"))
 
     indata = rinputdata.FitInputData(args.filename, pseudodata=args.pseudoData)
 

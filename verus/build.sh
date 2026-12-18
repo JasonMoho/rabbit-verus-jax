@@ -19,9 +19,15 @@ done
 BIN_PATH="${BUILD_DIR}/emit_rabbit_jax"
 OUT_PY="${1:-${SCRIPT_DIR}/../rabbit_jax/_verified_kernels.py}"
 MODE="${2:---out}"
+OUT_DIR="$(dirname "${OUT_PY}")"
+DISPATCH_PY="${OUT_DIR}/_verified_dispatch.py"
+DISPATCH_MODE="${MODE}-dispatch"
 
-echo "[verus] Verifying Rabbit IR + proofs and compiling ${BIN_PATH}..."
+echo "[verus] Verifying Rabbit IR + proofs + dispatch + VRAM budget and compiling ${BIN_PATH}..."
 verus --compile -O -o "${BIN_PATH}" "${SCRIPT_DIR}/src/main.rs"
 
 echo "[verus] Running ${BIN_PATH} ${MODE} ${OUT_PY}..."
 "${BIN_PATH}" "${MODE}" "${OUT_PY}"
+
+echo "[verus] Running ${BIN_PATH} ${DISPATCH_MODE} ${DISPATCH_PY}..."
+"${BIN_PATH}" "${DISPATCH_MODE}" "${DISPATCH_PY}"
