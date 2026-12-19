@@ -13,7 +13,6 @@ export PATH="${RABBIT_BASE}/bin:${PATH:-}"
 # and disable GPU GEMM autotune redzone buffer copies on 32 GB V100 GPUs.
 export JAX_USE_SIMPLIFIED_JAXPR_CONSTANTS="${JAX_USE_SIMPLIFIED_JAXPR_CONSTANTS:-1}"
 export XLA_PYTHON_CLIENT_PREALLOCATE="${XLA_PYTHON_CLIENT_PREALLOCATE:-false}"
-export XLA_PYTHON_CLIENT_ALLOCATOR="${XLA_PYTHON_CLIENT_ALLOCATOR:-platform}"
 if [[ "${XLA_FLAGS:-}" != *"xla_gpu_autotune_level"* ]]; then
   export XLA_FLAGS="${XLA_FLAGS:+${XLA_FLAGS} }--xla_gpu_autotune_level=0"
 fi

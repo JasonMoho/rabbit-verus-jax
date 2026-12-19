@@ -483,7 +483,7 @@ def share_noisy_fold_templates(
             d = lf[fi, b0:b1] - shared_c
             if asym:
                 d = np.sum(np.abs(d), axis=2)
-            df = np.sqrt(np.sum(np.square(d), axis=-1))
+            df = np.sqrt(np.einsum("...i,...i->...", d, d))
             if normal:
                 denom = np.abs(norm_arr[b0:b1]) * inv_k
                 df = np.where(denom > 0.0, df / np.where(denom > 0.0, denom, 1.0), 0.0)

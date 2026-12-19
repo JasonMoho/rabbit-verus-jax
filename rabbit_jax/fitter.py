@@ -22,7 +22,6 @@ from typing import Any, Callable, Optional, Sequence
 # autotuning does not allocate multi-GB redzone copies of logk/logk_folds.
 os.environ.setdefault("JAX_USE_SIMPLIFIED_JAXPR_CONSTANTS", "1")
 os.environ.setdefault("XLA_PYTHON_CLIENT_PREALLOCATE", "false")
-os.environ.setdefault("XLA_PYTHON_CLIENT_ALLOCATOR", "platform")
 if "xla_gpu_autotune_level" not in os.environ.get("XLA_FLAGS", ""):
     _cur_xla = os.environ.get("XLA_FLAGS", "").strip()
     os.environ["XLA_FLAGS"] = (f"{_cur_xla} --xla_gpu_autotune_level=0").strip()
@@ -40,6 +39,14 @@ from scipy.stats import norm as scipy_norm
 from . import _verified_dispatch as _vd
 from . import _verified_kernels as _vk
 from .bbstat import JaxBinByBinStat
+from .hybrid_logk import (
+    HybridLogkSpec,
+    build_hybrid_logk_from_host,
+    compute_chunk_sparse_caps,
+    hybrid_logk_matvec,
+    hybrid_logk_rmatvec,
+    materialize_hybrid_bin_chunk,
+)
 from .constraints import (
     Constraint,
     face_held_covariance,
@@ -461,14 +468,22 @@ class JaxFitter:
 
         # Prepare logk on host CPU first (ZERO duplicate GPU allocation!),
         # run any k-fold host preprocessing in bounded chunks BEFORE uploading
-        # a single compact 2D copy to GPU.
+        # a single compact (hybrid dense+BCSR or dense 2D) copy to GPU.
         self._has_logk = self.nsyst > 0 and getattr(indata, "logk", None) is not None
         lk_host_raw: Optional[np.ndarray] = None
         self._logk_is_sparse = False
         self._logk_dense_j: Optional[jax.Array] = None
         self._logk_obs_2d_j: Optional[jax.Array] = None
         self._logk_full_2d_j: Optional[jax.Array] = None
+        self._logk_obs_hybrid_j: Optional[tuple[Any, ...]] = None
+        self._logk_hybrid_spec: Optional[HybridLogkSpec] = None
+        self._logk_obs_indptr_h: Optional[np.ndarray] = None
+        self._logk_full_hybrid_j: Optional[tuple[Any, ...]] = None
+        self._logk_full_hybrid_spec: Optional[HybridLogkSpec] = None
         self._logk_k_dim: int = 0
+        self._force_hybrid_logk = bool(getattr(self.options, "forceHybridLogk", False))
+        self._disable_hybrid_logk = bool(getattr(self.options, "disableHybridLogk", False))
+        self._force_bin_dgemm = bool(getattr(self.options, "forceBinDgemm", False))
 
         if self._has_logk:
             if isinstance(indata.logk, SparseTensorData):
@@ -498,7 +513,10 @@ class JaxFitter:
         self._norm_folds_j: Optional[jax.Array] = None
         self._sumw2_folds_j: Optional[jax.Array] = None
         self._logk_folds_obs_2d_j: Optional[jax.Array] = None
-        self._logk_folds_j: Optional[jax.Array] = None
+        self._logk_folds_hybrid_j: Optional[tuple[Any, ...]] = None
+        self._logk_folds_hybrid_spec: Optional[HybridLogkSpec] = None
+        self._logk_folds_indptr_h: Optional[np.ndarray] = None
+        self._logk_folds_j: Optional[Any] = None
         self._n_folds: Optional[int] = None
         self._jackknife_weights: Optional[tuple[float, float, float]] = None
 
@@ -569,35 +587,88 @@ class JaxFitter:
             self._norm_folds_j = jnp.asarray(nf_np[:, : self.nbins], dtype=self.dtype)
             self._sumw2_folds_j = jnp.asarray(sw2f_np[:, : self.nbins], dtype=self.dtype)
             if lk_f_np is not None:
-                # Single contiguous 2D GPU upload of observed bins only: [k * nbins * nproc, k_dim]
                 lk_f_obs = lk_f_np[:, : self.nbins]
                 if not lk_f_obs.flags["C_CONTIGUOUS"]:
                     lk_f_obs = np.ascontiguousarray(lk_f_obs)
                 k_dim_f = int(self._logk_k_dim) if self._logk_k_dim > 0 else int(
                     lk_f_obs.size // max(1, self._n_folds * self.nbins * self.nproc)
                 )
-                self._logk_folds_obs_2d_j = jax.device_put(
-                    lk_f_obs.reshape((self._n_folds * self.nbins * self.nproc, k_dim_f))
+                hyb_f = (
+                    None
+                    if self._disable_hybrid_logk
+                    else build_hybrid_logk_from_host(
+                        lk_f_obs,
+                        n_folds=self._n_folds,
+                        nbins=self.nbins,
+                        nproc=self.nproc,
+                        k_dim=k_dim_f,
+                        force=self._force_hybrid_logk,
+                    )
                 )
-                self._logk_folds_j = self._logk_folds_obs_2d_j
+                if hyb_f is not None:
+                    self._logk_folds_hybrid_j, self._logk_folds_hybrid_spec, self._logk_folds_indptr_h = hyb_f
+                    self._logk_folds_j = self._logk_folds_hybrid_j
+                else:
+                    self._logk_folds_obs_2d_j = jax.device_put(
+                        lk_f_obs.reshape((self._n_folds * self.nbins * self.nproc, k_dim_f))
+                    )
+                    self._logk_folds_j = self._logk_folds_obs_2d_j
                 del lk_f_obs
             del lk_f_np
 
-        # Upload dense logk ONCE as a single compact 2D GPU buffer (zero duplicate copies!)
+        # Upload dense logk ONCE (Verus-verified hybrid dense+BCSR when compressible, else compact 2D)
         if self._has_logk and not self._logk_is_sparse and lk_host_raw is not None:
             k_dim = self._logk_k_dim
-            if self.nbins == self.nbinsfull:
-                self._logk_obs_2d_j = jax.device_put(
-                    lk_host_raw.reshape((self.nbins * self.nproc, k_dim))
+            lk_obs_view = lk_host_raw[: self.nbins]
+            hyb_obs = (
+                None
+                if self._disable_hybrid_logk
+                else build_hybrid_logk_from_host(
+                    lk_obs_view,
+                    n_folds=1,
+                    nbins=self.nbins,
+                    nproc=self.nproc,
+                    k_dim=k_dim,
+                    force=self._force_hybrid_logk,
                 )
-                self._logk_full_2d_j = self._logk_obs_2d_j
+            )
+            if hyb_obs is not None:
+                self._logk_obs_hybrid_j, self._logk_hybrid_spec, self._logk_obs_indptr_h = hyb_obs
+                if self.nbins == self.nbinsfull:
+                    self._logk_full_hybrid_j = self._logk_obs_hybrid_j
+                    self._logk_full_hybrid_spec = self._logk_hybrid_spec
+                else:
+                    hyb_full = build_hybrid_logk_from_host(
+                        lk_host_raw,
+                        n_folds=1,
+                        nbins=self.nbinsfull,
+                        nproc=self.nproc,
+                        k_dim=k_dim,
+                        force=True,
+                    )
+                    assert hyb_full is not None
+                    self._logk_full_hybrid_j, self._logk_full_hybrid_spec, _ = hyb_full
             else:
-                self._logk_full_2d_j = jax.device_put(
-                    lk_host_raw.reshape((self.nbinsfull * self.nproc, k_dim))
-                )
-                self._logk_obs_2d_j = self._logk_full_2d_j[: self.nbins * self.nproc]
-            self._logk_dense_j = self._logk_full_2d_j.reshape((self.nbinsfull, self.nproc, k_dim))
+                if self.nbins == self.nbinsfull:
+                    self._logk_obs_2d_j = jax.device_put(
+                        lk_host_raw.reshape((self.nbins * self.nproc, k_dim))
+                    )
+                    self._logk_full_2d_j = self._logk_obs_2d_j
+                else:
+                    self._logk_full_2d_j = jax.device_put(
+                        lk_host_raw.reshape((self.nbinsfull * self.nproc, k_dim))
+                    )
+                    self._logk_obs_2d_j = self._logk_full_2d_j[: self.nbins * self.nproc]
+                self._logk_dense_j = self._logk_full_2d_j.reshape((self.nbinsfull, self.nproc, k_dim))
             del lk_host_raw
+
+        # Cached linearization state for exact O(1)-primal HVP reuse inside minimize & Hessian assembly
+        self._state_version: int = 0
+        self._lin_hvp_cache: Optional[tuple[Any, ...]] = None
+        self._lin_hvp_cache_key: Optional[tuple[Any, ...]] = None
+        self._lin_hvp_last_x: Optional[np.ndarray] = None
+        self._cached_mt: Optional[tuple[Any, ...]] = None
+        self._has_frozen: bool = False
 
         # Debiasing active state & Asimov recentring state
         self._mcstat_debias_suspended = False
@@ -692,16 +763,25 @@ class JaxFitter:
 
     # --- State & Parameter Helpers -----------------------------------------
 
+    def _invalidate_lin_cache(self) -> None:
+        self._state_version += 1
+        self._lin_hvp_cache = None
+        self._lin_hvp_cache_key = None
+        self._lin_hvp_last_x = None
+        self._cached_mt = None
+
     def defaultassign(self) -> None:
         self.xdefaultassign()
         self.bbstat.beta0_default_assign()
         self.bbstat.beta_default_assign()
         self.external_cov_loaded = False
         self.external_cov_mask = None
+        self._invalidate_lin_cache()
 
     def xdefaultassign(self) -> None:
         self.x = self.x0default_np.copy()
         self.x0 = self.x0default_np.copy()
+        self._invalidate_lin_cache()
 
     def set_nobs(
         self, nobs: Any, varnobs: Optional[Any] = None
@@ -720,6 +800,7 @@ class JaxFitter:
             self._init_varnobs()
         if self._mcstat_bb_comp_active and self.chisqFit:
             self._update_mcstat_bb_vref()
+        self._invalidate_lin_cache()
 
     def set_mcstat_asimov(self, asimov: bool) -> None:
         """Recentred Asimov objective and Fisher covariance for MC-stat debiased fits (1:1 upstream)."""
@@ -736,6 +817,7 @@ class JaxFitter:
         self._mcstat_asimov_g0_j = jnp.asarray(g.copy(), dtype=self.dtype)
         self.covMode = "fisher"
         self._mcstat_asimov_on = True
+        self._invalidate_lin_cache()
         logger.info(
             "Asimov dataset with MC-stat de-biasing: objective recentred at generating point "
             "and covariance uses --covMode fisher."
@@ -833,6 +915,7 @@ class JaxFitter:
             self.frozen_mask[idx] = True
             if s not in self.frozen_params:
                 self.frozen_params.append(s)
+        self._has_frozen = bool(np.any(self.frozen_mask))
 
     def unfreeze_params(self, name_or_names: str | Sequence[str]) -> None:
         names = [name_or_names] if isinstance(name_or_names, (str, bytes)) else list(name_or_names)
@@ -842,6 +925,7 @@ class JaxFitter:
                 self.frozen_mask[self._parm_to_idx[s]] = False
             if s in self.frozen_params:
                 self.frozen_params.remove(s)
+        self._has_frozen = bool(np.any(self.frozen_mask))
 
     @property
     def nfreeparms(self) -> int:
@@ -855,17 +939,60 @@ class JaxFitter:
 
     def _model_tensors(self) -> tuple[Any, ...]:
         """Explicit pytree of large model arrays passed to `@jax.jit` kernels."""
-        return (
+        if self._cached_mt is not None:
+            return self._cached_mt
+        logk_obs = (
+            self._logk_obs_hybrid_j
+            if self._logk_hybrid_spec is not None
+            else self._logk_obs_2d_j
+        )
+        logk_folds = (
+            self._logk_folds_hybrid_j
+            if self._logk_folds_hybrid_spec is not None
+            else self._logk_folds_obs_2d_j
+        )
+        mt = (
             self._norm_dense_j,
-            self._logk_obs_2d_j,
+            logk_obs,
             self._norm_folds_j,
-            self._logk_folds_obs_2d_j,
+            logk_folds,
             self._sumw2_folds_j,
             self._mcstat_bb_dref_j,
             self._mcstat_bb_vref_j,
             self._mcstat_asimov_x0_j,
             self._mcstat_asimov_g0_j,
         )
+        self._cached_mt = mt
+        return mt
+
+    def _logk_matvec(
+        self, logk_buf: Any, mta: jax.Array, *, full: bool = False
+    ) -> jax.Array:
+        """Exact contraction `L @ mta` returning shape `(nb, nproc)` (hybrid or dense)."""
+        spec = self._logk_full_hybrid_spec if full else self._logk_hybrid_spec
+        if spec is not None:
+            return hybrid_logk_matvec(logk_buf, spec, mta)
+        nb = self.nbinsfull if full else self.nbins
+        return jnp.matmul(logk_buf, mta).reshape((nb, self.nproc))
+
+    def _logk_rmatvec(self, logk_buf: Any, u_z: jax.Array) -> jax.Array:
+        """Exact adjoint contraction `L^T @ u_z` returning shape `(k_dim,)` (obs bins)."""
+        if self._logk_hybrid_spec is not None:
+            return hybrid_logk_rmatvec(logk_buf, self._logk_hybrid_spec, u_z)
+        return jnp.matmul(u_z.reshape((-1,)), logk_buf)
+
+    def _logk_folds_matvec(self, lk_f_buf: Any, mta: jax.Array) -> jax.Array:
+        """Exact contraction `L_folds @ mta` returning shape `(k_folds, nbins, nproc)`."""
+        if self._logk_folds_hybrid_spec is not None:
+            return hybrid_logk_matvec(lk_f_buf, self._logk_folds_hybrid_spec, mta)
+        assert self._n_folds is not None
+        return jnp.matmul(lk_f_buf, mta).reshape((self._n_folds, self.nbins, self.nproc))
+
+    def _logk_folds_rmatvec(self, lk_f_buf: Any, u_z_f: jax.Array) -> jax.Array:
+        """Exact adjoint contraction `L_folds^T @ u_z_f` returning shape `(k_dim,)`."""
+        if self._logk_folds_hybrid_spec is not None:
+            return hybrid_logk_rmatvec(lk_f_buf, self._logk_folds_hybrid_spec, u_z_f)
+        return jnp.matmul(u_z_f.reshape((-1,)), lk_f_buf)
 
     # --- Core Pure-JAX Physics Model & Likelihood --------------------------
 
@@ -947,6 +1074,15 @@ class JaxFitter:
                 nb,
             )
 
+        spec = self._logk_full_hybrid_spec if full else self._logk_hybrid_spec
+        if spec is not None:
+            lk_buf = self._logk_full_hybrid_j if full else logk_obs_2d_j
+            assert lk_buf is not None
+            delta = hybrid_logk_matvec(lk_buf, spec, mta)
+            if self.systematic_type == "normal":
+                return (norm_dense_j[:nb] + delta) * rnorm
+            return norm_dense_j[:nb] * jnp.exp(jnp.clip(delta, -500.0, 500.0)) * rnorm
+
         lk_2d = self._logk_full_2d_j if full else logk_obs_2d_j
         assert lk_2d is not None
         if self.systematic_type == "normal":
@@ -993,9 +1129,9 @@ class JaxFitter:
             logsnorm = jnp.zeros((1, self.nbins, self.nproc), dtype=self.dtype)
         elif split and not halves:
             assert lk_f_2d is not None
-            logsnorm = jnp.matmul(lk_f_2d, mta).reshape((k, self.nbins, self.nproc))
+            logsnorm = self._logk_folds_matvec(lk_f_2d, mta)
             if log_normal and self.mcstat_fold_bound > 0.0 and logk_obs_2d_j is not None:
-                logsnorm_full = jnp.matmul(logk_obs_2d_j, mta).reshape((1, self.nbins, self.nproc))
+                logsnorm_full = self._logk_matvec(logk_obs_2d_j, mta, full=False)[None, :, :]
                 logsnorm = logsnorm_full + _bound_fold_deviation(
                     logsnorm - logsnorm_full,
                     self.mcstat_fold_bound,
@@ -1004,7 +1140,7 @@ class JaxFitter:
             add_scale = 1.0
         else:
             assert logk_obs_2d_j is not None
-            logsnorm = jnp.matmul(logk_obs_2d_j, mta).reshape((1, self.nbins, self.nproc))
+            logsnorm = self._logk_matvec(logk_obs_2d_j, mta, full=False)[None, :, :]
 
         if log_normal:
             normcentral = rnorm[None, :, :] * jnp.exp(jnp.clip(logsnorm, -500.0, 500.0)) * norm_t
@@ -1417,10 +1553,1518 @@ class JaxFitter:
             jax.vmap(_val_grad_hess, in_axes=(0, None, None, None, None, None, None))
         )
 
-        # Lazy-compiled split-meat and global-impact beta JVP kernels
+        # Lazy-compiled split-meat, linearized HVP/Fisher/split-meat, GPU Cholesky, and global-impact kernels
         self._jit_split_meat_chunk: Optional[Callable[..., Any]] = None
         self._jit_beta_jvp_single: Optional[Callable[..., Any]] = None
+        self._jit_beta_jvp_batch: Optional[Callable[..., Any]] = None
         self._jit_lbeta_d2: Optional[Callable[..., Any]] = None
+        self._jit_lin_build_cache: dict[tuple[bool, bool], Callable[..., Any]] = {}
+        self._jit_lin_hvp_single: dict[tuple[bool, bool], Callable[..., Any]] = {}
+        self._jit_lin_hvp_chunk: dict[tuple[bool, bool], Callable[..., Any]] = {}
+        self._jit_lin_fisher_build: dict[bool, Callable[..., Any]] = {}
+        self._jit_lin_fisher_chunk: dict[bool, Callable[..., Any]] = {}
+        self._jit_lin_split_meat_build: Optional[Callable[..., Any]] = None
+        self._jit_lin_split_meat_chunk: Optional[Callable[..., Any]] = None
+        self._jit_cho_inv: Optional[Callable[..., Any]] = None
+        self._jit_lu_inv: Optional[Callable[..., Any]] = None
+
+    def _can_use_linearized_hvp(self) -> bool:
+        """True when exact per-bin cached linearization applies (zero approximation)."""
+        return bool(
+            (not self.covarianceFit)
+            and (self.allowNegativeParam or self.npoi == 0)
+            and (not self._logk_is_sparse)
+            and self._has_logk
+        )
+
+    def _eval_rnorm_pm(self, x_pm: jax.Array) -> jax.Array:
+        rnorm = self.param_model.compute(x_pm, full=False)
+        if rnorm.shape[0] == 1 and self.nbins > 1:
+            return jnp.broadcast_to(rnorm, (self.nbins, self.nproc))
+        return rnorm[: self.nbins]
+
+    def _split_halves_transpose(self, u_a: jax.Array, u_b: jax.Array, k: int) -> jax.Array:
+        a_n = k // 2
+        b_n = k - a_n
+        sa = (k / float(a_n)) * u_a[None, :, :]
+        sb = (k / float(b_n)) * u_b[None, :, :]
+        return jnp.concatenate(
+            [
+                jnp.broadcast_to(sa, (a_n, self.nbins, self.nproc)),
+                jnp.broadcast_to(sb, (b_n, self.nbins, self.nproc)),
+            ],
+            axis=0,
+        )
+
+    def _bin_grad_and_hess_y(
+        self,
+        phi_fn: Callable[[jax.Array], jax.Array],
+        y: jax.Array,
+    ) -> tuple[jax.Array, jax.Array]:
+        """Exact per-bin gradient `(nbins, nproc)` & Hessian `(nbins, nproc, nproc)` in `nproc` JVPs."""
+        grad_fn = jax.grad(phi_fn)
+        g_y = grad_fn(y)
+        eye_p = jnp.eye(self.nproc, dtype=self.dtype)
+        E = jnp.broadcast_to(eye_p[:, None, :], (self.nproc, self.nbins, self.nproc))
+        W_cols = jax.vmap(lambda e_q: jax.jvp(grad_fn, (y,), (e_q,))[1], in_axes=0)(E)
+        W_y = jnp.transpose(W_cols, (1, 2, 0))
+        return g_y, W_y
+
+    def _get_linearized_hvp_kernels(
+        self, *, use_kfold: bool, meat: bool
+    ) -> tuple[Callable[..., Any], Callable[..., jax.Array], Callable[..., jax.Array]]:
+        key = (bool(use_kfold), bool(meat))
+        if key in self._jit_lin_hvp_single:
+            return (
+                self._jit_lin_build_cache[key],
+                self._jit_lin_hvp_single[key],
+                self._jit_lin_hvp_chunk[key],
+            )
+
+        use_jit = bool(getattr(self.options, "jitCompile", True))
+        wrap = jax.jit if use_jit else (lambda fn: fn)
+        log_normal = self.systematic_type == "log_normal"
+        sym = self.symmetric_tensor
+        nparams = self.nparams
+        nsyst = self.nsyst
+        pm_linear = bool(getattr(self.param_model, "is_linear", False))
+        ext_terms = self.external_terms if (use_kfold and not meat) else self.external_terms_non_mcstat
+        has_ext_or_reg = bool(ext_terms) or (self.regularizer is not None)
+        kfold_on = bool(use_kfold and (not meat) and self.mcStatDebias == "kfold" and self._norm_folds_j is not None)
+        k_folds = int(self._n_folds) if (kfold_on and self._n_folds is not None) else 0
+        split_lk = bool(kfold_on and (self._logk_folds_j is not None))
+        use_fold_bound = bool(split_lk and log_normal and self.mcstat_fold_bound > 0.0)
+        if kfold_on:
+            assert self._jackknife_weights is not None
+            w_full, w_A, w_B = self._jackknife_weights
+        else:
+            w_full, w_A, w_B = 1.0, 0.0, 0.0
+
+        def _mta_tail(th: jax.Array) -> jax.Array:
+            return _vk.rabbit_half_mthetaalpha(th)[nsyst:]
+
+        def _build_cache(x, nobs, lognobs, varnobs, x0, beta0, mt):
+            del x0
+            norm_dense_j = mt[0][: self.nbins]
+            lk_obs = mt[1]
+            nf = mt[2]
+            lk_f = mt[3]
+            dref_j = mt[5]
+            vref_j = mt[6]
+
+            x_phys = self._to_physical_x(x)
+            x_pm = x_phys[:nparams]
+            theta = x_phys[nparams:]
+            rnorm = self._eval_rnorm_pm(x_pm) if nparams > 0 else jnp.ones((self.nbins, self.nproc), dtype=self.dtype)
+
+            if sym:
+                mta = theta
+                d1_tail = jnp.zeros((0,), dtype=self.dtype)
+                d2_tail = jnp.zeros((0,), dtype=self.dtype)
+            else:
+                mta = _vk.rabbit_half_mthetaalpha(theta)
+                ones_th = jnp.ones_like(theta)
+                d1_tail = jax.jvp(_mta_tail, (theta,), (ones_th,))[1]
+                d2_tail = jax.jvp(lambda z: jax.jvp(_mta_tail, (z,), (ones_th,))[1], (theta,), (ones_th,))[1]
+
+            z_full = self._logk_matvec(lk_obs, mta, full=False)
+            if log_normal:
+                clip_full = jnp.where((z_full > -500.0) & (z_full < 500.0), 1.0, 0.0)
+                n0_expz = norm_dense_j * jnp.exp(jnp.clip(z_full, -500.0, 500.0))
+                y_full = n0_expz * rnorm
+            else:
+                clip_full = jnp.ones_like(z_full)
+                n0_expz = norm_dense_j + z_full
+                y_full = n0_expz * rnorm
+
+            comp_on = bool(
+                dref_j is not None
+                and vref_j is not None
+                and (kfold_on or meat or (use_kfold and self.mcStatDebias == "continuousM"))
+            )
+
+            def _phi_full(y_in: jax.Array) -> jax.Array:
+                ne = jnp.sum(y_in, axis=-1)
+                val = w_full * self._profile_single_term(
+                    ne, y_in, nobs, lognobs, varnobs, beta0, profile=True, full_nll=False, add_ubeta=True
+                )
+                if comp_on:
+                    u = self._mcstat_bb_u(y_in)
+                    if u is not None:
+                        val = val + compute_mcstat_bb_compensator(
+                            u, dref_j, vref_j, fold_debias=kfold_on, meat=meat
+                        )
+                return val
+
+            g_full, W_full = self._bin_grad_and_hess_y(_phi_full, y_full)
+
+            if kfold_on:
+                assert nf is not None
+                if split_lk:
+                    z_f_raw = self._logk_folds_matvec(lk_f, mta)
+                    if use_fold_bound:
+                        u_fb = z_f_raw - z_full[None, :, :]
+                        fb_val = _bound_fold_deviation(u_fb, self.mcstat_fold_bound, mode=self.mcstat_fold_bound_form)
+                        z_f_eff = z_full[None, :, :] + fb_val
+                        _fb_sum = lambda s: jnp.sum(
+                            _bound_fold_deviation(s, self.mcstat_fold_bound, mode=self.mcstat_fold_bound_form)
+                        )
+                        d1_fb = jax.grad(_fb_sum)(u_fb)
+                        d2_fb = jax.grad(lambda s: jnp.sum(jax.grad(_fb_sum)(s)))(u_fb)
+                    else:
+                        z_f_eff = z_f_raw
+                        d1_fb = jnp.ones((1,), dtype=self.dtype)
+                        d2_fb = jnp.zeros((1,), dtype=self.dtype)
+                else:
+                    z_f_eff = jnp.broadcast_to(z_full[None, :, :], (k_folds, self.nbins, self.nproc))
+                    d1_fb = jnp.ones((1,), dtype=self.dtype)
+                    d2_fb = jnp.zeros((1,), dtype=self.dtype)
+
+                if log_normal:
+                    clip_f = jnp.where((z_f_eff > -500.0) & (z_f_eff < 500.0), 1.0, 0.0)
+                    n0f_expz = nf * jnp.exp(jnp.clip(z_f_eff, -500.0, 500.0))
+                    y_f = n0f_expz * rnorm[None, :, :]
+                else:
+                    clip_f = jnp.ones_like(z_f_eff)
+                    add_sc = 1.0 if split_lk else (1.0 / k_folds)
+                    n0f_expz = nf
+                    y_f = nf * rnorm[None, :, :] + add_sc * z_f_eff
+
+                y_halves = split_halves(y_f)
+
+                def _phi_A(y_in: jax.Array) -> jax.Array:
+                    return -w_A * self._profile_single_term(
+                        jnp.sum(y_in, axis=-1), y_in, nobs, lognobs, varnobs, beta0,
+                        profile=True, full_nll=False, add_ubeta=False,
+                    )
+
+                def _phi_B(y_in: jax.Array) -> jax.Array:
+                    return -w_B * self._profile_single_term(
+                        jnp.sum(y_in, axis=-1), y_in, nobs, lognobs, varnobs, beta0,
+                        profile=True, full_nll=False, add_ubeta=False,
+                    )
+
+                g_A, W_A = self._bin_grad_and_hess_y(_phi_A, y_halves[0])
+                g_B, W_B = self._bin_grad_and_hess_y(_phi_B, y_halves[1])
+                g_yf = self._split_halves_transpose(g_A, g_B, k_folds)
+            else:
+                n0f_expz = jnp.zeros((1,), dtype=self.dtype)
+                y_f = jnp.zeros((1,), dtype=self.dtype)
+                clip_f = jnp.zeros((1,), dtype=self.dtype)
+                d1_fb = jnp.zeros((1,), dtype=self.dtype)
+                d2_fb = jnp.zeros((1,), dtype=self.dtype)
+                g_yf = jnp.zeros((1,), dtype=self.dtype)
+                W_A = jnp.zeros((1,), dtype=self.dtype)
+                W_B = jnp.zeros((1,), dtype=self.dtype)
+
+            # Precompute g_mta_tail ONLY when asymmetric (needed for diagonal m''(theta) term)
+            if not sym:
+                g_zfull_primal = (g_full * y_full * clip_full) if log_normal else (g_full * rnorm)
+                if kfold_on:
+                    g_zeff_primal = (
+                        (g_yf * y_f * clip_f)
+                        if log_normal
+                        else (g_yf * (1.0 if split_lk else (1.0 / k_folds)))
+                    )
+                    if split_lk:
+                        if use_fold_bound:
+                            g_mta_f = self._logk_folds_rmatvec(lk_f, g_zeff_primal * d1_fb)
+                            g_zfull_primal = g_zfull_primal + jnp.sum(g_zeff_primal * (1.0 - d1_fb), axis=0)
+                        else:
+                            g_mta_f = self._logk_folds_rmatvec(lk_f, g_zeff_primal)
+                        g_mta_tot = self._logk_rmatvec(lk_obs, g_zfull_primal) + g_mta_f
+                    else:
+                        g_zfull_primal = g_zfull_primal + jnp.sum(g_zeff_primal, axis=0)
+                        g_mta_tot = self._logk_rmatvec(lk_obs, g_zfull_primal)
+                else:
+                    g_mta_tot = self._logk_rmatvec(lk_obs, g_zfull_primal)
+                g_mta_tail = g_mta_tot[nsyst:]
+            else:
+                g_mta_tail = jnp.zeros((0,), dtype=self.dtype)
+
+            return (
+                x_phys,
+                rnorm,
+                n0_expz,
+                y_full,
+                clip_full,
+                g_full,
+                W_full,
+                d1_tail,
+                d2_tail,
+                g_mta_tail,
+                n0f_expz,
+                y_f,
+                clip_f,
+                d1_fb,
+                d2_fb,
+                g_yf,
+                W_A,
+                W_B,
+            )
+
+        def _hvp_lin(p, cache, mt):
+            (
+                x_phys,
+                rnorm,
+                n0_expz,
+                y_full,
+                clip_full,
+                g_full,
+                W_full,
+                d1_tail,
+                d2_tail,
+                g_mta_tail,
+                n0f_expz,
+                y_f,
+                clip_f,
+                d1_fb,
+                d2_fb,
+                g_yf,
+                W_A,
+                W_B,
+            ) = cache
+            lk_obs = mt[1]
+            lk_f = mt[3]
+
+            dp_pm = p[:nparams]
+            dp_th = p[nparams:]
+
+            if nparams > 0:
+                x_pm = x_phys[:nparams]
+                _, dr = jax.jvp(self._eval_rnorm_pm, (x_pm,), (dp_pm,))
+            else:
+                dr = jnp.zeros((self.nbins, self.nproc), dtype=self.dtype)
+
+            dmta = dp_th if sym else jnp.concatenate([dp_th, d1_tail * dp_th], axis=0)
+
+            dz_full = self._logk_matvec(lk_obs, dmta, full=False)
+            dz_full_c = dz_full * clip_full
+            if log_normal:
+                dy_full = y_full * dz_full_c + n0_expz * dr
+                d2y_full = jnp.einsum("bpq,bq->bp", W_full, dy_full)
+                u_zfull = (y_full * d2y_full + g_full * dy_full) * clip_full
+                u_r_tot = n0_expz * (d2y_full + g_full * dz_full_c)
+                w_r_tot = g_full * n0_expz
+            else:
+                dy_full = rnorm * dz_full + n0_expz * dr
+                d2y_full = jnp.einsum("bpq,bq->bp", W_full, dy_full)
+                u_zfull = rnorm * d2y_full + g_full * dr
+                u_r_tot = n0_expz * d2y_full + g_full * dz_full
+                w_r_tot = g_full * n0_expz
+
+            u_zf_raw = None
+            if kfold_on:
+                if split_lk:
+                    dz_f_raw = self._logk_folds_matvec(lk_f, dmta)
+                    if use_fold_bound:
+                        du_fb = dz_f_raw - dz_full[None, :, :]
+                        dz_f_eff = dz_full[None, :, :] + d1_fb * du_fb
+                    else:
+                        du_fb = None
+                        dz_f_eff = dz_f_raw
+                else:
+                    du_fb = None
+                    dz_f_eff = jnp.broadcast_to(dz_full[None, :, :], (k_folds, self.nbins, self.nproc))
+
+                dz_f_c = dz_f_eff * clip_f
+                if log_normal:
+                    dy_f = y_f * dz_f_c + n0f_expz * dr[None, :, :]
+                else:
+                    add_sc = 1.0 if split_lk else (1.0 / k_folds)
+                    dy_f = n0f_expz * dr[None, :, :] + add_sc * dz_f_eff
+
+                dy_halves = split_halves(dy_f)
+                d2_A = jnp.einsum("bpq,bq->bp", W_A, dy_halves[0])
+                d2_B = jnp.einsum("bpq,bq->bp", W_B, dy_halves[1])
+                d2_yf = self._split_halves_transpose(d2_A, d2_B, k_folds)
+
+                if log_normal:
+                    u_zeff = (y_f * d2_yf + g_yf * dy_f) * clip_f
+                    u_r_tot = u_r_tot + jnp.sum(n0f_expz * (d2_yf + g_yf * dz_f_c), axis=0)
+                    w_r_tot = w_r_tot + jnp.sum(g_yf * n0f_expz, axis=0)
+                else:
+                    add_sc = 1.0 if split_lk else (1.0 / k_folds)
+                    u_zeff = add_sc * d2_yf
+                    u_r_tot = u_r_tot + jnp.sum(n0f_expz * d2_yf, axis=0)
+                    w_r_tot = w_r_tot + jnp.sum(g_yf * n0f_expz, axis=0)
+
+                if split_lk:
+                    if use_fold_bound:
+                        assert du_fb is not None
+                        u_d2 = (g_yf * y_f * clip_f) * d2_fb * du_fb
+                        u_zf_raw = u_zeff * d1_fb + u_d2
+                        u_zfull = u_zfull + jnp.sum(u_zeff * (1.0 - d1_fb) - u_d2, axis=0)
+                    else:
+                        u_zf_raw = u_zeff
+                else:
+                    u_zfull = u_zfull + jnp.sum(u_zeff, axis=0)
+
+            hv_mta = self._logk_rmatvec(lk_obs, u_zfull)
+            if u_zf_raw is not None:
+                hv_mta = hv_mta + self._logk_folds_rmatvec(lk_f, u_zf_raw)
+
+            if sym:
+                hv_th = hv_mta
+            else:
+                hv_th = hv_mta[:nsyst] + d1_tail * hv_mta[nsyst:] + g_mta_tail * d2_tail * dp_th
+
+            if nparams > 0:
+                x_pm = x_phys[:nparams]
+                _, vjp_r = jax.vjp(self._eval_rnorm_pm, x_pm)
+                hv_pm = vjp_r(u_r_tot)[0]
+                if not pm_linear:
+                    _, inner_pm = jax.jvp(
+                        lambda z: jax.grad(lambda zz: jnp.sum(w_r_tot * self._eval_rnorm_pm(zz)))(z),
+                        (x_pm,),
+                        (dp_pm,),
+                    )
+                    hv_pm = hv_pm + inner_pm
+                hv = jnp.concatenate([hv_pm, hv_th], axis=0)
+            else:
+                hv = hv_th
+
+            # Gaussian constraint quadratic term: cw * dp
+            hv = hv + self.cw * p
+
+            # External terms & regularizer (zero logk — tiny!)
+            if has_ext_or_reg:
+                def _ext_reg(z_phys: jax.Array) -> jax.Array:
+                    tot = jnp.asarray(0.0, dtype=self.dtype)
+                    if ext_terms:
+                        ev = compute_external_nll(ext_terms, z_phys, dtype=self.dtype, full_nll=False)
+                        if ev is not None:
+                            tot = tot + ev
+                    if self.regularizer is not None:
+                        tot = tot + self.regularizer(z_phys)
+                    return tot
+
+                _, hv_er = jax.jvp(jax.grad(_ext_reg), (x_phys,), (p,))
+                hv = hv + hv_er
+
+            return hv
+
+        build_j = wrap(_build_cache)
+        single_j = wrap(_hvp_lin)
+        chunk_j = wrap(jax.vmap(_hvp_lin, in_axes=(0, None, None)))
+        self._jit_lin_build_cache[key] = build_j
+        self._jit_lin_hvp_single[key] = single_j
+        self._jit_lin_hvp_chunk[key] = chunk_j
+        return build_j, single_j, chunk_j
+
+    def _get_linearized_cache(
+        self, x_np: np.ndarray, *, use_kfold: bool, meat: bool
+    ) -> tuple[Any, ...]:
+        """Return cached GPU linearization at `x_np`, rebuilding only when `x` or state changes."""
+        mode_key = (bool(use_kfold), bool(meat), self._state_version)
+        if (
+            self._lin_hvp_cache is not None
+            and self._lin_hvp_cache_key == mode_key
+            and self._lin_hvp_last_x is not None
+            and np.array_equal(x_np, self._lin_hvp_last_x)
+        ):
+            return self._lin_hvp_cache
+        build_j, _, _ = self._get_linearized_hvp_kernels(use_kfold=use_kfold, meat=meat)
+        xv = jnp.asarray(x_np, dtype=self.dtype)
+        cache = build_j(xv, *self._current_args())
+        self._lin_hvp_cache = cache
+        self._lin_hvp_cache_key = mode_key
+        self._lin_hvp_last_x = x_np.copy()
+        return cache
+
+    def _get_linearized_fisher_kernels(
+        self, *, debiased: bool
+    ) -> tuple[Callable[..., Any], Callable[..., jax.Array]]:
+        key = bool(debiased)
+        if key in self._jit_lin_fisher_chunk:
+            return self._jit_lin_fisher_build[key], self._jit_lin_fisher_chunk[key]
+
+        use_jit = bool(getattr(self.options, "jitCompile", True))
+        wrap = jax.jit if use_jit else (lambda fn: fn)
+        log_normal = self.systematic_type == "log_normal"
+        sym = self.symmetric_tensor
+        nparams = self.nparams
+        nsyst = self.nsyst
+        fold_active = bool(self.mcStatDebias == "kfold" and self._norm_folds_j is not None)
+        k_folds = int(self._n_folds) if (fold_active and self._n_folds is not None) else 0
+        split_lk = bool(fold_active and (self._logk_folds_j is not None))
+        use_fold_bound = bool(split_lk and log_normal and self.mcstat_fold_bound > 0.0)
+        marg_on = bool(self._mcstat_bb_comp_active and not (debiased and fold_active))
+        ext_terms = self.external_terms if debiased else self.external_terms_non_mcstat
+        has_ext_or_reg = bool(ext_terms) or (self.regularizer is not None)
+
+        def _mta_tail(th: jax.Array) -> jax.Array:
+            return _vk.rabbit_half_mthetaalpha(th)[nsyst:]
+
+        def _build(x, nobs, lognobs, varnobs, x0, beta0, mt):
+            del nobs, lognobs, x0, beta0
+            norm_dense_j = mt[0][: self.nbins]
+            lk_obs = mt[1]
+            nf = mt[2]
+            lk_f = mt[3]
+
+            x_phys = self._to_physical_x(x)
+            x_pm = x_phys[:nparams]
+            theta = x_phys[nparams:]
+            rnorm = self._eval_rnorm_pm(x_pm) if nparams > 0 else jnp.ones((self.nbins, self.nproc), dtype=self.dtype)
+            if sym:
+                mta = theta
+                d1_tail = jnp.zeros((0,), dtype=self.dtype)
+            else:
+                mta = _vk.rabbit_half_mthetaalpha(theta)
+                d1_tail = jax.jvp(_mta_tail, (theta,), (jnp.ones_like(theta),))[1]
+
+            z_full = self._logk_matvec(lk_obs, mta, full=False)
+            if log_normal:
+                clip_full = jnp.where((z_full > -500.0) & (z_full < 500.0), 1.0, 0.0)
+                n0_expz = norm_dense_j * jnp.exp(jnp.clip(z_full, -500.0, 500.0))
+                y_full = n0_expz * rnorm
+            else:
+                clip_full = jnp.ones_like(z_full)
+                n0_expz = norm_dense_j + z_full
+                y_full = n0_expz * rnorm
+
+            nexp_full = jnp.sum(y_full, axis=-1)
+            var_bb = self._bb_model_variance_jax(y_full)
+
+            if fold_active:
+                assert nf is not None
+                if split_lk:
+                    z_f_raw = self._logk_folds_matvec(lk_f, mta)
+                    if use_fold_bound:
+                        u_fb = z_f_raw - z_full[None, :, :]
+                        z_f_eff = z_full[None, :, :] + _bound_fold_deviation(
+                            u_fb, self.mcstat_fold_bound, mode=self.mcstat_fold_bound_form
+                        )
+                        _fb_sum = lambda s: jnp.sum(
+                            _bound_fold_deviation(s, self.mcstat_fold_bound, mode=self.mcstat_fold_bound_form)
+                        )
+                        d1_fb = jax.grad(_fb_sum)(u_fb)
+                    else:
+                        z_f_eff = z_f_raw
+                        d1_fb = jnp.ones((1,), dtype=self.dtype)
+                else:
+                    z_f_eff = jnp.broadcast_to(z_full[None, :, :], (k_folds, self.nbins, self.nproc))
+                    d1_fb = jnp.ones((1,), dtype=self.dtype)
+
+                if log_normal:
+                    clip_f = jnp.where((z_f_eff > -500.0) & (z_f_eff < 500.0), 1.0, 0.0)
+                    n0f_expz = nf * jnp.exp(jnp.clip(z_f_eff, -500.0, 500.0))
+                    y_f = n0f_expz * rnorm[None, :, :]
+                else:
+                    clip_f = jnp.ones_like(z_f_eff)
+                    add_sc = 1.0 if split_lk else (1.0 / k_folds)
+                    n0f_expz = nf
+                    y_f = nf * rnorm[None, :, :] + add_sc * z_f_eff
+                nref = jnp.sum(jnp.sum(y_f, axis=-1), axis=0)
+            else:
+                n0f_expz = jnp.zeros((1,), dtype=self.dtype)
+                y_f = jnp.zeros((1,), dtype=self.dtype)
+                clip_f = jnp.zeros((1,), dtype=self.dtype)
+                d1_fb = jnp.zeros((1,), dtype=self.dtype)
+                nref = nexp_full
+
+            var = varnobs if self.chisqFit else nref
+            assert var is not None
+            if var_bb is not None:
+                var = var + var_bb
+            D = jnp.where(var > 0.0, 1.0 / jnp.where(var > 0.0, var, 1.0), 0.0)
+
+            # Optional marginal-variance quadratic Hessian W_marg(y_full) (when marg_on)
+            if marg_on:
+                u0 = self._mcstat_bb_u(y_full)
+                if u0 is not None:
+                    W0 = 0.5 * jnp.sum(jnp.square(u0), axis=-1)
+                    var_data = varnobs[: self.nbins] if self.chisqFit else nexp_full[: self.nbins]
+                    assert var_data is not None
+                    V_ref = var_data + 2.0 * W0
+
+                    def _phi_marg(y_in: jax.Array) -> jax.Array:
+                        u_in = self._mcstat_bb_u(y_in)
+                        assert u_in is not None
+                        W_in = 0.5 * jnp.sum(jnp.square(u_in), axis=-1)
+                        rW = W_in - W0
+                        return -jnp.sum(
+                            jnp.where(V_ref > 0.0, jnp.square(rW) / jnp.where(V_ref > 0.0, jnp.square(V_ref), 1.0), 0.0)
+                        )
+
+                    _, W_marg = self._bin_grad_and_hess_y(_phi_marg, y_full)
+                else:
+                    W_marg = jnp.zeros((1,), dtype=self.dtype)
+            else:
+                W_marg = jnp.zeros((1,), dtype=self.dtype)
+
+            return (
+                x_phys,
+                rnorm,
+                n0_expz,
+                y_full,
+                clip_full,
+                d1_tail,
+                n0f_expz,
+                y_f,
+                clip_f,
+                d1_fb,
+                D,
+                W_marg,
+            )
+
+        def _fisher_hvp(p, cache, mt):
+            (
+                x_phys,
+                rnorm,
+                n0_expz,
+                y_full,
+                clip_full,
+                d1_tail,
+                n0f_expz,
+                y_f,
+                clip_f,
+                d1_fb,
+                D,
+                W_marg,
+            ) = cache
+            lk_obs = mt[1]
+            lk_f = mt[3]
+
+            dp_pm = p[:nparams]
+            dp_th = p[nparams:]
+            if nparams > 0:
+                _, dr = jax.jvp(self._eval_rnorm_pm, (x_phys[:nparams],), (dp_pm,))
+            else:
+                dr = jnp.zeros((self.nbins, self.nproc), dtype=self.dtype)
+
+            dmta = dp_th if sym else jnp.concatenate([dp_th, d1_tail * dp_th], axis=0)
+            has_marg = marg_on and (W_marg.ndim == 3)
+            need_zfull = (not fold_active) or (not split_lk) or use_fold_bound or has_marg
+            dz_full = self._logk_matvec(lk_obs, dmta, full=False) if need_zfull else None
+
+            u_zfull = jnp.zeros((self.nbins, self.nproc), dtype=self.dtype)
+            u_zf_raw = None
+            u_r_tot = jnp.zeros((self.nbins, self.nproc), dtype=self.dtype)
+
+            if fold_active:
+                if split_lk:
+                    dz_f_raw = self._logk_folds_matvec(lk_f, dmta)
+                    if use_fold_bound:
+                        assert dz_full is not None
+                        dz_f_eff = dz_full[None, :, :] + d1_fb * (dz_f_raw - dz_full[None, :, :])
+                    else:
+                        dz_f_eff = dz_f_raw
+                else:
+                    assert dz_full is not None
+                    dz_f_eff = jnp.broadcast_to(dz_full[None, :, :], (k_folds, self.nbins, self.nproc))
+
+                if log_normal:
+                    dy_f = y_f * (dz_f_eff * clip_f) + n0f_expz * dr[None, :, :]
+                else:
+                    add_sc = 1.0 if split_lk else (1.0 / k_folds)
+                    dy_f = n0f_expz * dr[None, :, :] + add_sc * dz_f_eff
+
+                dn_f = jnp.sum(dy_f, axis=-1)  # (k, nbins)
+                dn_sum = jnp.sum(dn_f, axis=0)  # (nbins,)
+                if debiased:
+                    coeff = k_folds / (k_folds - 1.0)
+                    u_n_f = coeff * D[None, :] * (dn_sum[None, :] - dn_f)
+                else:
+                    u_n_f = jnp.broadcast_to((D * dn_sum)[None, :], (k_folds, self.nbins))
+
+                if log_normal:
+                    u_zeff = y_f * u_n_f[:, :, None] * clip_f
+                    u_r_tot = u_r_tot + jnp.sum(n0f_expz * u_n_f[:, :, None], axis=0)
+                else:
+                    add_sc = 1.0 if split_lk else (1.0 / k_folds)
+                    u_zeff = add_sc * jnp.broadcast_to(u_n_f[:, :, None], (k_folds, self.nbins, self.nproc))
+                    u_r_tot = u_r_tot + jnp.sum(n0f_expz * u_n_f[:, :, None], axis=0)
+
+                if split_lk:
+                    if use_fold_bound:
+                        u_zf_raw = u_zeff * d1_fb
+                        u_zfull = u_zfull + jnp.sum(u_zeff * (1.0 - d1_fb), axis=0)
+                    else:
+                        u_zf_raw = u_zeff
+                else:
+                    u_zfull = u_zfull + jnp.sum(u_zeff, axis=0)
+            else:
+                assert dz_full is not None
+                if log_normal:
+                    dy_full = y_full * (dz_full * clip_full) + n0_expz * dr
+                    u_n = D * jnp.sum(dy_full, axis=-1)
+                    u_zfull = u_zfull + y_full * u_n[:, None] * clip_full
+                    u_r_tot = u_r_tot + n0_expz * u_n[:, None]
+                else:
+                    dy_full = rnorm * dz_full + n0_expz * dr
+                    u_n = D * jnp.sum(dy_full, axis=-1)
+                    u_zfull = u_zfull + rnorm * u_n[:, None]
+                    u_r_tot = u_r_tot + n0_expz * u_n[:, None]
+
+            if has_marg:
+                assert dz_full is not None
+                if log_normal:
+                    dy_full_m = y_full * (dz_full * clip_full) + n0_expz * dr
+                    d2_m = jnp.einsum("bpq,bq->bp", W_marg, dy_full_m)
+                    u_zfull = u_zfull + y_full * d2_m * clip_full
+                    u_r_tot = u_r_tot + n0_expz * d2_m
+                else:
+                    dy_full_m = rnorm * dz_full + n0_expz * dr
+                    d2_m = jnp.einsum("bpq,bq->bp", W_marg, dy_full_m)
+                    u_zfull = u_zfull + rnorm * d2_m
+                    u_r_tot = u_r_tot + n0_expz * d2_m
+
+            hv_mta = jnp.zeros((self._logk_k_dim,), dtype=self.dtype)
+            if need_zfull:
+                hv_mta = hv_mta + self._logk_rmatvec(lk_obs, u_zfull)
+            if u_zf_raw is not None:
+                hv_mta = hv_mta + self._logk_folds_rmatvec(lk_f, u_zf_raw)
+
+            hv_th = hv_mta if sym else (hv_mta[:nsyst] + d1_tail * hv_mta[nsyst:])
+            if nparams > 0:
+                _, vjp_r = jax.vjp(self._eval_rnorm_pm, x_phys[:nparams])
+                hv_pm = vjp_r(u_r_tot)[0]
+                hv = jnp.concatenate([hv_pm, hv_th], axis=0)
+            else:
+                hv = hv_th
+
+            hv = hv + self.cw * p
+            if has_ext_or_reg:
+                def _ext_reg(z_phys: jax.Array) -> jax.Array:
+                    tot = jnp.asarray(0.0, dtype=self.dtype)
+                    if ext_terms:
+                        ev = compute_external_nll(ext_terms, z_phys, dtype=self.dtype, full_nll=False)
+                        if ev is not None:
+                            tot = tot + ev
+                    if self.regularizer is not None:
+                        tot = tot + self.regularizer(z_phys)
+                    return tot
+
+                _, hv_er = jax.jvp(jax.grad(_ext_reg), (x_phys,), (p,))
+                hv = hv + hv_er
+            return hv
+
+        build_j = wrap(_build)
+        chunk_j = wrap(jax.vmap(_fisher_hvp, in_axes=(0, None, None)))
+        self._jit_lin_fisher_build[key] = build_j
+        self._jit_lin_fisher_chunk[key] = chunk_j
+        return build_j, chunk_j
+
+    def _get_linearized_split_meat_kernels(
+        self,
+    ) -> tuple[Callable[..., Any], Callable[..., jax.Array]]:
+        if self._jit_lin_split_meat_build is not None and self._jit_lin_split_meat_chunk is not None:
+            return self._jit_lin_split_meat_build, self._jit_lin_split_meat_chunk
+
+        use_jit = bool(getattr(self.options, "jitCompile", True))
+        wrap = jax.jit if use_jit else (lambda fn: fn)
+        assert self._jackknife_weights is not None and self._n_folds is not None
+        _, w_A, w_B = self._jackknife_weights
+        k_folds = int(self._n_folds)
+        sym = self.symmetric_tensor
+        nparams = self.nparams
+        nsyst = self.nsyst
+        split_lk = self._logk_folds_j is not None
+        use_fold_bound = bool(split_lk and self.mcstat_fold_bound > 0.0)
+
+        def _mta_tail(th: jax.Array) -> jax.Array:
+            return _vk.rabbit_half_mthetaalpha(th)[nsyst:]
+
+        def _build(x, nobs, lognobs, varnobs, x0, beta0, mt):
+            del x0
+            lk_obs = mt[1]
+            F0 = mt[2]
+            lk_f = mt[3]
+            v = mt[4]
+            assert F0 is not None and v is not None
+
+            x_phys = self._to_physical_x(x)
+            x_pm = x_phys[:nparams]
+            theta = x_phys[nparams:]
+            rnorm = self._eval_rnorm_pm(x_pm) if nparams > 0 else jnp.ones((self.nbins, self.nproc), dtype=self.dtype)
+            if sym:
+                mta = theta
+                d1_tail = jnp.zeros((0,), dtype=self.dtype)
+            else:
+                mta = _vk.rabbit_half_mthetaalpha(theta)
+                d1_tail = jax.jvp(_mta_tail, (theta,), (jnp.ones_like(theta),))[1]
+
+            if split_lk:
+                z_f_raw = self._logk_folds_matvec(lk_f, mta)
+                if use_fold_bound:
+                    z_full = self._logk_matvec(lk_obs, mta, full=False)
+                    u_fb = z_f_raw - z_full[None, :, :]
+                    z_f_eff = z_full[None, :, :] + _bound_fold_deviation(
+                        u_fb, self.mcstat_fold_bound, mode=self.mcstat_fold_bound_form
+                    )
+                    _fb_sum = lambda s: jnp.sum(
+                        _bound_fold_deviation(s, self.mcstat_fold_bound, mode=self.mcstat_fold_bound_form)
+                    )
+                    d1_fb = jax.grad(_fb_sum)(u_fb)
+                else:
+                    z_f_eff = z_f_raw
+                    d1_fb = jnp.ones((1,), dtype=self.dtype)
+            else:
+                z_full = self._logk_matvec(lk_obs, mta, full=False)
+                z_f_eff = jnp.broadcast_to(z_full[None, :, :], (k_folds, self.nbins, self.nproc))
+                d1_fb = jnp.ones((1,), dtype=self.dtype)
+
+            clip_f = jnp.where((z_f_eff > -500.0) & (z_f_eff < 500.0), 1.0, 0.0)
+            S_expz = jnp.exp(jnp.clip(z_f_eff, -500.0, 500.0))
+            S = rnorm[None, :, :] * S_expz
+            Fmean = jnp.broadcast_to(jnp.mean(F0, axis=0, keepdims=True), F0.shape)
+            vsum = jnp.sum(v, axis=0, keepdims=True)
+            inv_vsum = jnp.where(vsum > 0.0, 1.0 / jnp.where(vsum > 0.0, vsum, 1.0), 0.0)
+
+            def _phi_A(y_in: jax.Array) -> jax.Array:
+                return -w_A * self._profile_single_term(
+                    jnp.sum(y_in, axis=-1), y_in, nobs, lognobs, varnobs, beta0,
+                    profile=True, full_nll=False, add_ubeta=False,
+                )
+
+            def _phi_B(y_in: jax.Array) -> jax.Array:
+                return -w_B * self._profile_single_term(
+                    jnp.sum(y_in, axis=-1), y_in, nobs, lognobs, varnobs, beta0,
+                    profile=True, full_nll=False, add_ubeta=False,
+                )
+
+            y0_h = split_halves(F0 * S)
+            g_A0, W_A0 = self._bin_grad_and_hess_y(_phi_A, y0_h[0])
+            g_B0, W_B0 = self._bin_grad_and_hess_y(_phi_B, y0_h[1])
+            g_f0 = self._split_halves_transpose(g_A0, g_B0, k_folds)
+
+            ym_h = split_halves(Fmean * S)
+            g_Am, W_Am = self._bin_grad_and_hess_y(_phi_A, ym_h[0])
+            g_Bm, W_Bm = self._bin_grad_and_hess_y(_phi_B, ym_h[1])
+            g_fm = self._split_halves_transpose(g_Am, g_Bm, k_folds)
+
+            return (
+                x_phys,
+                d1_tail,
+                d1_fb,
+                clip_f,
+                S_expz,
+                S,
+                F0,
+                Fmean,
+                v,
+                inv_vsum,
+                g_f0,
+                W_A0,
+                W_B0,
+                g_fm,
+                W_Am,
+                W_Bm,
+            )
+
+        def _one_col_lin(p, cache, mt):
+            (
+                x_phys,
+                d1_tail,
+                d1_fb,
+                clip_f,
+                S_expz,
+                S,
+                F0,
+                Fmean,
+                v,
+                inv_vsum,
+                g_f0,
+                W_A0,
+                W_B0,
+                g_fm,
+                W_Am,
+                W_Bm,
+            ) = cache
+            lk_obs = mt[1]
+            lk_f = mt[3]
+
+            dp_pm = p[:nparams]
+            dp_th = p[nparams:]
+            if nparams > 0:
+                _, dr = jax.jvp(self._eval_rnorm_pm, (x_phys[:nparams],), (dp_pm,))
+            else:
+                dr = jnp.zeros((self.nbins, self.nproc), dtype=self.dtype)
+
+            dmta = dp_th if sym else jnp.concatenate([dp_th, d1_tail * dp_th], axis=0)
+            if split_lk:
+                dz_f_raw = self._logk_folds_matvec(lk_f, dmta)
+                if use_fold_bound:
+                    dz_full = self._logk_matvec(lk_obs, dmta, full=False)
+                    dz_f_eff = dz_full[None, :, :] + d1_fb * (dz_f_raw - dz_full[None, :, :])
+                else:
+                    dz_f_eff = dz_f_raw
+            else:
+                dz_full = self._logk_matvec(lk_obs, dmta, full=False)
+                dz_f_eff = jnp.broadcast_to(dz_full[None, :, :], (k_folds, self.nbins, self.nproc))
+
+            dS = S * (dz_f_eff * clip_f) + S_expz * dr[None, :, :]
+
+            def _x_T(F_, g_f, WA, WB):
+                dy_h = split_halves(F_ * dS)
+                d2_A = jnp.einsum("bpq,bq->bp", WA, dy_h[0])
+                d2_B = jnp.einsum("bpq,bq->bp", WB, dy_h[1])
+                d2_f = self._split_halves_transpose(d2_A, d2_B, k_folds)
+                return g_f * dS + S * d2_f
+
+            def _cov_apply(u):
+                vu = jnp.sum(v * u, axis=0, keepdims=True)
+                return v * u - v * (vu * inv_vsum)
+
+            def _q_S(F_, g_f, WA, WB, w):
+                dy_h = split_halves(S * w)
+                d2_A = jnp.einsum("bpq,bq->bp", WA, dy_h[0])
+                d2_B = jnp.einsum("bpq,bq->bp", WB, dy_h[1])
+                d2_f = self._split_halves_transpose(d2_A, d2_B, k_folds)
+                return g_f * w + F_ * d2_f
+
+            u_z = _x_T(F0, g_f0, W_A0, W_B0)
+            u_0 = _x_T(Fmean, g_fm, W_Am, W_Bm)
+            wl = _cov_apply(u_0)
+            wq = _cov_apply(u_z - u_0)
+            w_m = wl - 0.5 * wq
+            w_0 = 0.5 * wq
+
+            q_S = _q_S(Fmean, g_fm, W_Am, W_Bm, w_m) + _q_S(F0, g_f0, W_A0, W_B0, w_0)
+            u_zeff = q_S * S * clip_f
+
+            if split_lk:
+                if use_fold_bound:
+                    hv_mta = self._logk_folds_rmatvec(lk_f, u_zeff * d1_fb) + self._logk_rmatvec(
+                        lk_obs, jnp.sum(u_zeff * (1.0 - d1_fb), axis=0)
+                    )
+                else:
+                    hv_mta = self._logk_folds_rmatvec(lk_f, u_zeff)
+            else:
+                hv_mta = self._logk_rmatvec(lk_obs, jnp.sum(u_zeff, axis=0))
+
+            hv_th = hv_mta if sym else (hv_mta[:nsyst] + d1_tail * hv_mta[nsyst:])
+            if nparams > 0:
+                _, vjp_r = jax.vjp(self._eval_rnorm_pm, x_phys[:nparams])
+                hv_pm = vjp_r(jnp.sum(q_S * S_expz, axis=0))[0]
+                return jnp.concatenate([hv_pm, hv_th], axis=0)
+            return hv_th
+
+        self._jit_lin_split_meat_build = wrap(_build)
+        self._jit_lin_split_meat_chunk = wrap(jax.vmap(_one_col_lin, in_axes=(0, None, None)))
+        return self._jit_lin_split_meat_build, self._jit_lin_split_meat_chunk
+
+    # --- Bin-Chunked cuBLAS FP64 DGEMM Hessian / Fisher / Split-Meat Engine ---
+
+    def _can_use_bin_dgemm(self, *, use_kfold: bool = True, meat: bool = False) -> bool:
+        ext_terms = self.external_terms if (use_kfold and not meat) else self.external_terms_non_mcstat
+        return bool(
+            self._can_use_linearized_hvp()
+            and self.systematic_type == "log_normal"
+            and self.symmetric_tensor
+            and (not ext_terms)
+            and (self.regularizer is None)
+            and (self._force_bin_dgemm or self.nsyst >= 256)
+        )
+
+    def _make_bin_chunk_materializer(
+        self, *, is_folds: bool, cb: int
+    ) -> tuple[Callable[..., jax.Array], Optional[np.ndarray], Optional[HybridLogkSpec]]:
+        """Build a single-compilation GPU bin-chunk materializer `(cb, nproc, k_dim)`."""
+        if is_folds:
+            spec = self._logk_folds_hybrid_spec
+            indptr_h = self._logk_folds_indptr_h
+        else:
+            spec = self._logk_hybrid_spec
+            indptr_h = self._logk_obs_indptr_h
+
+        if spec is not None and indptr_h is not None:
+            caps = compute_chunk_sparse_caps(indptr_h, spec, cb)
+
+            def _mat_hyb(lk_buf, r0, rc, p0, cnt):
+                return materialize_hybrid_bin_chunk(
+                    lk_buf, spec, r0, rc, p0, cnt, cb=cb, caps_per_proc=caps
+                )
+
+            return _mat_hyb, indptr_h, spec
+
+        # Dense 2D fallback materializer (fixed shape cb with zero tail padding)
+        n_rows_tot = (int(self._n_folds) * self.nbins) if (is_folds and self._n_folds) else self.nbins
+        nproc = self.nproc
+        k_dim = self._logk_k_dim
+
+        def _mat_dense(lk_2d, r0, rc, p0, cnt):
+            del p0, cnt
+            lk_3d = lk_2d.reshape((n_rows_tot, nproc, k_dim))
+            row_mask = (jnp.arange(cb, dtype=jnp.int32) < rc)[:, None, None]
+            if n_rows_tot >= cb:
+                safe_r0 = jnp.minimum(r0, jnp.int32(n_rows_tot - cb))
+                shift = r0 - safe_r0
+                sl = jax.lax.dynamic_slice(lk_3d, (safe_r0, jnp.int32(0), jnp.int32(0)), (cb, nproc, k_dim))
+                g_idx = jnp.minimum(jnp.arange(cb, dtype=jnp.int32) + shift, cb - 1)
+                return jnp.where(row_mask, sl[g_idx], 0.0)
+            padded = jnp.zeros((cb, nproc, k_dim), dtype=jnp.float64).at[:n_rows_tot].set(lk_3d)
+            return jnp.where(row_mask, padded, 0.0)
+
+        return _mat_dense, None, None
+
+    def _chunk_sparse_ptrs(
+        self,
+        indptr_h: Optional[np.ndarray],
+        spec: Optional[HybridLogkSpec],
+        r0: int,
+        rc: int,
+    ) -> tuple[jax.Array, jax.Array]:
+        if indptr_h is None or spec is None or not spec.has_sparse:
+            z = jnp.zeros((self.nproc,), dtype=jnp.int32)
+            return z, z
+        p0 = np.empty((self.nproc,), dtype=np.int32)
+        cnt = np.empty((self.nproc,), dtype=np.int32)
+        nr = spec.n_rows
+        for p in range(self.nproc):
+            base = p * nr
+            a = int(indptr_h[base + r0])
+            b = int(indptr_h[base + r0 + rc])
+            p0[p] = a
+            cnt[p] = b - a
+        return jnp.asarray(p0, dtype=jnp.int32), jnp.asarray(cnt, dtype=jnp.int32)
+
+    def _assemble_pm_rows_only(
+        self,
+        chunk_fn: Callable[..., jax.Array],
+        cache: tuple[Any, ...],
+        mt: tuple[Any, ...],
+        h_np: np.ndarray,
+        *,
+        extra_factor: float = 1.0,
+    ) -> None:
+        """Fill `[active_pm, :]` and `[:, active_pm]` blocks via linearized HVP on `nparams` only."""
+        if self.nparams <= 0:
+            return
+        active_pm = np.where((~self.frozen_mask) & (np.arange(self.npar) < self.nparams))[0]
+        if active_pm.size == 0:
+            return
+        chunk = self._choose_hvp_chunk_size(int(active_pm.size), extra_factor=extra_factor, linearized=True)
+        while True:
+            try:
+                eye_buf = np.zeros((chunk, self.npar), dtype=np.float64)
+                for start in range(0, active_pm.size, chunk):
+                    sl = active_pm[start : start + chunk]
+                    eye_buf.fill(0.0)
+                    eye_buf[np.arange(sl.size), sl] = 1.0
+                    hv_block = np.asarray(
+                        chunk_fn(jnp.asarray(eye_buf, dtype=self.dtype), cache, mt),
+                        dtype=np.float64,
+                    )
+                    h_np[sl, :] = hv_block[: sl.size, :]
+                break
+            except Exception as exc:
+                if _is_oom_error(exc) and chunk > 1:
+                    chunk = max(1, chunk // 2)
+                    continue
+                raise
+        h_np[:, active_pm] = h_np[active_pm, :].T
+
+    def _assemble_hessian_bin_dgemm(
+        self,
+        cache: tuple[Any, ...],
+        mt: tuple[Any, ...],
+        *,
+        use_kfold: bool,
+        meat: bool,
+    ) -> np.ndarray:
+        """Assemble exact [npar, npar] observed/meat/k-fold Hessian via bin-chunked cuBLAS DGEMM."""
+        kfold_on = bool(use_kfold and (not meat) and self._fold_debias_active())
+        k_folds = int(self._n_folds) if (kfold_on and self._n_folds is not None) else 0
+        if kfold_on and k_folds != 2:
+            # General k != 2 uses exact linearized chunked HVP
+            _, _, chunk_j = self._get_linearized_hvp_kernels(use_kfold=use_kfold, meat=meat)
+            return self._assemble_hessian_linearized_chunked(chunk_j, cache, mt)
+
+        split_lk = bool(kfold_on and (self._logk_folds_j is not None))
+        use_fold_bound = bool(split_lk and self.mcstat_fold_bound > 0.0)
+        K = self.nsyst
+        npr = self.nproc
+        # Verus-verified bin chunk size bounded strictly within 768 MiB working set
+        bytes_per_bin = max(8, int(npr * K * 8 * (4 if split_lk else 2)))
+        cb = _vd.choose_fold_chunk_size_safe(self.nbins, bytes_per_bin, 768 * 1024 * 1024, 2048)
+
+        mat_obs, indptr_obs, spec_obs = self._make_bin_chunk_materializer(is_folds=False, cb=cb)
+        if split_lk:
+            mat_f, indptr_f, spec_f = self._make_bin_chunk_materializer(is_folds=True, cb=cb)
+        else:
+            mat_f, indptr_f, spec_f = None, None, None
+
+        (
+            _,
+            _,
+            _,
+            y_full,
+            clip_full,
+            g_full,
+            W_full,
+            _,
+            _,
+            _,
+            _,
+            y_f,
+            clip_f,
+            d1_fb,
+            d2_fb,
+            g_yf,
+            W_A,
+            W_B,
+        ) = cache
+
+        eye_p = jnp.eye(npr, dtype=self.dtype)
+
+        @jax.jit
+        def _build_weights():
+            M_full = (clip_full[:, :, None] * clip_full[:, None, :]) * (
+                y_full[:, :, None] * W_full * y_full[:, None, :]
+                + jnp.einsum("bp,pq->bpq", g_full * y_full, eye_p)
+            )
+            if kfold_on:
+                # k_folds == 2: Half A = 2*fold0 (scale^2=4), Half B = 2*fold1 (scale^2=4)
+                M_f0 = (clip_f[0, :, :, None] * clip_f[0, :, None, :]) * (
+                    y_f[0, :, :, None] * (4.0 * W_A) * y_f[0, :, None, :]
+                    + jnp.einsum("bp,pq->bpq", g_yf[0] * y_f[0], eye_p)
+                )
+                M_f1 = (clip_f[1, :, :, None] * clip_f[1, :, None, :]) * (
+                    y_f[1, :, :, None] * (4.0 * W_B) * y_f[1, :, None, :]
+                    + jnp.einsum("bp,pq->bpq", g_yf[1] * y_f[1], eye_p)
+                )
+                M_f = jnp.stack([M_f0, M_f1], axis=0)
+                if use_fold_bound:
+                    d2_c = g_yf * y_f * clip_f * d2_fb
+                else:
+                    d2_c = jnp.zeros((1,), dtype=self.dtype)
+                return M_full, M_f, d2_c
+            return M_full, jnp.zeros((1,), dtype=self.dtype), jnp.zeros((1,), dtype=self.dtype)
+
+        M_full_j, M_f_j, d2_c_j = _build_weights()
+
+        def _slice_pad_3d(arr, b0, rc):
+            n = int(arr.shape[0])
+            row_mask = (jnp.arange(cb, dtype=jnp.int32) < rc)[:, None, None]
+            if n >= cb:
+                sb = jnp.minimum(b0, jnp.int32(n - cb))
+                sh = b0 - sb
+                sl = jax.lax.dynamic_slice(arr, (sb, jnp.int32(0), jnp.int32(0)), (cb, npr, npr))
+                gi = jnp.minimum(jnp.arange(cb, dtype=jnp.int32) + sh, cb - 1)
+                return jnp.where(row_mask, sl[gi], 0.0)
+            pad = jnp.zeros((cb, npr, npr), dtype=self.dtype).at[:n].set(arr)
+            return jnp.where(row_mask, pad, 0.0)
+
+        def _slice_pad_2d(arr, b0, rc):
+            n = int(arr.shape[0])
+            row_mask = (jnp.arange(cb, dtype=jnp.int32) < rc)[:, None]
+            if n >= cb:
+                sb = jnp.minimum(b0, jnp.int32(n - cb))
+                sh = b0 - sb
+                sl = jax.lax.dynamic_slice(arr, (sb, jnp.int32(0)), (cb, npr))
+                gi = jnp.minimum(jnp.arange(cb, dtype=jnp.int32) + sh, cb - 1)
+                return jnp.where(row_mask, sl[gi], 0.0)
+            pad = jnp.zeros((cb, npr), dtype=self.dtype).at[:n].set(arr)
+            return jnp.where(row_mask, pad, 0.0)
+
+        @jax.jit
+        def _accum_obs_only(H_in, lk_obs, M_all, b0, rc, p0, cnt):
+            L_c = mat_obs(lk_obs, b0, rc, p0, cnt)
+            M_c = _slice_pad_3d(M_all, b0, rc)
+            U_c = jnp.einsum("bpq,bqk->bpk", M_c, L_c)
+            return H_in + U_c.reshape((cb * npr, K)).T @ L_c.reshape((cb * npr, K))
+
+        @jax.jit
+        def _accum_kfold_split(H_in, lk_obs, lk_f, M_full_all, M_f_all, d1_all, d2_all, b0, rc, p0_o, cnt_o, p0_f0, cnt_f0, p0_f1, cnt_f1):
+            L_full = mat_obs(lk_obs, b0, rc, p0_o, cnt_o)
+            M_fc = _slice_pad_3d(M_full_all, b0, rc)
+            U_full = jnp.einsum("bpq,bqk->bpk", M_fc, L_full)
+            H_out = H_in + U_full.reshape((cb * npr, K)).T @ L_full.reshape((cb * npr, K))
+
+            assert mat_f is not None
+            for f_idx, (pf, cf) in enumerate(((p0_f0, cnt_f0), (p0_f1, cnt_f1))):
+                r0_f = jnp.int32(f_idx * self.nbins) + b0
+                L_fold = mat_f(lk_f, r0_f, rc, pf, cf)
+                M_kc = _slice_pad_3d(M_f_all[f_idx], b0, rc)
+                if use_fold_bound:
+                    d1_c = _slice_pad_2d(d1_all[f_idx], b0, rc)[:, :, None]
+                    L_eff = L_full + d1_c * (L_fold - L_full)
+                else:
+                    L_eff = L_fold
+                U_k = jnp.einsum("bpq,bqk->bpk", M_kc, L_eff)
+                H_out = H_out + U_k.reshape((cb * npr, K)).T @ L_eff.reshape((cb * npr, K))
+                if use_fold_bound:
+                    d2_c = _slice_pad_2d(d2_all[f_idx], b0, rc)[:, :, None]
+                    L_diff = L_fold - L_full
+                    U_d2 = d2_c * L_diff
+                    H_out = H_out + U_d2.reshape((cb * npr, K)).T @ L_diff.reshape((cb * npr, K))
+            return H_out
+
+        lk_obs = mt[1]
+        lk_f = mt[3]
+        H_tt = jnp.zeros((K, K), dtype=self.dtype)
+
+        if kfold_on and not split_lk:
+            # Shared logk across folds: sum M_full + M_f0 + M_f1 into ONE weight matrix!
+            M_comb = M_full_j + M_f_j[0] + M_f_j[1]
+            for b0 in range(0, self.nbins, cb):
+                rc = min(cb, self.nbins - b0)
+                p0_o, cnt_o = self._chunk_sparse_ptrs(indptr_obs, spec_obs, b0, rc)
+                H_tt = _accum_obs_only(H_tt, lk_obs, M_comb, jnp.int32(b0), jnp.int32(rc), p0_o, cnt_o)
+        elif kfold_on and split_lk:
+            for b0 in range(0, self.nbins, cb):
+                rc = min(cb, self.nbins - b0)
+                p0_o, cnt_o = self._chunk_sparse_ptrs(indptr_obs, spec_obs, b0, rc)
+                p0_f0, cnt_f0 = self._chunk_sparse_ptrs(indptr_f, spec_f, b0, rc)
+                p0_f1, cnt_f1 = self._chunk_sparse_ptrs(indptr_f, spec_f, self.nbins + b0, rc)
+                H_tt = _accum_kfold_split(
+                    H_tt, lk_obs, lk_f, M_full_j, M_f_j, d1_fb, d2_c_j,
+                    jnp.int32(b0), jnp.int32(rc), p0_o, cnt_o, p0_f0, cnt_f0, p0_f1, cnt_f1,
+                )
+        else:
+            for b0 in range(0, self.nbins, cb):
+                rc = min(cb, self.nbins - b0)
+                p0_o, cnt_o = self._chunk_sparse_ptrs(indptr_obs, spec_obs, b0, rc)
+                H_tt = _accum_obs_only(H_tt, lk_obs, M_full_j, jnp.int32(b0), jnp.int32(rc), p0_o, cnt_o)
+
+        H_tt = H_tt + jnp.diag(self.cw[self.nparams :])
+        h_np = np.zeros((self.npar, self.npar), dtype=np.float64)
+        h_np[self.nparams :, self.nparams :] = np.asarray(H_tt, dtype=np.float64)
+
+        if self.nparams > 0:
+            _, _, chunk_j = self._get_linearized_hvp_kernels(use_kfold=use_kfold, meat=meat)
+            self._assemble_pm_rows_only(chunk_j, cache, mt, h_np)
+
+        h_np = 0.5 * (h_np + h_np.T)
+        h_np[self.frozen_mask, :] = 0.0
+        h_np[:, self.frozen_mask] = 0.0
+        return h_np
+
+    def _assemble_fisher_bin_dgemm(
+        self,
+        cache: tuple[Any, ...],
+        mt: tuple[Any, ...],
+        *,
+        debiased: bool,
+    ) -> np.ndarray:
+        """Assemble exact [npar, npar] Fisher curvature via rank-1 bin-chunked cuBLAS DGEMM."""
+        fold_active = bool(self.mcStatDebias == "kfold" and self._norm_folds_j is not None)
+        k_folds = int(self._n_folds) if (fold_active and self._n_folds is not None) else 0
+        split_lk = bool(fold_active and (self._logk_folds_j is not None))
+        use_fold_bound = bool(split_lk and self.mcstat_fold_bound > 0.0)
+        K = self.nsyst
+        npr = self.nproc
+        bytes_per_bin = max(8, int(npr * K * 8 * (3 if split_lk else 2)))
+        cb = _vd.choose_fold_chunk_size_safe(self.nbins, bytes_per_bin, 768 * 1024 * 1024, 3072)
+
+        mat_obs, indptr_obs, spec_obs = self._make_bin_chunk_materializer(is_folds=False, cb=cb)
+        mat_f, indptr_f, spec_f = (
+            self._make_bin_chunk_materializer(is_folds=True, cb=cb) if split_lk else (None, None, None)
+        )
+
+        (
+            _,
+            _,
+            _,
+            y_full,
+            clip_full,
+            _,
+            _,
+            y_f,
+            clip_f,
+            d1_fb,
+            D,
+            W_marg,
+        ) = cache
+        has_marg = bool(self._mcstat_bb_comp_active and not (debiased and fold_active) and (W_marg.ndim == 3))
+
+        def _slice_pad_2d(arr, b0, rc):
+            n = int(arr.shape[0])
+            row_mask = (jnp.arange(cb, dtype=jnp.int32) < rc)[:, None]
+            if n >= cb:
+                sb = jnp.minimum(b0, jnp.int32(n - cb))
+                sh = b0 - sb
+                sl = jax.lax.dynamic_slice(arr, (sb, jnp.int32(0)), (cb, npr))
+                gi = jnp.minimum(jnp.arange(cb, dtype=jnp.int32) + sh, cb - 1)
+                return jnp.where(row_mask, sl[gi], 0.0)
+            pad = jnp.zeros((cb, npr), dtype=self.dtype).at[:n].set(arr)
+            return jnp.where(row_mask, pad, 0.0)
+
+        def _slice_pad_3d(arr, b0, rc):
+            n = int(arr.shape[0])
+            row_mask = (jnp.arange(cb, dtype=jnp.int32) < rc)[:, None, None]
+            if n >= cb:
+                sb = jnp.minimum(b0, jnp.int32(n - cb))
+                sh = b0 - sb
+                sl = jax.lax.dynamic_slice(arr, (sb, jnp.int32(0), jnp.int32(0)), (cb, npr, npr))
+                gi = jnp.minimum(jnp.arange(cb, dtype=jnp.int32) + sh, cb - 1)
+                return jnp.where(row_mask, sl[gi], 0.0)
+            pad = jnp.zeros((cb, npr, npr), dtype=self.dtype).at[:n].set(arr)
+            return jnp.where(row_mask, pad, 0.0)
+
+        sqrt_D = jnp.sqrt(jnp.maximum(D, 0.0))
+        w_full_2d = sqrt_D[:, None] * y_full * clip_full
+        w_f_3d = (sqrt_D[None, :, None] * y_f * clip_f) if fold_active else jnp.zeros((1,), dtype=self.dtype)
+        M_marg_all = (
+            (clip_full[:, :, None] * clip_full[:, None, :]) * (y_full[:, :, None] * W_marg * y_full[:, None, :])
+            if has_marg
+            else jnp.zeros((1,), dtype=self.dtype)
+        )
+
+        lk_obs = mt[1]
+        lk_f = mt[3]
+        H_tt = jnp.zeros((K, K), dtype=self.dtype)
+
+        if fold_active and split_lk:
+            coeff = (k_folds / (k_folds - 1.0)) if debiased else 1.0
+
+            @jax.jit
+            def _accum_fold_fisher(H_in, lk_o, lk_fl, wf, d1_all, M_m, b0, rc, p0_o, cnt_o, p0_f_arr, cnt_f_arr):
+                need_o = use_fold_bound or has_marg
+                L_o = mat_obs(lk_o, b0, rc, p0_o, cnt_o) if need_o else None
+                assert mat_f is not None
+                V_list = []
+                for f_idx in range(k_folds):
+                    r0_f = jnp.int32(f_idx * self.nbins) + b0
+                    L_fl = mat_f(lk_fl, r0_f, rc, p0_f_arr[f_idx], cnt_f_arr[f_idx])
+                    if use_fold_bound:
+                        assert L_o is not None
+                        d1_c = _slice_pad_2d(d1_all[f_idx], b0, rc)[:, :, None]
+                        L_eff = L_o + d1_c * (L_fl - L_o)
+                    else:
+                        L_eff = L_fl
+                    wf_c = _slice_pad_2d(wf[f_idx], b0, rc)
+                    V_list.append(jnp.einsum("bp,bpk->bk", wf_c, L_eff))
+                V_sum = sum(V_list[1:], V_list[0])
+                if debiased:
+                    acc = V_sum.T @ V_sum
+                    for V_k in V_list:
+                        acc = acc - V_k.T @ V_k
+                    H_out = H_in + coeff * acc
+                else:
+                    H_out = H_in + V_sum.T @ V_sum
+                if has_marg:
+                    assert L_o is not None
+                    Mm_c = _slice_pad_3d(M_m, b0, rc)
+                    Um = jnp.einsum("bpq,bqk->bpk", Mm_c, L_o)
+                    H_out = H_out + Um.reshape((cb * npr, K)).T @ L_o.reshape((cb * npr, K))
+                return H_out
+
+            for b0 in range(0, self.nbins, cb):
+                rc = min(cb, self.nbins - b0)
+                p0_o, cnt_o = self._chunk_sparse_ptrs(indptr_obs, spec_obs, b0, rc)
+                p0_fl = []
+                cnt_fl = []
+                for f_idx in range(k_folds):
+                    pf, cf = self._chunk_sparse_ptrs(indptr_f, spec_f, f_idx * self.nbins + b0, rc)
+                    p0_fl.append(pf)
+                    cnt_fl.append(cf)
+                H_tt = _accum_fold_fisher(
+                    H_tt, lk_obs, lk_f, w_f_3d, d1_fb, M_marg_all,
+                    jnp.int32(b0), jnp.int32(rc), p0_o, cnt_o,
+                    jnp.stack(p0_fl, axis=0), jnp.stack(cnt_fl, axis=0),
+                )
+        else:
+            @jax.jit
+            def _accum_obs_fisher(H_in, lk_o, w_full, wf, M_m, b0, rc, p0_o, cnt_o):
+                L_o = mat_obs(lk_o, b0, rc, p0_o, cnt_o)
+                if fold_active:
+                    coeff = (k_folds / (k_folds - 1.0)) if debiased else 1.0
+                    V_list = [jnp.einsum("bp,bpk->bk", _slice_pad_2d(wf[fi], b0, rc), L_o) for fi in range(k_folds)]
+                    V_sum = sum(V_list[1:], V_list[0])
+                    if debiased:
+                        acc = V_sum.T @ V_sum
+                        for V_k in V_list:
+                            acc = acc - V_k.T @ V_k
+                        H_out = H_in + coeff * acc
+                    else:
+                        H_out = H_in + V_sum.T @ V_sum
+                else:
+                    wf_c = _slice_pad_2d(w_full, b0, rc)
+                    V_c = jnp.einsum("bp,bpk->bk", wf_c, L_o)
+                    H_out = H_in + V_c.T @ V_c
+                if has_marg:
+                    Mm_c = _slice_pad_3d(M_m, b0, rc)
+                    Um = jnp.einsum("bpq,bqk->bpk", Mm_c, L_o)
+                    H_out = H_out + Um.reshape((cb * npr, K)).T @ L_o.reshape((cb * npr, K))
+                return H_out
+
+            for b0 in range(0, self.nbins, cb):
+                rc = min(cb, self.nbins - b0)
+                p0_o, cnt_o = self._chunk_sparse_ptrs(indptr_obs, spec_obs, b0, rc)
+                H_tt = _accum_obs_fisher(
+                    H_tt, lk_obs, w_full_2d, w_f_3d, M_marg_all,
+                    jnp.int32(b0), jnp.int32(rc), p0_o, cnt_o,
+                )
+
+        H_tt = H_tt + jnp.diag(self.cw[self.nparams :])
+        h_np = np.zeros((self.npar, self.npar), dtype=np.float64)
+        h_np[self.nparams :, self.nparams :] = np.asarray(H_tt, dtype=np.float64)
+
+        if self.nparams > 0:
+            _, chunk_j = self._get_linearized_fisher_kernels(debiased=debiased)
+            self._assemble_pm_rows_only(chunk_j, cache, mt, h_np)
+
+        h_np = 0.5 * (h_np + h_np.T)
+        h_np[self.frozen_mask, :] = 0.0
+        h_np[:, self.frozen_mask] = 0.0
+        return h_np
+
+    def _assemble_split_meat_bin_dgemm(
+        self,
+        cache: tuple[Any, ...],
+        mt: tuple[Any, ...],
+    ) -> np.ndarray:
+        """Assemble exact [npar, npar] k-fold split-contrast meat via bin-chunked cuBLAS DGEMM."""
+        assert self._n_folds is not None
+        k_folds = int(self._n_folds)
+        split_lk = self._logk_folds_j is not None
+        use_fold_bound = bool(split_lk and self.mcstat_fold_bound > 0.0)
+        K = self.nsyst
+        npr = self.nproc
+        knpr = k_folds * npr
+
+        bytes_per_bin = max(8, int(knpr * K * 8 * 3))
+        cb = _vd.choose_fold_chunk_size_safe(self.nbins, bytes_per_bin, 768 * 1024 * 1024, 1024)
+
+        mat_obs, indptr_obs, spec_obs = self._make_bin_chunk_materializer(is_folds=False, cb=cb)
+        mat_f, indptr_f, spec_f = (
+            self._make_bin_chunk_materializer(is_folds=True, cb=cb) if split_lk else (None, None, None)
+        )
+
+        (
+            _,
+            _,
+            d1_fb,
+            clip_f,
+            _,
+            S,
+            F0,
+            Fmean,
+            v,
+            inv_vsum,
+            g_f0,
+            W_A0,
+            W_B0,
+            g_fm,
+            W_Am,
+            W_Bm,
+        ) = cache
+
+        @jax.jit
+        def _build_M_split():
+            # Compute exact per-bin [nbins, k*nproc, k*nproc] operator in k*nproc vectorized passes
+            def _one_basis(e_flat):
+                # e_flat: (k*nproc,) -> (k, 1, nproc)
+                e_3d = e_flat.reshape((k_folds, 1, npr))
+                dS = S * clip_f * e_3d
+
+                def _x_T(F_, g_f, WA, WB):
+                    dy_h = split_halves(F_ * dS)
+                    d2_A = jnp.einsum("bpq,bq->bp", WA, dy_h[0])
+                    d2_B = jnp.einsum("bpq,bq->bp", WB, dy_h[1])
+                    d2_f = self._split_halves_transpose(d2_A, d2_B, k_folds)
+                    return g_f * dS + S * d2_f
+
+                def _cov_apply(u):
+                    vu = jnp.sum(v * u, axis=0, keepdims=True)
+                    return v * u - v * (vu * inv_vsum)
+
+                def _q_S(F_, g_f, WA, WB, w):
+                    dy_h = split_halves(S * w)
+                    d2_A = jnp.einsum("bpq,bq->bp", WA, dy_h[0])
+                    d2_B = jnp.einsum("bpq,bq->bp", WB, dy_h[1])
+                    d2_f = self._split_halves_transpose(d2_A, d2_B, k_folds)
+                    return g_f * w + F_ * d2_f
+
+                u_z = _x_T(F0, g_f0, W_A0, W_B0)
+                u_0 = _x_T(Fmean, g_fm, W_Am, W_Bm)
+                wl = _cov_apply(u_0)
+                wq = _cov_apply(u_z - u_0)
+                w_m = wl - 0.5 * wq
+                w_0 = 0.5 * wq
+                q_S = _q_S(Fmean, g_fm, W_Am, W_Bm, w_m) + _q_S(F0, g_f0, W_A0, W_B0, w_0)
+                out_3d = q_S * S * clip_f  # (k, nbins, nproc)
+                return jnp.transpose(out_3d, (1, 0, 2)).reshape((self.nbins, knpr))
+
+            cols = jax.vmap(_one_basis, in_axes=0)(jnp.eye(knpr, dtype=self.dtype))  # (knpr, nbins, knpr)
+            return jnp.transpose(cols, (1, 2, 0))  # (nbins, knpr, knpr)
+
+        M_split_all = _build_M_split()
+
+        def _slice_pad_M(arr, b0, rc):
+            n = int(arr.shape[0])
+            row_mask = (jnp.arange(cb, dtype=jnp.int32) < rc)[:, None, None]
+            if n >= cb:
+                sb = jnp.minimum(b0, jnp.int32(n - cb))
+                sh = b0 - sb
+                sl = jax.lax.dynamic_slice(arr, (sb, jnp.int32(0), jnp.int32(0)), (cb, knpr, knpr))
+                gi = jnp.minimum(jnp.arange(cb, dtype=jnp.int32) + sh, cb - 1)
+                return jnp.where(row_mask, sl[gi], 0.0)
+            pad = jnp.zeros((cb, knpr, knpr), dtype=self.dtype).at[:n].set(arr)
+            return jnp.where(row_mask, pad, 0.0)
+
+        def _slice_pad_2d(arr, b0, rc):
+            n = int(arr.shape[0])
+            row_mask = (jnp.arange(cb, dtype=jnp.int32) < rc)[:, None]
+            if n >= cb:
+                sb = jnp.minimum(b0, jnp.int32(n - cb))
+                sh = b0 - sb
+                sl = jax.lax.dynamic_slice(arr, (sb, jnp.int32(0)), (cb, npr))
+                gi = jnp.minimum(jnp.arange(cb, dtype=jnp.int32) + sh, cb - 1)
+                return jnp.where(row_mask, sl[gi], 0.0)
+            pad = jnp.zeros((cb, npr), dtype=self.dtype).at[:n].set(arr)
+            return jnp.where(row_mask, pad, 0.0)
+
+        @jax.jit
+        def _accum_split(H_in, lk_o, lk_fl, M_all, d1_all, b0, rc, p0_o, cnt_o, p0_f_arr, cnt_f_arr):
+            L_o = mat_obs(lk_o, b0, rc, p0_o, cnt_o) if ((not split_lk) or use_fold_bound) else None
+            L_list = []
+            for f_idx in range(k_folds):
+                if split_lk:
+                    assert mat_f is not None
+                    r0_f = jnp.int32(f_idx * self.nbins) + b0
+                    L_fl = mat_f(lk_fl, r0_f, rc, p0_f_arr[f_idx], cnt_f_arr[f_idx])
+                    if use_fold_bound:
+                        assert L_o is not None
+                        d1_c = _slice_pad_2d(d1_all[f_idx], b0, rc)[:, :, None]
+                        L_list.append(L_o + d1_c * (L_fl - L_o))
+                    else:
+                        L_list.append(L_fl)
+                else:
+                    assert L_o is not None
+                    L_list.append(L_o)
+            L_all = jnp.concatenate(L_list, axis=1)  # (cb, k*nproc, K)
+            M_c = _slice_pad_M(M_all, b0, rc)
+            U_c = jnp.einsum("bmn,bnk->bmk", M_c, L_all)
+            return H_in + U_c.reshape((cb * knpr, K)).T @ L_all.reshape((cb * knpr, K))
+
+        lk_obs = mt[1]
+        lk_f = mt[3]
+        H_tt = jnp.zeros((K, K), dtype=self.dtype)
+        for b0 in range(0, self.nbins, cb):
+            rc = min(cb, self.nbins - b0)
+            p0_o, cnt_o = self._chunk_sparse_ptrs(indptr_obs, spec_obs, b0, rc)
+            p0_fl = []
+            cnt_fl = []
+            for f_idx in range(k_folds):
+                if split_lk:
+                    pf, cf = self._chunk_sparse_ptrs(indptr_f, spec_f, f_idx * self.nbins + b0, rc)
+                else:
+                    pf = jnp.zeros((npr,), dtype=jnp.int32)
+                    cf = jnp.zeros((npr,), dtype=jnp.int32)
+                p0_fl.append(pf)
+                cnt_fl.append(cf)
+            H_tt = _accum_split(
+                H_tt, lk_obs, lk_f, M_split_all, d1_fb,
+                jnp.int32(b0), jnp.int32(rc), p0_o, cnt_o,
+                jnp.stack(p0_fl, axis=0), jnp.stack(cnt_fl, axis=0),
+            )
+
+        h_np = np.zeros((self.npar, self.npar), dtype=np.float64)
+        h_np[self.nparams :, self.nparams :] = np.asarray(H_tt, dtype=np.float64)
+
+        if self.nparams > 0:
+            _, chunk_j = self._get_linearized_split_meat_kernels()
+            self._assemble_pm_rows_only(chunk_j, cache, mt, h_np, extra_factor=1.3)
+
+        h_np = 0.5 * (h_np + h_np.T)
+        h_np[self.frozen_mask, :] = 0.0
+        h_np[:, self.frozen_mask] = 0.0
+        return h_np
 
     def _current_args(self) -> tuple[Any, ...]:
         beta0 = self.bbstat.beta0 if self.bbstat.enabled else None
@@ -1433,24 +3077,38 @@ class JaxFitter:
             self._model_tensors(),
         )
 
-    def _choose_hvp_chunk_size(self, n_active: int, *, extra_factor: float = 1.0) -> int:
+    def _choose_hvp_chunk_size(
+        self,
+        n_active: int,
+        *,
+        extra_factor: float = 1.0,
+        linearized: bool = False,
+    ) -> int:
         """Choose adaptive memory-budgeted HVP chunk size from problem dimensions and free GPU memory."""
         if n_active <= 0:
             return 1
         on_gpu = any(d.platform == "gpu" for d in jax.devices())
-        default_cap = 64 if on_gpu else 32
+        default_cap = 128 if (on_gpu and linearized) else (64 if on_gpu else 32)
         cap = int(self.hvp_batch) if (self.hvp_batch is not None and self.hvp_batch > 0) else default_cap
         cap = max(1, min(cap, n_active))
 
-        # Estimate working memory per HVP direction in float64 (forward + reverse +
-        # tangent + cotangent activations + cuBLAS GEMM autotune workspace).
-        fold_mult = (2.5 * self._n_folds) if self._fold_debias_active() and self._n_folds else 1.0
-        bb_mult = 2.0 if (self.bbstat.enabled and self.bbstat.binByBinStatMode == "full") else 1.0
-        bytes_per_dir = max(
-            1024,
-            int(self.nbins * self.nproc * 8 * 56 * fold_mult * bb_mult * extra_factor)
-            + int(self.npar * 8 * 16),
-        )
+        if linearized:
+            # Linearized HVP carries NO bbstat/exp autodiff tape: working set per direction
+            # is strictly O(nbins * nproc * (1 + n_folds)) + O(npar).
+            n_f = int(self._n_folds) if (self._fold_debias_active() and self._n_folds) else 0
+            bytes_per_dir = max(
+                1024,
+                int(self.nbins * self.nproc * 8 * 14 * (1 + n_f) * extra_factor)
+                + int(self.npar * 8 * 8),
+            )
+        else:
+            fold_mult = (2.5 * self._n_folds) if self._fold_debias_active() and self._n_folds else 1.0
+            bb_mult = 2.0 if (self.bbstat.enabled and self.bbstat.binByBinStatMode == "full") else 1.0
+            bytes_per_dir = max(
+                1024,
+                int(self.nbins * self.nproc * 8 * 56 * fold_mult * bb_mult * extra_factor)
+                + int(self.npar * 8 * 16),
+            )
 
         budget_bytes = int(2.0 * (1024**3))
         if on_gpu:
@@ -1478,9 +3136,11 @@ class JaxFitter:
                     free_b = None
             if free_b is not None:
                 # Keep generous headroom for XLA workspace & cuBLAS scratch on 32 GB V100
-                budget_bytes = int(max(128.0 * (1024**2), min(3.0 * (1024**3), 0.22 * free_b)))
+                max_bud = 6.0 * (1024**3) if linearized else 3.0 * (1024**3)
+                frac = 0.35 if linearized else 0.22
+                budget_bytes = int(max(128.0 * (1024**2), min(max_bud, frac * free_b)))
             else:
-                budget_bytes = int(2.0 * (1024**3))
+                budget_bytes = int((4.0 if linearized else 2.0) * (1024**3))
 
         chosen = _vd.choose_hessian_batch_size_safe(
             n_active,
@@ -1489,10 +3149,53 @@ class JaxFitter:
             cap,
         )
         logger.info(
-            f"[hvp] chunk={chosen} (cap={cap}, n_active={n_active}, "
+            f"[hvp] chunk={chosen} (cap={cap}, n_active={n_active}, lin={linearized}, "
             f"est={bytes_per_dir / (1024**2):.1f} MiB/dir, budget={budget_bytes / (1024**3):.2f} GiB)"
         )
         return chosen
+
+    def _assemble_hessian_linearized_chunked(
+        self,
+        chunk_fn: Callable[..., jax.Array],
+        cache: tuple[Any, ...],
+        mt: tuple[Any, ...],
+        *,
+        extra_factor: float = 1.0,
+    ) -> np.ndarray:
+        """Assemble symmetric [npar, npar] Hessian using cached linearized chunked HVPs."""
+        active = np.where(~self.frozen_mask)[0]
+        h_np = np.zeros((self.npar, self.npar), dtype=np.float64)
+        if active.size == 0:
+            return h_np
+
+        chunk = self._choose_hvp_chunk_size(int(active.size), extra_factor=extra_factor, linearized=True)
+        while True:
+            try:
+                eye_buf = np.zeros((chunk, self.npar), dtype=np.float64)
+                for start in range(0, active.size, chunk):
+                    sl = active[start : start + chunk]
+                    eye_buf.fill(0.0)
+                    eye_buf[np.arange(sl.size), sl] = 1.0
+                    hv_block = np.asarray(
+                        chunk_fn(jnp.asarray(eye_buf, dtype=self.dtype), cache, mt),
+                        dtype=np.float64,
+                    )
+                    h_np[sl, :] = hv_block[: sl.size, :]
+                break
+            except Exception as exc:
+                if _is_oom_error(exc) and chunk > 1:
+                    new_chunk = max(1, chunk // 2)
+                    logger.warning(
+                        f"Linearized HVP Hessian assembly OOM at chunk={chunk}; retrying with chunk={new_chunk}."
+                    )
+                    chunk = new_chunk
+                    continue
+                raise
+
+        h_np = 0.5 * (h_np + h_np.T)
+        h_np[self.frozen_mask, :] = 0.0
+        h_np[:, self.frozen_mask] = 0.0
+        return h_np
 
     def _assemble_hessian_chunked(
         self,
@@ -1555,15 +3258,27 @@ class JaxFitter:
         return float(v), g_np
 
     def loss_hessp(self, p: Any, x: Optional[Any] = None) -> np.ndarray:
-        """Single Hessian-vector product without redundant value/grad recomputation."""
-        xv = jnp.asarray(self.x if x is None else x, dtype=self.dtype)
-        p_np = np.asarray(p, dtype=np.float64).ravel().copy()
-        p_np[self.frozen_mask] = 0.0
-        fn = self._jit_hessp_only_ordinary if self._mcstat_debias_suspended else self._jit_hessp_only
-        hv = fn(xv, jnp.asarray(p_np, dtype=self.dtype), *self._current_args())
-        hv_np = np.asarray(hv, dtype=np.float64).copy()
-        hv_np[self.frozen_mask] = 0.0
-        return hv_np
+        """Single Hessian-vector product with exact cached linearization at `x`."""
+        x_np = self.x if x is None else np.asarray(x, dtype=np.float64).ravel()
+        if self._has_frozen:
+            p_np = np.asarray(p, dtype=np.float64).ravel().copy()
+            p_np[self.frozen_mask] = 0.0
+        else:
+            p_np = np.asarray(p, dtype=np.float64).ravel()
+        if self._can_use_linearized_hvp():
+            use_kf = not self._mcstat_debias_suspended
+            cache = self._get_linearized_cache(x_np, use_kfold=use_kf, meat=False)
+            _, single_j, _ = self._get_linearized_hvp_kernels(use_kfold=use_kf, meat=False)
+            hv = single_j(jnp.asarray(p_np, dtype=self.dtype), cache, self._model_tensors())
+        else:
+            xv = jnp.asarray(x_np, dtype=self.dtype)
+            fn = self._jit_hessp_only_ordinary if self._mcstat_debias_suspended else self._jit_hessp_only
+            hv = fn(xv, jnp.asarray(p_np, dtype=self.dtype), *self._current_args())
+        if self._has_frozen:
+            hv_np = np.asarray(hv, dtype=np.float64).copy()
+            hv_np[self.frozen_mask] = 0.0
+            return hv_np
+        return np.asarray(hv, dtype=np.float64)
 
     def loss_val_grad_hessp(self, p: Any, x: Optional[Any] = None) -> tuple[float, np.ndarray, np.ndarray]:
         xv = jnp.asarray(self.x if x is None else x, dtype=self.dtype)
@@ -1581,9 +3296,10 @@ class JaxFitter:
         return float(v), g_np, hv_np
 
     def loss_val_grad_hess(self, x: Optional[Any] = None) -> tuple[float, np.ndarray, np.ndarray]:
-        xv = jnp.asarray(self.x if x is None else x, dtype=self.dtype)
+        x_np = np.asarray(self.x if x is None else x, dtype=np.float64).ravel()
+        xv = jnp.asarray(x_np, dtype=self.dtype)
         args = self._current_args()
-        if self.npar <= 32 and not self._mcstat_debias_suspended:
+        if self.npar <= 32 and not self._mcstat_debias_suspended and not self._force_bin_dgemm:
             v, g, h = self._jit_val_grad_hess(xv, *args)
             g_np = np.asarray(g, dtype=np.float64).copy()
             h_np = np.asarray(h, dtype=np.float64).copy()
@@ -1593,7 +3309,19 @@ class JaxFitter:
             h_np[:, self.frozen_mask] = 0.0
             return float(v), g_np, h_np
 
-        v, g_np = self.loss_val_grad(x)
+        v, g_np = self.loss_val_grad(x_np)
+        if self._can_use_linearized_hvp():
+            use_kf = not self._mcstat_debias_suspended
+            cache = self._get_linearized_cache(x_np, use_kfold=use_kf, meat=False)
+            if self._can_use_bin_dgemm(use_kfold=use_kf, meat=False):
+                h_np = self._assemble_hessian_bin_dgemm(
+                    cache, self._model_tensors(), use_kfold=use_kf, meat=False
+                )
+                return float(v), g_np, h_np
+            _, _, chunk_j = self._get_linearized_hvp_kernels(use_kfold=use_kf, meat=False)
+            h_np = self._assemble_hessian_linearized_chunked(chunk_j, cache, self._model_tensors())
+            return float(v), g_np, h_np
+
         chunk_fn = self._jit_hessp_chunk
         if self._mcstat_debias_suspended:
             chunk_fn = jax.jit(
@@ -1607,15 +3335,31 @@ class JaxFitter:
 
     def fisher_curvature(self, x: Optional[Any] = None, *, debiased: bool = True) -> np.ndarray:
         """Exact Gauss-Newton Fisher information curvature (1:1 upstream `fisher_curvature`)."""
-        xv = jnp.asarray(self.x if x is None else x, dtype=self.dtype)
+        x_np = np.asarray(self.x if x is None else x, dtype=np.float64).ravel()
+        xv = jnp.asarray(x_np, dtype=self.dtype)
         args = self._current_args()
+        if self._can_use_linearized_hvp():
+            build_j, chunk_j = self._get_linearized_fisher_kernels(debiased=debiased)
+            cache = build_j(xv, *args)
+            if self._can_use_bin_dgemm(use_kfold=debiased, meat=False):
+                return self._assemble_fisher_bin_dgemm(cache, self._model_tensors(), debiased=debiased)
+            return self._assemble_hessian_linearized_chunked(chunk_j, cache, self._model_tensors(), extra_factor=1.0)
         chunk_fn = self._jit_hessp_fisher_deb_chunk if debiased else self._jit_hessp_fisher_full_chunk
         return self._assemble_hessian_chunked(chunk_fn, xv, args, extra_factor=1.2)
 
     def hess_ordinary_meat(self, x: Optional[Any] = None) -> np.ndarray:
         """Observed Hessian of the ordinary full-sample likelihood (sandwich meat)."""
-        xv = jnp.asarray(self.x if x is None else x, dtype=self.dtype)
+        x_np = np.asarray(self.x if x is None else x, dtype=np.float64).ravel()
+        xv = jnp.asarray(x_np, dtype=self.dtype)
         args = self._current_args()
+        if self._can_use_linearized_hvp():
+            cache = self._get_linearized_cache(x_np, use_kfold=False, meat=True)
+            if self._can_use_bin_dgemm(use_kfold=False, meat=True):
+                return self._assemble_hessian_bin_dgemm(
+                    cache, self._model_tensors(), use_kfold=False, meat=True
+                )
+            _, _, chunk_j = self._get_linearized_hvp_kernels(use_kfold=False, meat=True)
+            return self._assemble_hessian_linearized_chunked(chunk_j, cache, self._model_tensors())
         return self._assemble_hessian_chunked(self._jit_hessp_meat_chunk, xv, args)
 
     def _build_split_meat_chunk_kernel(self) -> Callable[..., jax.Array]:
@@ -1693,16 +3437,32 @@ class JaxFitter:
         return self._jit_split_meat_chunk
 
     def mcstat_split_meat(self, x: Optional[Any] = None) -> np.ndarray:
-        """Exact k-fold split-contrast meat B_split (1:1 upstream, adaptive chunked HVP)."""
+        """Exact k-fold split-contrast meat B_split (1:1 upstream, linearized chunked HVP)."""
         if not self._fold_debias_active():
             return np.zeros((self.npar, self.npar), dtype=np.float64)
         xv = jnp.asarray(self.x if x is None else x, dtype=self.dtype)
-        chunk_fn = self._build_split_meat_chunk_kernel()
+        use_lin_sm = bool(
+            self._can_use_linearized_hvp() and self.systematic_type == "log_normal"
+        )
 
-        def _eval_once() -> np.ndarray:
-            return self._assemble_hessian_chunked(
-                chunk_fn, xv, self._current_args(), extra_factor=3.5
-            )
+        if use_lin_sm:
+            build_j, chunk_j = self._get_linearized_split_meat_kernels()
+            use_dgemm_sm = self._can_use_bin_dgemm(use_kfold=False, meat=True)
+
+            def _eval_once() -> np.ndarray:
+                cache = build_j(xv, *self._current_args())
+                if use_dgemm_sm:
+                    return self._assemble_split_meat_bin_dgemm(cache, self._model_tensors())
+                return self._assemble_hessian_linearized_chunked(
+                    chunk_j, cache, self._model_tensors(), extra_factor=1.3
+                )
+        else:
+            chunk_fn = self._build_split_meat_chunk_kernel()
+
+            def _eval_once() -> np.ndarray:
+                return self._assemble_hessian_chunked(
+                    chunk_fn, xv, self._current_args(), extra_factor=3.5
+                )
 
         if not self._mcstat_asimov_on:
             return _eval_once()
@@ -1814,31 +3574,85 @@ class JaxFitter:
         cov_curv = np.zeros((self.npar, self.npar), dtype=np.float64)
         edm = 0.0
         on_gpu = any(d.platform == "gpu" for d in jax.devices())
+        cov_act_j: Optional[jax.Array] = None
         if active.size > 0:
             b_act = 0.5 * (bread[np.ix_(active, active)] + bread[np.ix_(active, active)].T)
             cov_act = None
-            if on_gpu and active.size >= 512:
+            cholesky_ok = False
+            lu_ok = False
+
+            if on_gpu and active.size >= 256:
+                if self._jit_cho_inv is None:
+                    @jax.jit
+                    def _cho_inv(A):
+                        c, lo = jax.scipy.linalg.cho_factor(A, lower=True)
+                        eye = jnp.eye(A.shape[0], dtype=A.dtype)
+                        inv_m = jax.scipy.linalg.cho_solve((c, lo), eye)
+                        return 0.5 * (inv_m + inv_m.T)
+
+                    self._jit_cho_inv = _cho_inv
+                if self._jit_lu_inv is None:
+                    self._jit_lu_inv = jax.jit(lambda A: 0.5 * (jnp.linalg.inv(A) + jnp.linalg.inv(A).T))
+
+                b_j = jnp.asarray(b_act, dtype=self.dtype)
                 try:
-                    c_j = jnp.linalg.inv(jnp.asarray(b_act, dtype=self.dtype))
+                    c_j = self._jit_cho_inv(b_j)
                     c_np = np.asarray(c_j, dtype=np.float64)
                     if np.all(np.isfinite(c_np)):
+                        cholesky_ok = True
                         cov_act = c_np
+                        cov_act_j = c_j
                 except Exception:
-                    cov_act = None
-            if cov_act is None:
+                    cholesky_ok = False
+
+                if not cholesky_ok:
+                    try:
+                        c_j = self._jit_lu_inv(b_j)
+                        c_np = np.asarray(c_j, dtype=np.float64)
+                        if np.all(np.isfinite(c_np)):
+                            lu_ok = True
+                            cov_act = c_np
+                            cov_act_j = c_j
+                    except Exception:
+                        lu_ok = False
+            else:
                 try:
-                    cov_act = np.linalg.inv(b_act)
-                except np.linalg.LinAlgError:
-                    cov_act = np.linalg.pinv(b_act)
+                    import scipy.linalg as _sl
+
+                    c_fac = _sl.cho_factor(b_act, lower=True, check_finite=False)
+                    c_np = _sl.cho_solve(c_fac, np.eye(active.size, dtype=np.float64), check_finite=False)
+                    if np.all(np.isfinite(c_np)):
+                        cholesky_ok = True
+                        cov_act = 0.5 * (c_np + c_np.T)
+                except Exception:
+                    cholesky_ok = False
+
+                if not cholesky_ok:
+                    try:
+                        cov_act = np.linalg.inv(b_act)
+                        if np.all(np.isfinite(cov_act)):
+                            lu_ok = True
+                        else:
+                            cov_act = None
+                    except np.linalg.LinAlgError:
+                        lu_ok = False
+
+            inv_method = _vd.select_cov_inversion(True, cholesky_ok, lu_ok)
+            if inv_method == _vd.CovInversionMethod.PINV_FALLBACK or cov_act is None:
+                cov_act = np.linalg.pinv(b_act)
             cov_act = 0.5 * (cov_act + cov_act.T)
             cov_curv[np.ix_(active, active)] = cov_act
             g_act = g[active]
-            edm = float(0.5 * (g_act @ cov_act @ g_act))
+            if cov_act_j is not None:
+                g_j = jnp.asarray(g_act, dtype=self.dtype)
+                edm = float(0.5 * jnp.dot(g_j, cov_act_j @ g_j))
+            else:
+                edm = float(0.5 * (g_act @ cov_act @ g_act))
 
         def _sandwich_mul(c_act: np.ndarray, m_act: np.ndarray) -> np.ndarray:
-            if on_gpu and c_act.shape[0] >= 512:
+            if on_gpu and c_act.shape[0] >= 256:
                 try:
-                    cj = jnp.asarray(c_act, dtype=self.dtype)
+                    cj = cov_act_j if (cov_act_j is not None and cov_act_j.shape == c_act.shape) else jnp.asarray(c_act, dtype=self.dtype)
                     mj = jnp.asarray(m_act, dtype=self.dtype)
                     s_np = np.asarray(cj @ mj @ cj, dtype=np.float64)
                     if np.all(np.isfinite(s_np)):
@@ -2055,11 +3869,12 @@ class JaxFitter:
             g_norm = float(np.linalg.norm(g_next)) if np.all(np.isfinite(g_next)) else float("inf")
 
             # Recover from premature trust-krylov status=2 ("bad approximation") when gradient
-            # is still large (ill-conditioned Lanczos recurrence loss of orthogonality).
+            # is still non-negligible (ill-conditioned Lanczos recurrence loss of orthogonality).
+            retry_gtol = 1e-6 if (gtol is None or float(gtol) <= 1e-6) else float(gtol)
             if (
                 scipy_method == "trust-krylov"
                 and int(getattr(res, "status", 0)) == 2
-                and g_norm > 1e-4
+                and g_norm > retry_gtol
                 and status2_retries < 4
             ):
                 improved = (
@@ -2083,13 +3898,14 @@ class JaxFitter:
             z_cur = z_next
             break
 
-        # Final Steihaug trust-ncg polish if trust-krylov still stopped with large gradient
+        # Final Steihaug trust-ncg polish if trust-krylov still stopped above target gradient norm
+        polish_gtol = 1e-6 if (gtol is None or float(gtol) <= 1e-6) else max(float(gtol), 1e-3)
         if (
             scipy_method == "trust-krylov"
             and res is not None
             and not bool(getattr(res, "success", False))
             and np.all(np.isfinite(res.jac))
-            and float(np.linalg.norm(res.jac)) > 1e-3
+            and float(np.linalg.norm(res.jac)) > polish_gtol
         ):
             f_before = float(res.fun)
             g_before = float(np.linalg.norm(res.jac))
@@ -2338,6 +4154,9 @@ class JaxFitter:
             return jnp.sqrt(jnp.maximum(d2, 0.0))
 
         self._jit_beta_jvp_single = wrap(_beta_jvp)
+        self._jit_beta_jvp_batch = wrap(
+            jax.vmap(_beta_jvp, in_axes=(None, 0, None, None, None, None, None))
+        )
         self._jit_lbeta_d2 = wrap(_lbeta_d2)
         return self._jit_beta_jvp_single, self._jit_lbeta_d2
 
@@ -2400,31 +4219,35 @@ class JaxFitter:
         imp_bb_proc: Optional[np.ndarray] = None
         if self.bbstat.enabled and beta0_j is not None:
             jvp_fn, d2_fn = self._build_global_impacts_beta_kernels()
+            jvp_batch_fn = self._jit_beta_jvp_batch
+            assert jvp_batch_fn is not None
             sbeta = d2_fn(x_j, nobs_j, lognobs_j, varnobs_j, beta0_j, mt)
             is_full = self.bbstat.binByBinStatMode == "full"
             if is_full:
                 imp_bb_proc = np.zeros((n_t, self.nproc), dtype=np.float64)
             n_beta_est = int(self.nbins * (self.nproc if is_full else 1))
             bytes_per_target = max(1024, int(n_beta_est * 8 * 16 + self.npar * 8 * 4))
-            gi_budget = 256 * 1024 * 1024
+            gi_budget = 1024 * 1024 * 1024
             gi_chunk = _vd.choose_global_impacts_chunk_size_safe(
                 n_t,
                 bytes_per_target,
                 gi_budget,
-                32,
+                64,
             )
             for start in range(0, n_t, gi_chunk):
                 end = min(n_t, start + gi_chunk)
-                for ti in range(start, end):
-                    c_j = jnp.asarray(cov_t[ti], dtype=self.dtype)
-                    dbeta_j = jvp_fn(x_j, c_j, nobs_j, lognobs_j, varnobs_j, beta0_j, mt)
-                    imp_b_sq = np.asarray(jnp.square(sbeta * dbeta_j), dtype=np.float64)
-                    if is_full:
-                        v_proc = np.sum(imp_b_sq, axis=0)  # (nproc,)
-                        imp_bb_proc[ti, :] = np.sqrt(np.maximum(v_proc, 0.0))
-                        var_bb[ti] = float(np.sum(v_proc))
-                    else:
-                        var_bb[ti] = float(np.sum(imp_b_sq))
+                c_blk = jnp.asarray(cov_t[start:end], dtype=self.dtype)
+                if end - start == 1:
+                    dbeta_blk = jvp_fn(x_j, c_blk[0], nobs_j, lognobs_j, varnobs_j, beta0_j, mt)[None, ...]
+                else:
+                    dbeta_blk = jvp_batch_fn(x_j, c_blk, nobs_j, lognobs_j, varnobs_j, beta0_j, mt)
+                imp_b_sq = np.asarray(jnp.square(sbeta[None, ...] * dbeta_blk), dtype=np.float64)
+                if is_full:
+                    v_proc = np.sum(imp_b_sq, axis=1)  # (chunk, nproc)
+                    imp_bb_proc[start:end, :] = np.sqrt(np.maximum(v_proc, 0.0))
+                    var_bb[start:end] = np.sum(v_proc, axis=1)
+                else:
+                    var_bb[start:end] = np.sum(imp_b_sq, axis=1)
 
         # Data stat remainder (clamped >= 0, Verus-verified kernel)
         var_tot = np.array([cov_use[t, t] for t in targets], dtype=np.float64)

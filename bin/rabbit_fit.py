@@ -21,7 +21,6 @@ from typing import Any, Optional, Sequence
 # Configure JAX/XLA memory defaults BEFORE any transitive `import jax`.
 os.environ.setdefault("JAX_USE_SIMPLIFIED_JAXPR_CONSTANTS", "1")
 os.environ.setdefault("XLA_PYTHON_CLIENT_PREALLOCATE", "false")
-os.environ.setdefault("XLA_PYTHON_CLIENT_ALLOCATOR", "platform")
 if "xla_gpu_autotune_level" not in os.environ.get("XLA_FLAGS", ""):
     _cur_xla = os.environ.get("XLA_FLAGS", "").strip()
     os.environ["XLA_FLAGS"] = (f"{_cur_xla} --xla_gpu_autotune_level=0").strip()
@@ -124,6 +123,8 @@ def _compute_traditional_impacts(
     systgroups: Sequence[str],
     systgroupidxs: Sequence[Sequence[int]],
     constrained_mask: Optional[np.ndarray] = None,
+    bread: Optional[np.ndarray] = None,
+    frozen_mask: Optional[np.ndarray] = None,
 ) -> tuple[Optional[np.ndarray], list[str], Optional[np.ndarray], list[str]]:
     """Compute traditional per-parameter impacts (ntargets, npar) and grouped impacts (ntargets, ngroups+2)."""
     t_idx = [int(i) for i in target_indices]
@@ -152,51 +153,110 @@ def _compute_traditional_impacts(
     grp_mat = np.zeros((nt, len(all_grp_names)), dtype=np.float64)
     import jax
     import jax.numpy as jnp
+    import scipy.linalg as _sl
 
     use_gpu_solve = any(d.platform == "gpu" for d in jax.devices())
 
-    def _fast_quad_solve(sub_m: np.ndarray, v_mat: np.ndarray) -> np.ndarray:
-        if use_gpu_solve and sub_m.shape[0] >= 256:
-            sol_j = jnp.linalg.solve(
-                jnp.asarray(sub_m, dtype=jnp.float64),
-                jnp.asarray(v_mat.T, dtype=jnp.float64),
-            )
-            sol_np = np.asarray(sol_j, dtype=np.float64)
+    @jax.jit
+    def _gpu_cho_quad(sub_j: jax.Array, v_j: jax.Array) -> jax.Array:
+        c_j, lo = jax.scipy.linalg.cho_factor(sub_j, lower=True)
+        sol_j = jax.scipy.linalg.cho_solve((c_j, lo), v_j.T)
+        return jnp.einsum("ij,ji->i", v_j, sol_j)
+
+    @jax.jit
+    def _gpu_lu_quad(sub_j: jax.Array, v_j: jax.Array) -> jax.Array:
+        sol_j = jnp.linalg.solve(sub_j, v_j.T)
+        return jnp.einsum("ij,ji->i", v_j, sol_j)
+
+    def _fast_quad_solve(mem_idx: Sequence[int]) -> np.ndarray:
+        sub_m = cov[np.ix_(mem_idx, mem_idx)]
+        v_mat = cov[np.ix_(t_idx, mem_idx)]
+        if use_gpu_solve and len(mem_idx) >= 1024:
+            sub_j = jnp.asarray(sub_m, dtype=jnp.float64)
+            v_j = jnp.asarray(v_mat, dtype=jnp.float64)
+            try:
+                val_np = np.asarray(_gpu_cho_quad(sub_j, v_j), dtype=np.float64)
+                if np.all(np.isfinite(val_np)):
+                    return val_np
+            except Exception:
+                pass
+            val_np = np.asarray(_gpu_lu_quad(sub_j, v_j), dtype=np.float64)
+            if np.all(np.isfinite(val_np)):
+                return val_np
+
+        try:
+            c_fac = _sl.cho_factor(sub_m, lower=True, check_finite=False)
+            sol_np = _sl.cho_solve(c_fac, v_mat.T, check_finite=False)
             if np.all(np.isfinite(sol_np)):
                 return np.einsum("ij,ji->i", v_mat, sol_np)
+        except Exception:
+            pass
         sol_np = np.linalg.solve(sub_m, v_mat.T)
         return np.einsum("ij,ji->i", v_mat, sol_np)
 
     for gi, mem in enumerate(grp_idxs):
         if not mem:
             continue
-        sub = cov[np.ix_(mem, mem)]
-        V = cov[np.ix_(t_idx, mem)]  # (nt, |mem|)
         try:
-            val_sq = _fast_quad_solve(sub, V)
+            val_sq = _fast_quad_solve(mem)
             grp_mat[:, gi] = np.sqrt(np.maximum(val_sq, 0.0))
         except Exception:
             loc = [m for m in mem if 0 <= m < npar]
             if imp_mat is not None and loc:
                 grp_mat[:, gi] = np.linalg.norm(imp_mat[:, loc], axis=1)
 
-    # Stat remainder (single GPU/LU solve over all constrained systematics) and Total
+    # Stat remainder (exact Schur complement on bread = cov^-1 when available, else GPU Cholesky)
     if constrained_mask is not None:
         all_s = [i for i in range(syst_off, syst_off + nsyst) if bool(constrained_mask[i])]
     else:
         all_s = [i for i in range(syst_off, syst_off + nsyst) if i not in set(t_idx)]
     tot_v = np.maximum(np.diag(cov)[t_idx], 0.0)
     grp_mat[:, -1] = np.sqrt(tot_v)
-    syst_v = np.zeros(nt, dtype=np.float64)
-    if all_s:
-        sub = cov[np.ix_(all_s, all_s)]
-        V = cov[np.ix_(t_idx, all_s)]
-        try:
-            syst_v = _fast_quad_solve(sub, V)
-        except Exception:
-            if imp_mat is not None:
-                syst_v = np.sum(imp_mat[:, all_s] ** 2, axis=1)
-    grp_mat[:, -2] = np.sqrt(np.maximum(tot_v - syst_v, 0.0))
+
+    stat_v: Optional[np.ndarray] = None
+    all_s_set = set(all_s)
+    if bread is not None and all_s and all(t not in all_s_set for t in t_idx):
+        active_mask = (
+            ~np.asarray(frozen_mask, dtype=bool)
+            if frozen_mask is not None
+            else (np.diag(cov) > 0.0)
+        )
+        u_idx = [i for i in range(npar) if bool(active_mask[i]) and (i not in all_s_set)]
+        s_active = [i for i in all_s if bool(active_mask[i])]
+        if u_idx and len(u_idx) < len(s_active) and all(t in u_idx for t in t_idx):
+            u_pos = {idx: pos for pos, idx in enumerate(u_idx)}
+            t_in_u = [u_pos[t] for t in t_idx]
+            h_uu = bread[np.ix_(u_idx, u_idx)]
+            h_uu = 0.5 * (h_uu + h_uu.T)
+            rhs = np.zeros((len(u_idx), nt), dtype=np.float64)
+            for col_i, row_u in enumerate(t_in_u):
+                rhs[row_u, col_i] = 1.0
+            try:
+                if use_gpu_solve and len(u_idx) >= 512:
+                    c_u, lo_u = jax.scipy.linalg.cho_factor(jnp.asarray(h_uu, dtype=jnp.float64), lower=True)
+                    sol_u = np.asarray(
+                        jax.scipy.linalg.cho_solve((c_u, lo_u), jnp.asarray(rhs, dtype=jnp.float64)),
+                        dtype=np.float64,
+                    )
+                else:
+                    c_fac = _sl.cho_factor(h_uu, lower=True, check_finite=False)
+                    sol_u = _sl.cho_solve(c_fac, rhs, check_finite=False)
+                cand = np.array([sol_u[row_u, col_i] for col_i, row_u in enumerate(t_in_u)], dtype=np.float64)
+                if np.all(np.isfinite(cand)):
+                    stat_v = np.maximum(cand, 0.0)
+            except Exception:
+                stat_v = None
+
+    if stat_v is None:
+        syst_v = np.zeros(nt, dtype=np.float64)
+        if all_s:
+            try:
+                syst_v = _fast_quad_solve(all_s)
+            except Exception:
+                if imp_mat is not None:
+                    syst_v = np.sum(imp_mat[:, all_s] ** 2, axis=1)
+        stat_v = np.maximum(tot_v - syst_v, 0.0)
+    grp_mat[:, -2] = np.sqrt(stat_v)
 
     return imp_mat, [], grp_mat, all_grp_names
 
@@ -353,6 +413,7 @@ def _run_single_jax_dataset(
             target_indices = list(range(npoi)) + noi_indices
             target_names = [all_names[i] for i in target_indices]
             out["impact_target_names"] = target_names
+            trad_bread = getattr(fitter, "bread", None) if (not plan.use_sandwich_cov) else None
             imp_mat, _, grp_mat, grp_labels = _compute_traditional_impacts(
                 cov_rep,
                 target_indices=target_indices,
@@ -362,6 +423,8 @@ def _run_single_jax_dataset(
                 systgroups=systgroups,
                 systgroupidxs=systgroupidxs,
                 constrained_mask=(fitter.cw_np > 0.0),
+                bread=trad_bread,
+                frozen_mask=getattr(fitter, "frozen_mask", None),
             )
             if args.doImpacts:
                 out["impacts"] = imp_mat

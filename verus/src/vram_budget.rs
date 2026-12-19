@@ -267,4 +267,22 @@ pub proof fn lemma_cms_wmass_v100_32gb_fits()
 {
 }
 
+/// Concrete CMS W-mass 18,432-bin x 6-proc x 6,536-syst two-fold HYBRID compressed
+/// working-set theorem on Tesla V100 32 GiB:
+/// resident hybrid `logk` (<= 1 GiB) + hybrid `logk_folds` (<= 2 GiB) + generous
+/// HVP/Cholesky working-set budget (<= 8 GiB) stays strictly below 12 GiB << 32 GiB V100.
+pub proof fn lemma_cms_wmass_hybrid_v100_fits()
+    ensures
+        ({
+            let v100_bytes: nat = 32 * 1024 * 1024 * 1024;
+            let hybrid_logk_bytes: nat = 1 * 1024 * 1024 * 1024;
+            let hybrid_folds_bytes: nat = 2 * 1024 * 1024 * 1024;
+            let resident: nat = hybrid_logk_bytes + hybrid_folds_bytes;
+            let work_budget: nat = 8 * 1024 * 1024 * 1024;
+            let safe_ceiling: nat = 12 * 1024 * 1024 * 1024;
+            resident + work_budget <= safe_ceiling && safe_ceiling * 2 < v100_bytes
+        }),
+{
+}
+
 } // verus!

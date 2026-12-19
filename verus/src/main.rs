@@ -3,6 +3,7 @@ pub mod proofs;
 pub mod kernels;
 pub mod dispatch;
 pub mod vram_budget;
+pub mod sparse_partition;
 
 #[verifier::external]
 pub mod emit_jax;
@@ -10,6 +11,7 @@ pub mod emit_jax;
 #[verifier::external]
 fn run_verified_runtime_checks() {
     use dispatch::*;
+    use sparse_partition::*;
     use vram_budget::*;
 
     // Verify compiled Verus dispatch state machine on critical production combinations
@@ -46,6 +48,17 @@ fn run_verified_runtime_checks() {
     assert_eq!(hvp_b, 8);
     let gi_c = choose_global_impacts_chunk_size(100, 16 * 1024 * 1024, 256 * 1024 * 1024, 32);
     assert_eq!(gi_c, 16);
+
+    // Verify compiled Verus sparse column tri-partition & Cholesky inversion dispatch
+    let (d_cols, s_cols, z_cnt) = partition_columns(&vec![0, 50, 1000, 10, 0, 900], 1000, 1, 4);
+    assert_eq!(d_cols, vec![2, 5]);
+    assert_eq!(s_cols, vec![1, 3]);
+    assert_eq!(z_cnt, 2);
+    assert!(should_use_hybrid_logk(5_783_000_000, 799_000_000, 2_000_000, 3, 4));
+    assert!(!should_use_hybrid_logk(1_000_000, 500_000, 2_000_000, 3, 4));
+    assert_eq!(select_cov_inversion(true, true, true), CovInversionMethod::Cholesky);
+    assert_eq!(select_cov_inversion(true, false, true), CovInversionMethod::LuFallback);
+    assert_eq!(select_cov_inversion(true, false, false), CovInversionMethod::PinvFallback);
 }
 
 #[verifier::external]

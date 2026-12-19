@@ -439,15 +439,107 @@ def choose_global_impacts_chunk_size_safe(
     return choose_global_impacts_chunk_size(n_targets, bytes_per_target, vram_budget_bytes, max_chunk)
 
 
+class CovInversionMethod(str, Enum):
+    CHOLESKY = "cholesky"
+    LU_FALLBACK = "lu_fallback"
+    PINV_FALLBACK = "pinv_fallback"
+
+
+def select_cov_inversion(
+    is_symmetric_pd_candidate: bool,
+    cholesky_ok: bool,
+    lu_ok: bool,
+) -> CovInversionMethod:
+    """Verus-verified Cholesky-first symmetric-PD covariance inversion dispatch."""
+    if bool(is_symmetric_pd_candidate) and bool(cholesky_ok):
+        return CovInversionMethod.CHOLESKY
+    if bool(lu_ok):
+        return CovInversionMethod.LU_FALLBACK
+    return CovInversionMethod.PINV_FALLBACK
+
+
+class ColKind(str, Enum):
+    ZERO = "zero"
+    SPARSE = "sparse"
+    DENSE = "dense"
+
+
+def classify_column(
+    col_nnz: int,
+    n_rows: int,
+    thresh_num: int = 1,
+    thresh_den: int = 4,
+) -> ColKind:
+    """Verus-verified column tri-partition classifier (Zero / Sparse / Dense)."""
+    nnz = int(col_nnz)
+    nr = int(n_rows)
+    tn = int(thresh_num)
+    td = int(thresh_den)
+    if nr <= 0 or td <= 0 or tn < 0 or tn > td:
+        raise ValueError(f"Invalid classify_column args: n_rows={nr}, thresh={tn}/{td}")
+    if nnz <= 0:
+        return ColKind.ZERO
+    if nnz * td > nr * tn:
+        return ColKind.DENSE
+    return ColKind.SPARSE
+
+
+def partition_columns(
+    col_nnz: list[int] | tuple[int, ...],
+    n_rows: int,
+    thresh_num: int = 1,
+    thresh_den: int = 4,
+) -> tuple[list[int], list[int], int]:
+    """Verus-verified strictly-sorted, pairwise-disjoint column tri-partition."""
+    dense_cols: list[int] = []
+    sparse_cols: list[int] = []
+    zero_count = 0
+    for j, nnz in enumerate(col_nnz):
+        kind = classify_column(int(nnz), n_rows, thresh_num, thresh_den)
+        if kind == ColKind.ZERO:
+            zero_count += 1
+        elif kind == ColKind.DENSE:
+            dense_cols.append(j)
+        else:
+            sparse_cols.append(j)
+    return dense_cols, sparse_cols, zero_count
+
+
+def should_use_hybrid_logk(
+    dense_bytes: int,
+    hybrid_bytes: int,
+    min_dense_bytes: int = 2 * 1024 * 1024,
+    savings_num: int = 3,
+    savings_den: int = 4,
+) -> bool:
+    """Verus-verified memory-savings gate for hybrid dense+sparse `logk` compression."""
+    db = int(dense_bytes)
+    hb = int(hybrid_bytes)
+    mb = int(min_dense_bytes)
+    sn = int(savings_num)
+    sd = int(savings_den)
+    if sd <= 0 or sn < 0 or sn > sd:
+        raise ValueError(f"Invalid savings ratio: {sn}/{sd}")
+    if db < mb:
+        return False
+    return hb * sd <= db * sn
+
+
 __all__ = [
     "CovMode",
     "DebiasMode",
     "DebiasCovMode",
     "GlobalImpactsOutcome",
     "SnapshotRestoreMode",
+    "CovInversionMethod",
+    "ColKind",
     "FitDispatchRequest",
     "FitDispatchPlan",
     "build_fit_dispatch_plan",
+    "select_cov_inversion",
+    "classify_column",
+    "partition_columns",
+    "should_use_hybrid_logk",
     "choose_fold_chunk_size",
     "choose_fold_chunk_size_safe",
     "choose_hessian_batch_size",

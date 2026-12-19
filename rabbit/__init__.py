@@ -11,7 +11,6 @@ from pathlib import Path
 
 os.environ.setdefault("JAX_USE_SIMPLIFIED_JAXPR_CONSTANTS", "1")
 os.environ.setdefault("XLA_PYTHON_CLIENT_PREALLOCATE", "false")
-os.environ.setdefault("XLA_PYTHON_CLIENT_ALLOCATOR", "platform")
 if "xla_gpu_autotune_level" not in os.environ.get("XLA_FLAGS", ""):
     _cur_xla = os.environ.get("XLA_FLAGS", "").strip()
     os.environ["XLA_FLAGS"] = (f"{_cur_xla} --xla_gpu_autotune_level=0").strip()

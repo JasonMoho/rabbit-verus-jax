@@ -277,4 +277,46 @@ pub proof fn lemma_global_impacts_no_silent_fallback(req: FitDispatchRequest)
 {
 }
 
+/// Verified symmetric-PD covariance inversion dispatch (Cholesky first, safe LU/pinv fallback).
+#[derive(Copy, Clone, PartialEq, Eq, Debug)]
+pub enum CovInversionMethod {
+    Cholesky,
+    LuFallback,
+    PinvFallback,
+}
+
+pub open spec fn spec_select_cov_inversion(
+    is_symmetric_pd_candidate: bool,
+    cholesky_ok: bool,
+    lu_ok: bool,
+) -> CovInversionMethod {
+    if is_symmetric_pd_candidate && cholesky_ok {
+        CovInversionMethod::Cholesky
+    } else if lu_ok {
+        CovInversionMethod::LuFallback
+    } else {
+        CovInversionMethod::PinvFallback
+    }
+}
+
+pub fn select_cov_inversion(
+    is_symmetric_pd_candidate: bool,
+    cholesky_ok: bool,
+    lu_ok: bool,
+) -> (method: CovInversionMethod)
+    ensures
+        method == spec_select_cov_inversion(is_symmetric_pd_candidate, cholesky_ok, lu_ok),
+        (is_symmetric_pd_candidate && cholesky_ok) ==> (method == CovInversionMethod::Cholesky),
+        (!cholesky_ok && lu_ok) ==> (method == CovInversionMethod::LuFallback),
+        (!cholesky_ok && !lu_ok) ==> (method == CovInversionMethod::PinvFallback),
+{
+    if is_symmetric_pd_candidate && cholesky_ok {
+        CovInversionMethod::Cholesky
+    } else if lu_ok {
+        CovInversionMethod::LuFallback
+    } else {
+        CovInversionMethod::PinvFallback
+    }
+}
+
 } // verus!
