@@ -1541,6 +1541,7 @@ def solve_trust_constr(
     max_release_rounds: int = WARM_RELEASE_ROUNDS,
     active_tol: float = 1e-5,
     compute_postfit: bool = True,
+    compute_hessian: bool | None = None,
 ) -> dict[str, Any]:
     """Solve a constrained minimization problem with SciPy ``trust-constr`` and JAX AD.
 
@@ -1698,14 +1699,17 @@ def solve_trust_constr(
     loss_history: list[float] = []
     total_nit = 0
     total_nfev = 0
+    total_njev = 0
+    total_nhev = 0
     last_res: Any = None
+    last_live: np.ndarray | None = None
     x_curr = x_init.copy()
 
     def _run_leg(tc_start: str, warm_barrier: float | None = None) -> Any:
-        nonlocal x_curr, total_nit, total_nfev, last_res
+        nonlocal x_curr, total_nit, total_nfev, total_njev, total_nhev, last_res, last_live
         scipy_cons = []
         if has_constraints and comp is not None:
-            scipy_cons, _ = build_nonlinear_constraints(
+            scipy_cons, c_info = build_nonlinear_constraints(
                 eval_c_val_jac,
                 eval_c_hvp,
                 x_curr,
@@ -1714,6 +1718,7 @@ def solve_trust_constr(
                 comp.labels,
                 hold_feasible=(tc_start == "cold"),
             )
+            last_live = c_info.get("live")
 
         opts: dict[str, Any] = {
             "gtol": float(gtol),
@@ -1756,8 +1761,10 @@ def solve_trust_constr(
             )
         x_curr = np.asarray(res.x, dtype=np.float64).copy()
         x_curr[~fmask] = x_init[~fmask]
-        total_nit += int(getattr(res, "nit", 0))
-        total_nfev += int(getattr(res, "nfev", 0))
+        total_nit += int(getattr(res, "nit", 0) or 0)
+        total_nfev += int(getattr(res, "nfev", 0) or 0)
+        total_njev += int(getattr(res, "njev", 0) or 0)
+        total_nhev += int(getattr(res, "nhev", 0) or 0)
         last_res = res
         return res
 
@@ -1832,18 +1839,54 @@ def solve_trust_constr(
                 break
             warm_info["legs"].append("release-step")
 
-    # Final loss, gradient, dense Hessian, and optional postfit KKT analysis
+    # Final loss, gradient, optional dense Hessian, and optional postfit KKT analysis
+    eff_compute_hessian = (
+        bool(compute_postfit) if compute_hessian is None else bool(compute_hessian)
+    )
+    eff_compute_postfit = bool(compute_postfit) and eff_compute_hessian
+
     f_final, g_final = eval_loss_grad(x_curr)
-    H_final = np.array(
-        jax.hessian(total_loss_jax)(jnp.asarray(x_curr, dtype=jnp.float64)),
-        dtype=np.float64,
-        copy=True,
-    ).reshape(n, n)
-    H_final = 0.5 * (H_final + H_final.T)
-    H_final[~fmask, :] = 0.0
-    H_final[:, ~fmask] = 0.0
+    H_final: np.ndarray | None = None
+    if eff_compute_hessian:
+        H_final = np.array(
+            jax.hessian(total_loss_jax)(jnp.asarray(x_curr, dtype=jnp.float64)),
+            dtype=np.float64,
+            copy=True,
+        ).reshape(n, n)
+        H_final = 0.5 * (H_final + H_final.T)
+        H_final[~fmask, :] = 0.0
+        H_final[:, ~fmask] = 0.0
+
+    raw_opt = getattr(last_res, "optimality", None)
+    optimality = (
+        float(raw_opt)
+        if raw_opt is not None
+        else (float(np.max(np.abs(g_final))) if g_final.size else 0.0)
+    )
+    raw_bp = getattr(last_res, "barrier_parameter", None)
+    barrier_parameter = float(raw_bp) if raw_bp is not None else float("nan")
+    raw_bt = getattr(last_res, "barrier_tolerance", None)
+    barrier_tolerance = float(raw_bt) if raw_bt is not None else float("nan")
+    raw_tr = getattr(last_res, "tr_radius", None)
+    tr_radius = float(raw_tr) if raw_tr is not None else float("nan")
+
+    raw_v = getattr(last_res, "v", None)
+    if raw_v is not None and len(raw_v) > 0:
+        v_live = np.concatenate(
+            [np.asarray(vi, dtype=np.float64).reshape(-1) for vi in raw_v]
+        )
+        if last_live is not None and v_live.size == int(np.count_nonzero(last_live)):
+            multipliers = np.zeros(len(last_live), dtype=np.float64)
+            multipliers[last_live] = v_live
+        else:
+            multipliers = v_live
+    elif has_constraints and comp is not None:
+        multipliers = np.zeros(len(comp.lower), dtype=np.float64)
+    else:
+        multipliers = np.zeros(0, dtype=np.float64)
 
     out: dict[str, Any] = {
+        "method": str(method),
         "x": x_curr,
         "fun": f_final,
         "grad": g_final,
@@ -1853,6 +1896,14 @@ def solve_trust_constr(
         "message": str(getattr(last_res, "message", "")),
         "nit": total_nit,
         "nfev": total_nfev,
+        "njev": total_njev,
+        "nhev": total_nhev,
+        "optimality": optimality,
+        "barrier_parameter": barrier_parameter,
+        "barrier_tolerance": barrier_tolerance,
+        "tr_radius": tr_radius,
+        "multipliers": multipliers,
+        "v": multipliers,
         "loss_history": loss_history,
         "constr_violation": float(getattr(last_res, "constr_violation", 0.0)),
     }
@@ -1882,7 +1933,7 @@ def solve_trust_constr(
             constraint_upper_bounds=comp.upper.copy(),
             constraint_labels=list(comp.labels),
         )
-        if compute_postfit:
+        if eff_compute_postfit and H_final is not None:
             out["postfit"] = face_held_covariance(
                 g_final,
                 H_final,

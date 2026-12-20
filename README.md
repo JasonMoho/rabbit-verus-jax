@@ -50,6 +50,40 @@ from rabbit.param_models.helpers import load_model
 
 ---
 
+## External / Non-JAX Parameter Models & User Constraints
+
+Custom `ParamModel`s and `Constraints` subclasses can be loaded directly from the CLI by dotted import path (`--paramModel mypkg.models.MyModel ...`, `--constraints mypkg.cons.MyConstraint ...`).
+
+When wrapping an external or non-JAX forward model (e.g. a NumPy, C++, or external library evaluator) inside a `ParamModel`:
+
+1. **Use `jax.pure_callback` under `@jax.custom_jvp` — not `@jax.custom_vjp`.** Trust-region solvers (`trust-krylov`, `trust-ncg`, `trust-constr`) compute Hessian-vector products via forward-over-reverse autodiff (`jax.jvp(jax.grad(...))`). JAX cannot differentiate forward-mode (`jvp`) through a `custom_vjp` rule.
+2. **Set `vmap_method="sequential"` on `jax.pure_callback`** (or override `compute_batched`) so batched evaluations (`compute_batched` via `jax.vmap`) work without raising a `vmap` error.
+3. **Keep the primal differentiable in `defjvp`:** call `val = ext_fn(p)` for the primal output and guard a first-order Jacobian callback with `jax.lax.stop_gradient(p)` (yielding exact gradients and Gauss-Newton HVPs; use a nested `custom_jvp` on the Jacobian if exact second-order external curvature is required).
+
+```python
+import jax
+import jax.numpy as jnp
+
+@jax.custom_jvp
+def external_rates(p):
+    out_spec = jax.ShapeDtypeStruct((nbins, nproc), jnp.float64)
+    return jax.pure_callback(host_eval_rates, out_spec, p, vmap_method="sequential")
+
+@external_rates.defjvp
+def _external_rates_jvp(primals, tangents):
+    (p,), (t,) = primals, tangents
+    val = external_rates(p)
+    jac_spec = jax.ShapeDtypeStruct((nbins, nproc, p.shape[0]), jnp.float64)
+    jac = jax.pure_callback(
+        host_eval_jac, jac_spec, jax.lax.stop_gradient(p), vmap_method="sequential"
+    )
+    return val, jnp.einsum("bpk,k->bp", jac, t)
+```
+
+For expensive external callbacks under constrained `trust-constr` fits, you can skip the final dense Hessian and post-fit covariance during minimization with `--noHessian --noEDM` (checking convergence directly from `minimizer_status` / `minimizer_result` in `fitresults.hdf5`), then run a second pass with `--externalPostfit <pass1.hdf5> --noFit` to compute post-fit uncertainties.
+
+---
+
 ## Re-Verifying & Regenerating Kernels
 
 You do **not** need Verus or Rust installed just to run fits (the verified `_verified_kernels.py` is committed and CI-checked). If you modify any kernel formula in `verus/src/`, re-verify and regenerate:

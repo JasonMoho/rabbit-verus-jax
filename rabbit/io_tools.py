@@ -73,7 +73,10 @@ class _SimpleProxy:
 
 
 def _read_fallback_group(g: h5py.Group) -> dict[str, Any]:
-    out: dict[str, Any] = dict(g.attrs)
+    out: dict[str, Any] = {
+        k: (v.decode("utf-8") if isinstance(v, bytes) else v)
+        for k, v in g.attrs.items()
+    }
     for k, item in g.items():
         if isinstance(item, h5py.Group) and "values" in item:
             vals = np.asarray(item["values"][...], dtype=np.float64)
@@ -405,7 +408,16 @@ def write_fitresults_hdf5(
                             h_m.values()[...] = mat
                             res_obj[hname] = ioutils.H5PickleProxy(h_m)
 
-                for extra in ("chi2", "ndf", "significance", "scans", "limits", "saturated_tests"):
+                for extra in (
+                    "chi2",
+                    "ndf",
+                    "significance",
+                    "scans",
+                    "limits",
+                    "saturated_tests",
+                    "minimizer_status",
+                    "minimizer_result",
+                ):
                     if extra in r and r[extra] is not None:
                         res_obj[extra] = r[extra]
 
@@ -414,6 +426,40 @@ def write_fitresults_hdf5(
         return {"format": "wums_hist", "path": str(path)}
 
     vlen_str = h5py.special_dtype(vlen=str)
+
+    def _write_dict_group(parent: h5py.Group, name: str, data: Mapping[str, Any]) -> None:
+        sub = parent.create_group(str(name))
+        for k, v in data.items():
+            if v is None:
+                continue
+            if isinstance(v, Mapping):
+                _write_dict_group(sub, str(k), v)
+            elif isinstance(v, (bool, np.bool_)):
+                sub.attrs[str(k)] = bool(v)
+            elif isinstance(v, (int, np.integer)):
+                sub.attrs[str(k)] = int(v)
+            elif isinstance(v, (float, np.floating)):
+                sub.attrs[str(k)] = float(v)
+            elif isinstance(v, bytes):
+                sub.attrs[str(k)] = v.decode("utf-8")
+            elif isinstance(v, str):
+                sub.attrs[str(k)] = v
+            elif isinstance(v, (list, tuple, np.ndarray)):
+                arr = np.asarray(v)
+                if arr.dtype.kind in ("U", "S", "O"):
+                    sub.create_dataset(
+                        str(k),
+                        data=np.array(
+                            [x.decode("utf-8") if isinstance(x, bytes) else str(x) for x in arr.ravel()],
+                            dtype=object,
+                        ),
+                        dtype=vlen_str,
+                    )
+                else:
+                    sub.create_dataset(str(k), data=arr)
+            else:
+                sub.attrs[str(k)] = str(v)
+
     with h5py.File(str(path), "w") as hf:
         hf.attrs["engine"] = str(out_meta.get("engine", "rabbit_jax"))
         for res_key, r in results_by_key.items():
@@ -475,6 +521,12 @@ def write_fitresults_hdf5(
                     sub = gsc.create_group(str(pk))
                     sub.create_dataset("grid", data=np.asarray(sd["grid"], dtype=np.float64))
                     sub.create_dataset("delta_2nll", data=np.asarray(sd["delta_2nll"], dtype=np.float64))
+            for min_key in ("minimizer_status", "minimizer_result"):
+                mv = r.get(min_key)
+                if isinstance(mv, Mapping):
+                    _write_dict_group(g, min_key, mv)
+                elif mv is not None:
+                    g.attrs[min_key] = mv
 
         gm = hf.create_group("meta")
         for k, v in out_meta.items():

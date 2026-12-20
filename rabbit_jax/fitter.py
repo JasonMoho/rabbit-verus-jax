@@ -48,6 +48,7 @@ from .hybrid_logk import (
     materialize_hybrid_bin_chunk,
 )
 from .constraints import (
+    CompositeConstraint,
     Constraint,
     face_held_covariance,
     face_held_impacts,
@@ -113,6 +114,8 @@ def _default_options(**overrides: Any) -> SimpleNamespace:
         covarianceFit=False,
         chisqFit=False,
         chisqVariance=None,
+        noHessian=False,
+        noEDM=False,
         diagnostics=False,
         minimizerMethod="trust-exact",
         minimizerMaxiter=None,
@@ -357,6 +360,7 @@ class JaxFitter:
         self.external_cov_loaded: bool = False
         self.external_cov_mask: Optional[np.ndarray] = None
         self.minimizer_result: Any = None
+        self._last_minimizer_method: str = ""
         self.status: int = 0
         self.edmval: float = 0.0
 
@@ -856,7 +860,14 @@ class JaxFitter:
                 x_ext = np.asarray(h_parms_ext.values(), dtype=np.float64).ravel()
                 parms_ext = np.array([str(p) for p in h_parms_ext.axes["parms"]], dtype=str)
                 if "cov" in res_ext.keys():
-                    cov_ext = np.asarray(res_ext["cov"].get().values(), dtype=np.float64)
+                    cov_cand = np.asarray(res_ext["cov"].get().values(), dtype=np.float64)
+                    cov_st = res_ext.get("covstatus", None)
+                    if (
+                        (cov_st is None or int(cov_st) != 0)
+                        and np.all(np.isfinite(cov_cand))
+                        and np.any(cov_cand != 0.0)
+                    ):
+                        cov_ext = cov_cand
 
         parms_cur = np.array([str(p) for p in self.parms], dtype=str)
         _, idxs, idxs_ext = np.intersect1d(
@@ -3507,6 +3518,72 @@ class JaxFitter:
         edm = 0.0
         on_gpu = any(d.platform == "gpu" for d in jax.devices())
         cov_act_j: Optional[jax.Array] = None
+        if active.size > 0 and self.constraints and (not plan.use_sandwich_cov):
+            comp = CompositeConstraint(self.constraints)
+            comp.set_layout(
+                [p.decode("utf-8") if isinstance(p, bytes) else str(p) for p in self.parms]
+            )
+            fmask = ~self.frozen_mask
+            fmask_j = jnp.asarray(fmask)
+            x_j = jnp.asarray(self.x, dtype=jnp.float64)
+
+            def _c_raw(xr: jnp.ndarray) -> jnp.ndarray:
+                x_eff = jnp.where(fmask_j, xr, jax.lax.stop_gradient(xr))
+                return comp.values(self._to_physical_x(x_eff))
+
+            c_val = np.asarray(_c_raw(x_j), dtype=np.float64).reshape(-1)
+            c_jac = np.array(jax.jacrev(_c_raw)(x_j), dtype=np.float64, copy=True).reshape(
+                len(c_val), self.npar
+            )
+            c_jac[:, ~fmask] = 0.0
+
+            def _c_hess(v_np: np.ndarray) -> np.ndarray:
+                if not np.any(v_np != 0.0):
+                    return np.zeros((self.npar, self.npar), dtype=np.float64)
+                vj = jnp.asarray(v_np, dtype=jnp.float64).reshape(-1)
+                hc = np.array(
+                    jax.hessian(lambda xr: jnp.dot(vj, _c_raw(xr)))(x_j),
+                    dtype=np.float64,
+                    copy=True,
+                ).reshape(self.npar, self.npar)
+                hc = 0.5 * (hc + hc.T)
+                hc[~fmask, :] = 0.0
+                hc[:, ~fmask] = 0.0
+                return hc
+
+            b_sym = 0.5 * (bread + bread.T)
+            b_sym[~fmask, :] = 0.0
+            b_sym[:, ~fmask] = 0.0
+            active_tol = float(
+                getattr(
+                    self.options,
+                    "constraintActiveTol",
+                    getattr(self.options, "activeTol", 1e-5),
+                )
+                or 1e-5
+            )
+            pf = face_held_covariance(
+                g,
+                b_sym,
+                c_val,
+                c_jac,
+                _c_hess,
+                comp.lower,
+                comp.upper,
+                comp.labels,
+                floating_mask=fmask,
+                active_tol=active_tol,
+            )
+            cov_curv = np.asarray(pf["cov_held"], dtype=np.float64).copy()
+            cov_rep = cov_curv.copy()
+            edm = float(pf.get("edm_tangent", 0.0) or 0.0)
+            self.bread = bread
+            self.cov_curv = cov_curv
+            self.cov = cov_rep
+            self.edmval = edm
+            self.mcstat_extra_var = None
+            return edm, bread, cov_curv, cov_rep
+
         if active.size > 0:
             b_act = 0.5 * (bread[np.ix_(active, active)] + bread[np.ix_(active, active)].T)
             cov_act = None
@@ -3868,19 +3945,119 @@ class JaxFitter:
                 logger.warning(f"Failed to write converged snapshot: {exc}")
         return res
 
+    def get_minimizer_record(self) -> Optional[dict[str, Any]]:
+        """Return a normalized, HDF5-serializable summary of `self.minimizer_result`."""
+        res = self.minimizer_result
+        if res is None:
+            return None
+
+        def _get(obj: Any, key: str, default: Any = None) -> Any:
+            if isinstance(obj, dict):
+                return obj.get(key, default)
+            return getattr(obj, key, default)
+
+        raw_status = _get(res, "status", None)
+        raw_success = _get(res, "success", None)
+        raw_nit = _get(res, "nit", 0)
+        raw_nfev = _get(res, "nfev", 0)
+        raw_message = _get(res, "message", "")
+        raw_opt = _get(res, "optimality", None)
+        if raw_opt is None:
+            g = _get(res, "grad", _get(res, "jac", None))
+            if g is not None:
+                g_arr = np.asarray(g, dtype=np.float64).reshape(-1)
+                raw_opt = float(np.max(np.abs(g_arr))) if g_arr.size else 0.0
+            else:
+                raw_opt = float("nan")
+        raw_bp = _get(res, "barrier_parameter", float("nan"))
+        raw_bt = _get(res, "barrier_tolerance", float("nan"))
+        raw_tr = _get(res, "tr_radius", float("nan"))
+        raw_cv = _get(res, "constr_violation", 0.0)
+
+        raw_mult = _get(res, "multipliers", None)
+        if raw_mult is None:
+            raw_v = _get(res, "v", None)
+            if raw_v is not None:
+                if isinstance(raw_v, (list, tuple)):
+                    raw_mult = (
+                        np.concatenate(
+                            [np.asarray(vi, dtype=np.float64).reshape(-1) for vi in raw_v]
+                        )
+                        if len(raw_v) > 0
+                        else np.zeros(0, dtype=np.float64)
+                    )
+                else:
+                    raw_mult = np.asarray(raw_v, dtype=np.float64).reshape(-1)
+            else:
+                raw_mult = np.zeros(0, dtype=np.float64)
+        else:
+            raw_mult = np.asarray(raw_mult, dtype=np.float64).reshape(-1)
+
+        mult_arr = np.asarray(raw_mult, dtype=np.float64).reshape(-1)
+        record: dict[str, Any] = {
+            "method": str(_get(res, "method", self._last_minimizer_method) or ""),
+            "status": int(raw_status) if raw_status is not None else int(self.status),
+            "success": bool(raw_success) if raw_success is not None else (int(self.status) == 0),
+            "nit": int(raw_nit) if raw_nit is not None else 0,
+            "nfev": int(raw_nfev) if raw_nfev is not None else 0,
+            "message": str(raw_message) if raw_message is not None else "",
+            "optimality": float(raw_opt) if raw_opt is not None else float("nan"),
+            "barrier_parameter": float(raw_bp) if raw_bp is not None else float("nan"),
+            "barrier_tolerance": float(raw_bt) if raw_bt is not None else float("nan"),
+            "tr_radius": float(raw_tr) if raw_tr is not None else float("nan"),
+            "constr_violation": float(raw_cv) if raw_cv is not None else 0.0,
+            "multipliers": mult_arr,
+            "v": mult_arr.copy(),
+        }
+        c_labels = _get(res, "constraint_labels", None)
+        if c_labels is not None:
+            record["constraint_labels"] = [str(l) for l in c_labels]
+        c_vals = _get(res, "constraint_values", None)
+        if c_vals is not None:
+            record["constraint_values"] = np.asarray(c_vals, dtype=np.float64).reshape(-1)
+        return record
+
     def minimize(
         self,
         method: Optional[str] = None,
         maxiter: Optional[int] = None,
         *,
         mcstat_warm_start: bool = True,
+        no_hessian: Optional[bool] = None,
+        no_edm: Optional[bool] = None,
+        compute_postfit: Optional[bool] = None,
     ) -> Any:
         m = str(method or getattr(self.options, "minimizerMethod", "trust-exact"))
         active = np.where(~self.frozen_mask)[0]
+        eff_no_hessian = (
+            bool(getattr(self.options, "noHessian", False))
+            if no_hessian is None
+            else bool(no_hessian)
+        )
+        eff_no_edm = (
+            bool(getattr(self.options, "noEDM", False))
+            if no_edm is None
+            else bool(no_edm)
+        )
 
         if self.constraints:
             validate_minimizer_method(m, bool(self.constraints))
+            self._last_minimizer_method = m
             cur_args = self._current_args()
+            if compute_postfit is not None:
+                eff_compute_postfit = bool(compute_postfit) and (not eff_no_hessian)
+                eff_compute_hessian = eff_compute_postfit
+            else:
+                eff_compute_hessian = not eff_no_hessian
+                eff_compute_postfit = not eff_no_hessian
+            active_tol = float(
+                getattr(
+                    self.options,
+                    "constraintActiveTol",
+                    getattr(self.options, "activeTol", 1e-5),
+                )
+                or 1e-5
+            )
             res = solve_trust_constr(
                 loss_fn=lambda xv: self._compute_nll_jax(xv, *cur_args),
                 x0=self.x.copy(),
@@ -3893,24 +4070,49 @@ class JaxFitter:
                 xtol=float(getattr(self.options, "minimizerXtol", 1e-10) or 1e-10),
                 barrier_tol=float(getattr(self.options, "minimizerBarrierTol", 1e-10) or 1e-10),
                 maxiter=int(getattr(self.options, "minimizerMaxiter", maxiter or 500) or 500),
+                active_tol=active_tol,
+                compute_postfit=eff_compute_postfit,
+                compute_hessian=eff_compute_hessian,
             )
             self.x = np.asarray(res["x"], dtype=np.float64).copy()
             pf = res.get("postfit")
-            if isinstance(pf, dict) and pf.get("cov_held") is not None:
+            if eff_compute_postfit and isinstance(pf, dict) and pf.get("cov_held") is not None:
                 self.cov = np.asarray(pf["cov_held"], dtype=np.float64).copy()
-                self.edmval = float(pf.get("edm_tangent", 0.0) or 0.0)
+                self.edmval = 0.0 if eff_no_edm else float(pf.get("edm_tangent", 0.0) or 0.0)
+            else:
+                self.cov = np.zeros((self.npar, self.npar), dtype=np.float64)
+                self.edmval = 0.0
             self.minimizer_result = res
             self.status = 0 if res.get("success", False) else 1
+            logger.info(
+                f"[minimize] done: method={m}, nit={res.get('nit', -1)}, nfev={res.get('nfev', -1)}, "
+                f"fun={float(res.get('fun', float('nan'))):.6f}, opt={float(res.get('optimality', float('nan'))):.3e}, "
+                f"barrier={float(res.get('barrier_parameter', float('nan'))):.3e}, "
+                f"viol={float(res.get('constr_violation', 0.0)):.3e}, status={self.status}"
+            )
             return res
 
         if active.size == 0:
+            self._last_minimizer_method = m
             self.cov = np.zeros((self.npar, self.npar), dtype=np.float64)
             self.cov_curv = self.cov.copy()
             self.edmval = 0.0
             self.status = 0
-            return SimpleNamespace(x=self.x.copy(), success=True, fun=self.reduced_nll())
+            res = SimpleNamespace(
+                x=self.x.copy(),
+                success=True,
+                status=0,
+                nit=0,
+                nfev=0,
+                fun=self.reduced_nll(),
+                jac=np.zeros(0, dtype=np.float64),
+                message="No floating parameters to minimize.",
+            )
+            self.minimizer_result = res
+            return res
 
         scipy_method = m[3:] if m in ("tf-trust-exact", "tf-trust-ncg", "tf-trust-krylov") else m
+        self._last_minimizer_method = scipy_method
         opt_gtol = getattr(self.options, "minimizerGtol", None)
         opt_maxiter = getattr(self.options, "minimizerMaxiter", None)
         eff_maxiter = int(opt_maxiter) if opt_maxiter is not None else (int(maxiter) if maxiter is not None else None)
@@ -3939,9 +4141,21 @@ class JaxFitter:
         if self.bbstat.enabled:
             self._profile_beta()
 
-        edm, _ = self._compute_cov_and_edm()
         grad_norm = float(np.linalg.norm(res.jac)) if hasattr(res, "jac") and np.all(np.isfinite(res.jac)) else float("inf")
-        self.status = 0 if (bool(getattr(res, "success", False)) or (np.isfinite(edm) and abs(edm) < 1e-5) or grad_norm < 1e-6) else 1
+        if eff_no_hessian or (compute_postfit is False):
+            edm = 0.0
+            self.edmval = 0.0
+            self.cov = np.zeros((self.npar, self.npar), dtype=np.float64)
+            self.cov_curv = None
+            self.bread = None
+            self.status = 0 if (bool(getattr(res, "success", False)) or grad_norm < 1e-6) else 1
+        else:
+            edm, _ = self._compute_cov_and_edm()
+            if eff_no_edm:
+                self.edmval = 0.0
+                self.status = 0 if (bool(getattr(res, "success", False)) or grad_norm < 1e-6) else 1
+            else:
+                self.status = 0 if (bool(getattr(res, "success", False)) or (np.isfinite(edm) and abs(edm) < 1e-5) or grad_norm < 1e-6) else 1
         logger.info(
             f"[minimize] done: method={scipy_method}, nit={getattr(res, 'nit', -1)}, "
             f"fun={float(getattr(res, 'fun', float('nan'))):.6f}, ||g||={grad_norm:.3e}, "

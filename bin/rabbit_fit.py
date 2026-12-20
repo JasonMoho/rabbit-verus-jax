@@ -367,6 +367,8 @@ def _run_single_jax_dataset(
                 method=method,
                 maxiter=maxiter,
                 mcstat_warm_start=(plan.restore_snapshot == _vd.SnapshotRestoreMode.NONE),
+                no_hessian=bool(args.noHessian),
+                no_edm=bool(args.noEDM),
             )
         elif plan.recompute_cov:
             # --noFit with snapshot (or no external cov): Verus plan mandates recomputing cov/EDM
@@ -392,6 +394,7 @@ def _run_single_jax_dataset(
         systgroups = [g.decode("utf-8") if isinstance(g, bytes) else str(g) for g in indata.systgroups]
         systgroupidxs = [list(map(int, idxs)) for idxs in indata.systgroupidxs]
 
+        write_cov = (not bool(args.noHessian)) or bool(getattr(fitter, "external_cov_loaded", False))
         out: dict[str, Any] = {
             "param_names": all_names,
             "poi_names": poi_names,
@@ -400,13 +403,32 @@ def _run_single_jax_dataset(
             "variances": variances_rep,
             "prefit_params": prefit_x,
             "prefit_variances": prefit_var,
-            "cov": cov_rep,
+            "cov": cov_rep if write_cov else None,
             "nllvalfull": nll_full,
             "nllvalreduced": nll_red,
             "edmval": edm,
             "status": status,
             "covstatus": covstatus,
         }
+        min_rec = fitter.get_minimizer_record() if hasattr(fitter, "get_minimizer_record") else None
+        if min_rec is not None:
+            out["minimizer_result"] = min_rec
+            out["minimizer_status"] = {
+                k: min_rec[k]
+                for k in (
+                    "method",
+                    "status",
+                    "success",
+                    "nit",
+                    "nfev",
+                    "message",
+                    "optimality",
+                    "barrier_parameter",
+                    "constr_violation",
+                    "multipliers",
+                )
+                if k in min_rec
+            }
 
         if args.doImpacts or args.globalImpacts:
             noi_indices = [npoi + npou + int(i) for i in indata.noiidxs if 0 <= int(i) < nsyst]
