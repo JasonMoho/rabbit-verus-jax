@@ -29,6 +29,8 @@ import scipy.linalg
 import scipy.optimize
 import scipy.sparse.linalg
 
+from . import _verus_native as _vn
+
 logger = logging.getLogger(__name__)
 
 #: Minimizers that honour hard constraints.
@@ -57,35 +59,17 @@ def _normalize_floating_indices(
     n: int,
     floating: np.ndarray | Sequence[int] | Sequence[bool] | None = None,
 ) -> np.ndarray:
-    """Convert a floating mask, index list, or None into sorted int64 indices."""
-    if floating is None:
-        return np.arange(n, dtype=int)
-    arr = np.asarray(floating)
-    if arr.dtype == bool:
-        if arr.shape != (n,):
-            raise ValueError(
-                f"floating_mask has shape {arr.shape}, expected ({n},)"
-            )
-        return np.flatnonzero(arr).astype(int)
-    return arr.astype(int).reshape(-1)
+    """Convert a floating mask, index list, or None into int64 indices via Verus-verified Rust."""
+    _, idx = _vn.normalize_floating_mask(n, floating)
+    return idx
 
 
 def _floating_bool_mask(
     n: int,
     floating: np.ndarray | Sequence[int] | Sequence[bool] | None = None,
 ) -> np.ndarray:
-    """Return a boolean mask of length n indicating floating parameters."""
-    if floating is None:
-        return np.ones(n, dtype=bool)
-    arr = np.asarray(floating)
-    if arr.dtype == bool:
-        if arr.shape != (n,):
-            raise ValueError(
-                f"floating_mask has shape {arr.shape}, expected ({n},)"
-            )
-        return arr.copy()
-    mask = np.zeros(n, dtype=bool)
-    mask[arr.astype(int).reshape(-1)] = True
+    """Return a boolean mask of length n indicating floating parameters via Verus-verified Rust."""
+    mask, _ = _vn.normalize_floating_mask(n, floating)
     return mask
 
 
@@ -360,7 +344,7 @@ class BoundsConstraint(Constraint):
                 if upper is None
                 else np.broadcast_to(np.asarray(upper, dtype=np.float64), (m,)).copy()
             )
-            if not np.all(lb <= ub):
+            if not _vn.validate_constraint_bounds(lb, ub):
                 raise ValueError("Bounds: empty interval (lower > upper)")
             self.names = None if names is None else [str(n) for n in names]
             if self.names is not None and len(set(self.names)) != len(self.names):

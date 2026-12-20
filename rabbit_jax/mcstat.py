@@ -37,6 +37,9 @@ import scipy.optimize
 import scipy.sparse.linalg
 import scipy.stats
 
+from . import _verified_kernels as _vk
+from . import _verus_native as _vn
+
 logger = logging.getLogger(__name__)
 
 VALID_MCSTAT_VARIANCE_CONVENTIONS = ("bare", "bb_inflated")
@@ -377,66 +380,21 @@ def opt_out_low_kstat_fold_templates(
 ) -> dict[str, Any]:
     """Take ``(bin, process)`` templates with ``kstat < min_kstat`` out of the fold structure.
 
-    Matches ``Fitter._opt_out_low_kstat_fold_templates`` 1:1. Runs in bounded
-    bin chunks on host memory so multi-GB ``logk_folds`` arrays never spike RAM/VRAM.
+    Delegates in-place streaming execution to Verus-verified Rust (`verus/src/preprocess.rs`).
     """
-    norm_arr = np.asarray(norm, dtype=np.float64)
-    sumw_arr = np.asarray(sumw, dtype=np.float64)
-    sumw2_arr = np.asarray(sumw2, dtype=np.float64)
-    nf = np.asarray(norm_folds, dtype=np.float64)
-    sw2f = np.asarray(sumw2_folds, dtype=np.float64)
-    k = nf.shape[0]
-    nbf = nf.shape[1]
-
-    with np.errstate(divide="ignore", invalid="ignore"):
-        kstat = np.where(
-            sumw2_arr > 0.0,
-            np.where(sumw2_arr > 0.0, np.square(sumw_arr) / np.where(sumw2_arr > 0.0, sumw2_arr, 1.0), 0.0),
-            np.inf,
-        )
-    has_folds = np.any(sw2f > 0.0, axis=0)
-    flag = (kstat[:nbf] < float(min_kstat)) & has_folds
-
-    if in_place and nf.flags.writeable:
-        nf_out = nf
-        sw2f_out = sw2f if sw2f.flags.writeable else sw2f.copy()
-        if np.any(flag):
-            for fi in range(k):
-                nf_out[fi][flag] = norm_arr[:nbf][flag] / k
-                sw2f_out[fi][flag] = 0.0
-    else:
-        nf_out = np.where(flag[None], np.broadcast_to(norm_arr[None, :nbf] / k, nf.shape), nf)
-        sw2f_out = np.where(flag[None], 0.0, sw2f)
-
-    lf_out = None
-    if logk_folds is not None:
-        if logk is None:
-            raise ValueError(
-                "opt_out_low_kstat_fold_templates: `logk` must be provided when "
-                "`logk_folds` is not None (passing logk=None would inject NaNs)."
-            )
-        lf = np.asarray(logk_folds, dtype=np.float64)
-        lk = np.asarray(logk, dtype=np.float64)[:nbf]
-        if in_place and lf.flags.writeable:
-            lf_out = lf
-        else:
-            lf_out = lf.copy()
-        if np.any(flag):
-            normal_mode = systematic_type == "normal"
-            inv_k = 1.0 / k
-            step = max(1, int(chunk_bins))
-            for b0 in range(0, nbf, step):
-                b1 = min(nbf, b0 + step)
-                fl_c = flag[b0:b1]
-                if not np.any(fl_c):
-                    continue
-                b_idx, p_idx = np.nonzero(fl_c)
-                src = lk[b0 + b_idx, p_idx]
-                if normal_mode:
-                    src = src * inv_k
-                for fi in range(k):
-                    lf_out[fi, b0 + b_idx, p_idx] = src
-
+    del chunk_bins
+    nf_out, sw2f_out, lf_out, flag = _vn.opt_out_low_kstat_folds_native(
+        np.asarray(norm, dtype=np.float64),
+        np.asarray(sumw, dtype=np.float64),
+        np.asarray(sumw2, dtype=np.float64),
+        np.asarray(norm_folds, dtype=np.float64),
+        np.asarray(sumw2_folds, dtype=np.float64),
+        None if logk is None else np.asarray(logk, dtype=np.float64),
+        None if logk_folds is None else np.asarray(logk_folds, dtype=np.float64),
+        min_kstat=float(min_kstat),
+        is_normal=(systematic_type == "normal"),
+        in_place=in_place,
+    )
     return {
         "norm_folds": nf_out,
         "sumw2_folds": sw2f_out,
@@ -458,64 +416,25 @@ def share_noisy_fold_templates(
 ) -> dict[str, Any]:
     """Replace ``logk_folds`` with the shared ``logk`` for templates whose fold deviation norm > ``max_dev``.
 
-    Matches ``Fitter._share_noisy_fold_templates`` 1:1 (symmetric & asymmetric,
-    ``log_normal`` & ``normal``). Processes in bounded bin chunks to keep host
-    memory low on multi-GB tensors.
+    Delegates streaming deviation norm & in-place replacement to Verus-verified Rust.
     """
+    del chunk_bins
     tau = float(max_dev)
-    lf = np.asarray(logk_folds, dtype=np.float64)
-    lk = np.asarray(logk, dtype=np.float64)
     norm_arr = np.asarray(norm, dtype=np.float64)
-    nf = np.asarray(norm_folds, dtype=np.float64)
-    k, nbf, nproc = lf.shape[:3]
-    lk_nbf = lk[:nbf]
-    asym = lf.ndim == 5
-    normal = systematic_type == "normal"
-    inv_k = 1.0 / k
-
-    dev = np.zeros((nbf, nproc), dtype=np.float64)
-    step = max(1, int(chunk_bins))
-    for b0 in range(0, nbf, step):
-        b1 = min(nbf, b0 + step)
-        shared_c = lk_nbf[b0:b1] * inv_k if normal else lk_nbf[b0:b1]
-        dev_c = np.zeros((b1 - b0, nproc), dtype=np.float64)
-        for fi in range(k):
-            d = lf[fi, b0:b1] - shared_c
-            if asym:
-                d = np.sum(np.abs(d), axis=2)
-            df = np.sqrt(np.einsum("...i,...i->...", d, d))
-            if normal:
-                denom = np.abs(norm_arr[b0:b1]) * inv_k
-                df = np.where(denom > 0.0, df / np.where(denom > 0.0, denom, 1.0), 0.0)
-            else:
-                df = np.where(nf[fi, b0:b1] == 0.0, 0.0, df)
-            np.maximum(dev_c, df, out=dev_c)
-        dev[b0:b1] = dev_c
-
-    if tau <= 0.0:
-        return {
-            "logk_folds": lf if (in_place and lf.flags.writeable) else lf.copy(),
-            "shared_mask": np.zeros((nbf, nproc), dtype=bool),
-            "dev_norms": dev,
-            "max_dev_norm": float(np.max(dev)) if dev.size else 0.0,
-        }
-
-    flag = dev > tau
-    lf_out = lf if (in_place and lf.flags.writeable) else lf.copy()
-    n_flagged = int(np.sum(flag))
+    lf = np.asarray(logk_folds, dtype=np.float64)
+    nbf = lf.shape[1]
+    lf_out, flag, dev = _vn.share_noisy_folds_native(
+        norm_arr,
+        np.asarray(norm_folds, dtype=np.float64),
+        np.asarray(logk, dtype=np.float64),
+        lf,
+        max_dev=tau,
+        is_normal=(systematic_type == "normal"),
+        in_place=in_place,
+    )
     max_norm = float(np.max(dev)) if dev.size else 0.0
-    if n_flagged > 0:
-        for b0 in range(0, nbf, step):
-            b1 = min(nbf, b0 + step)
-            fl_c = flag[b0:b1]
-            if not np.any(fl_c):
-                continue
-            b_idx, p_idx = np.nonzero(fl_c)
-            src = lk_nbf[b0 + b_idx, p_idx]
-            if normal:
-                src = src * inv_k
-            for fi in range(k):
-                lf_out[fi, b0 + b_idx, p_idx] = src
+    n_flagged = int(np.sum(flag))
+    if tau > 0.0 and n_flagged > 0:
         share = float(norm_arr[:nbf][flag].sum()) / max(float(norm_arr[:nbf].sum()), 1e-300)
         logger.warning(
             f"k-fold de-biasing: {n_flagged} (bin, process) templates exceeded "
@@ -531,15 +450,9 @@ def share_noisy_fold_templates(
 
 
 def _mthetaalpha_jax(theta: jnp.ndarray, symmetric: bool = True) -> jnp.ndarray:
-    """Systematic coefficient vector ``theta`` or ``[theta, theta*alpha(theta)]`` (pure JAX)."""
+    """Systematic coefficient vector ``theta`` or ``[theta, theta*alpha(theta)]`` (Verus-verified)."""
     theta_arr = jnp.asarray(theta, dtype=jnp.float64).reshape(-1)
-    if symmetric:
-        return theta_arr
-    twox = 2.0 * theta_arr
-    twox2 = twox * twox
-    alpha = 0.125 * twox * (twox2 * (3.0 * twox2 - 10.0) + 15.0)
-    alpha = jnp.clip(alpha, -1.0, 1.0)
-    return jnp.concatenate([theta_arr, theta_arr * alpha], axis=0)
+    return theta_arr if symmetric else _vk.rabbit_half_mthetaalpha(theta_arr)
 
 
 def compute_fold_yields(
@@ -630,9 +543,8 @@ def compute_fold_yields(
 
 
 def _solve_quad_eq_jax(a: jnp.ndarray, b: jnp.ndarray, c: jnp.ndarray) -> jnp.ndarray:
-    """Positive root of ``a x^2 + b x + c = 0`` (pure JAX)."""
-    disc = jnp.maximum(b * b - 4.0 * a * c, 0.0)
-    return 0.5 * (-b + jnp.sqrt(disc)) / a
+    """Positive root of ``a x^2 + b x + c = 0`` (Verus-verified double-where AD-safe)."""
+    return _vk.solve_quad_eq(a, b, c)
 
 
 def bbstat_profile_lite(
@@ -720,67 +632,32 @@ def bbstat_profile_lite(
     if chisq:
         vobs = jnp.asarray(varnobs if varnobs is not None else nobs_arr, dtype=jnp.float64)[:nb]
         if stat_type == "gamma":
-            beta = _solve_quad_eq_jax(
-                n_active_safe * n_active_safe,
-                kstat * vobs + (n_zero_var - nobs_arr) * n_active_safe,
-                -kstat * vobs * b0,
-            )
-            beta = jnp.where(betamask, b0, beta)
+            beta = _vk.bb_profile_chisq_gamma_lite(n_active_safe, n_zero_var, nobs_arr, vobs, kstat, b0, betamask)
         elif stat_type == "normal-multiplicative":
-            beta = ((nobs_arr - n_zero_var) * n_active_safe / vobs + kstat * b0) / (
-                kstat + n_active_safe * n_active_safe / vobs
-            )
-            beta = jnp.where(betamask, b0, beta)
+            beta = _vk.bb_profile_chisq_normal_mult_lite(n_active_safe, n_zero_var, nobs_arr, vobs, kstat, b0, betamask)
         elif stat_type == "normal-additive":
-            beta = (sbeta * (nobs_arr - nexp_arr) + vobs * b0) / (vobs + varbeta)
+            beta = _vk.bb_profile_chisq_normal_add_lite(nexp_arr, nobs_arr, vobs, sbeta, varbeta, b0)
         else:
             raise ValueError(f"Unsupported binByBinStatType: {stat_type!r}")
     else:
         if stat_type == "gamma":
-            beta = _solve_quad_eq_jax(
-                n_active_safe * (n_active_safe + kstat),
-                n_active_safe * (n_zero_var - nobs_arr - b0 * kstat) + kstat * n_zero_var,
-                -b0 * kstat * n_zero_var,
-            )
-            beta = jnp.where(betamask, b0, beta)
+            beta = _vk.bb_profile_poisson_gamma_lite(n_active_safe, n_zero_var, nobs_arr, kstat, b0, betamask)
         elif stat_type == "normal-multiplicative":
-            beta = _solve_quad_eq_jax(
-                kstat * n_active_safe,
-                n_active_safe * n_active_safe - kstat * b0 * n_active_safe + kstat * n_zero_var,
-                n_active_safe * (n_zero_var - nobs_arr) - kstat * b0 * n_zero_var,
-            )
-            beta = jnp.where(betamask, b0, beta)
+            beta = _vk.bb_profile_poisson_normal_mult_lite(n_active_safe, n_zero_var, nobs_arr, kstat, b0, betamask)
         elif stat_type == "normal-additive":
-            beta = _solve_quad_eq_jax(
-                sbeta * sbeta,
-                nexp_arr - sbeta * b0,
-                -nobs_arr * jnp.where(sbeta > 0.0, 1.0, 0.0),
-            )
-            beta = jnp.where(sbeta > 0.0, beta, b0)
+            beta = _vk.bb_profile_poisson_normal_add_lite(nexp_arr, nobs_arr, sbeta, varbeta, b0)
         else:
             raise ValueError(f"Unsupported binByBinStatType: {stat_type!r}")
 
-    # Apply beta to nexp
     if stat_type == "normal-additive":
-        nexp_prof = nexp_arr + sbeta * beta
-        lbeta = 0.5 * jnp.sum(jnp.square(beta - b0))
-    elif stat_type == "normal-multiplicative":
-        nexp_prof = n_zero_var + n_active * beta
-        lbeta = 0.5 * jnp.sum(jnp.where(betamask, 0.0, kstat * jnp.square(beta - b0)))
-    else:
-        nexp_prof = n_zero_var + n_active * beta
-        b0_safe = jnp.where(b0 == 0.0, 1.0, b0)
-        beta_safe = jnp.where((b0 == 0.0) | betamask, 1.0, beta)
-        logb0 = jnp.log(b0_safe)
-        logb = jnp.log(beta_safe)
-        lbeta = jnp.sum(
-            jnp.where(
-                betamask,
-                0.0,
-                kstat * (beta - b0) - kstat * b0 * (logb - logb0),
-            )
-        )
-    return nexp_prof, beta, lbeta
+        return nexp_arr + sbeta * beta, beta, _vk.bb_lbeta_normal_add_reduced(beta, b0)
+    if stat_type == "normal-multiplicative":
+        return n_zero_var + n_active * beta, beta, _vk.bb_lbeta_normal_mult(beta, b0, kstat, betamask)
+    b0_safe = jnp.where(b0 == 0.0, 1.0, b0)
+    lbeta = _vk.bb_lbeta_gamma_reduced(
+        jnp.where(betamask, b0, beta), b0, jnp.log(b0_safe), jnp.where(betamask, 0.0, kstat)
+    )
+    return n_zero_var + n_active * beta, beta, lbeta
 
 
 def _data_nll_jax(

@@ -158,3 +158,104 @@ def test_linearized_and_bin_dgemm_exact_parity_vs_ad(
         SM_dg = f.mcstat_split_meat(x)
         SM_ref = f._assemble_hessian_chunked(f._build_split_meat_chunk_kernel(), xv, args)
         assert np.max(np.abs(SM_dg - SM_ref)) < 1e-10
+
+
+def test_verus_native_preprocessing_parity() -> None:
+    """Verify compiled Verus C-ABI preprocessing kernels match exact reference semantics."""
+    from rabbit_jax import _verus_native as vn
+
+    # Native library should be active whenever built via verus/build.sh
+    bin_lib = Path(__file__).resolve().parents[1] / "verus" / "build"
+    if any(bin_lib.glob("librabbit_verus.*")):
+        assert vn.is_native_available()
+
+    # 1. Barlow-Beeston stats & masks (lite 2D & full 2D with min_bb_kstat)
+    rng = np.random.default_rng(7)
+    sw = rng.uniform(5.0, 50.0, size=(12, 4))
+    sw2 = sw**2 / rng.uniform(2.0, 500.0, size=(12, 4))
+    sw2[:, 3] = 0.0  # zero-variance Fake process
+    sw2[0, :] = 0.0  # all-zero variance bin
+
+    for is_full in (False, True):
+        osw, ovb, osb, om, oks, pzv, nex = vn.compute_bb_stats_and_masks(
+            sw, sw2, is_full=is_full, min_bb_kstat=5.0
+        )
+        if is_full:
+            assert pzv is None
+            assert np.allclose(osw, sw) and np.allclose(ovb, sw2)
+        else:
+            assert pzv is not None and np.array_equal(pzv, sw2 == 0.0)
+            assert np.allclose(osw, np.sum(np.where(sw2 == 0.0, 0.0, sw), axis=-1))
+            assert np.allclose(ovb, np.sum(sw2, axis=-1))
+        assert np.allclose(osb, np.sqrt(np.maximum(ovb, 0.0)))
+        assert np.all(oks[om] == 1.0)
+        assert nex >= 0
+
+    # 2. K-fold low-kstat opt-out & noisy-fold sharing (symmetric + asymmetric, normal + log_normal)
+    for asym in (False, True):
+        for is_norm in (False, True):
+            k, nbf, nproc, nsyst = 2, 10, 3, 6
+            norm = rng.uniform(10.0, 100.0, size=(nbf, nproc))
+            sumw = norm.copy()
+            sumw2 = norm**2 / 200.0
+            sumw2[1, 1] = norm[1, 1] ** 2 / 1.5  # kstat = 1.5 < 3.0
+            nf = np.stack([norm * 0.48, norm * 0.52], axis=0)
+            sw2f = np.stack([sumw2 * 0.5, sumw2 * 0.5], axis=0)
+            lk_shape = (nbf, nproc, 2, nsyst) if asym else (nbf, nproc, nsyst)
+            lk = rng.normal(0.0, 0.05, size=lk_shape)
+            lf = np.stack([lk * 1.05, lk * 0.95], axis=0)
+            lf[0, 3, 2] += 25.0 if is_norm else 1.5  # noisy template
+
+            nf_o, sw2f_o, lf_o, fl = vn.opt_out_low_kstat_folds_native(
+                norm, sumw, sumw2, nf, sw2f, lk, lf, min_kstat=3.0, is_normal=is_norm, in_place=False
+            )
+            assert fl[1, 1] and not fl[0, 0]
+            assert np.allclose(nf_o[:, 1, 1], norm[1, 1] / k)
+            assert np.all(sw2f_o[:, 1, 1] == 0.0)
+            assert lf_o is not None
+            exp_lk = lk[1, 1] / k if is_norm else lk[1, 1]
+            assert np.allclose(lf_o[0, 1, 1], exp_lk) and np.allclose(lf_o[1, 1, 1], exp_lk)
+
+            lf_s, fl_s, dev = vn.share_noisy_folds_native(
+                norm, nf_o, lk, lf_o, max_dev=0.2, is_normal=is_norm, in_place=False
+            )
+            # Compare against pure-NumPy reference deviation norm
+            sh_ref = lk / k if is_norm else lk
+            dev_ref = np.zeros((nbf, nproc), dtype=np.float64)
+            for fi in range(k):
+                d = np.sum(np.abs(lf_o[fi] - sh_ref), axis=2) if asym else (lf_o[fi] - sh_ref)
+                df = np.sqrt(np.einsum("...i,...i->...", d, d))
+                df = (df / (np.abs(norm) / k)) if is_norm else np.where(nf_o[fi] == 0.0, 0.0, df)
+                dev_ref = np.maximum(dev_ref, df)
+            assert np.allclose(dev, dev_ref, atol=1e-13, rtol=1e-13)
+            assert fl_s[3, 2] and dev[3, 2] > 0.2
+            exp_sh = lk[3, 2] / k if is_norm else lk[3, 2]
+            assert np.allclose(lf_s[0, 3, 2], exp_sh) and np.allclose(lf_s[1, 3, 2], exp_sh)
+
+    # 3. HDF5 layout & index bounds & floating masks & constraint bounds
+    assert vn.validate_hdf5_layout(
+        nbins=10, nbinsfull=12, nproc=4, nsyst=5, nsystnoconstraint=1, nsignals=1,
+        logk_dim0=12, logk_dim1=4, has_logk=True, has_folds=True, k_folds=2, fold_nbins=10,
+    ) == 0
+    assert vn.validate_hdf5_layout(
+        nbins=0, nbinsfull=10, nproc=2, nsyst=1, nsystnoconstraint=0, nsignals=1,
+        logk_dim0=10, logk_dim1=2, has_logk=True, has_folds=False, k_folds=0, fold_nbins=0,
+    ) == 1
+    assert vn.validate_index_bounds(np.array([0, 2, 4], dtype=np.int64), 5)
+    assert not vn.validate_index_bounds(np.array([0, 5], dtype=np.int64), 5)
+
+    m, idx = vn.normalize_floating_mask(5, [False, True, False, True, False])
+    assert np.array_equal(m, [False, True, False, True, False]) and np.array_equal(idx, [1, 3])
+    m2, idx2 = vn.normalize_floating_mask(5, [3, 1])
+    assert np.array_equal(m2, [False, True, False, True, False]) and np.array_equal(idx2, [3, 1])
+
+    assert vn.validate_constraint_bounds(np.array([-1.0, 0.0]), np.array([1.0, 0.0]))
+    assert not vn.validate_constraint_bounds(np.array([2.0, 0.0]), np.array([1.0, 0.0]))
+    assert not vn.validate_constraint_bounds(np.array([np.nan]), np.array([1.0]))
+    st = vn.classify_active_bounds(
+        np.array([0.0, 1.0, 0.5, 2.0]),
+        np.array([0.0, 0.0, 0.0, 2.0]),
+        np.array([1.0, 1.0, 1.0, 2.0]),
+        1e-8,
+    )
+    assert np.array_equal(st, [-1, 1, 0, 2])

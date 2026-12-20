@@ -15,7 +15,6 @@ All GPU arrays are passed explicitly inside the `model_tensors` pytree (ZERO clo
 from __future__ import annotations
 
 import logging
-from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from typing import Any, Optional
 
@@ -27,7 +26,7 @@ import jax.numpy as jnp
 from jax.experimental import sparse as jsparse
 import numpy as np
 
-from . import _verified_dispatch as _vd
+from . import _verus_native as _vn
 
 logger = logging.getLogger(__name__)
 
@@ -62,15 +61,14 @@ def build_hybrid_logk_from_host(
     savings_den: int = 4,
     chunk_rows: int = 2048,
     force: bool = False,
-) -> Optional[tuple[tuple[Any, ...], HybridLogkSpec]]:
+) -> Optional[tuple[tuple[Any, ...], HybridLogkSpec, np.ndarray]]:
     """Compress a host FP64 `logk` or `logk_folds` array into GPU `HybridLogk` buffers.
 
-    Returns `(arrays_pytree, spec)` if Verus-verified `should_use_hybrid_logk` accepts
-    compression (or `force=True`), else `None` (caller keeps compact dense 2D buffer).
-
-    `arrays_pytree` layout (all explicit JAX arrays — zero closed-over constants):
-        `(dense_blocks_tuple, dense_col_idxs_tuple, s_data, s_indices, s_indptr)`
+    Delegates Pass 1 (per-proc nnz counting, Verus column tri-partition, savings gate)
+    and Pass 2 (single-pass dense-block & process-major CSR packing) to Verus-verified
+    native Rust (`verus/src/preprocess.rs`).
     """
+    del chunk_rows  # streaming single-pass verified Rust kernel needs no host chunk slices
     n_rows = int(n_folds) * int(nbins)
     if n_rows <= 0 or nproc <= 0 or k_dim <= 0:
         return None
@@ -78,153 +76,45 @@ def build_hybrid_logk_from_host(
     arr_3d = np.asarray(arr, dtype=np.float64).reshape((n_rows, int(nproc), int(k_dim)))
     dense_bytes = int(n_rows * nproc * k_dim * 8)
 
-    # Fast check before scanning tiny arrays unless forced
-    if (not force) and dense_bytes < int(min_dense_bytes):
+    packed = _vn.hybrid_count_and_pack(
+        arr_3d,
+        thresh_num=thresh_num,
+        thresh_den=thresh_den,
+        min_dense_bytes=min_dense_bytes,
+        savings_num=savings_num,
+        savings_den=savings_den,
+        force=force,
+    )
+    if packed is None:
         return None
 
-    step = max(1, min(int(chunk_rows), n_rows))
-    n_workers = max(1, min(int(nproc), 8))
+    (
+        dense_proc_ids,
+        dense_blocks_host,
+        dense_idxs_host,
+        s_data_np,
+        s_indices_np,
+        s_indptr_np,
+        s_local_rows_np,
+        est_dense_bytes,
+        est_sparse_bytes,
+    ) = packed
 
-    # Pass 1: exact per-(proc, col) nnz counts parallelized across processes (NumPy releases GIL!)
-    def _count_proc(p: int) -> np.ndarray:
-        cnt_p = np.zeros((k_dim,), dtype=np.int64)
-        for r0 in range(0, n_rows, step):
-            r1 = min(n_rows, r0 + step)
-            cnt_p += np.count_nonzero(arr_3d[r0:r1, p, :], axis=0)
-        return cnt_p
-
-    if n_workers > 1 and dense_bytes >= 32 * 1024 * 1024:
-        with ThreadPoolExecutor(max_workers=n_workers) as pool:
-            col_nnz_list = list(pool.map(_count_proc, range(nproc)))
-        col_nnz = np.stack(col_nnz_list, axis=0)
-    else:
-        col_nnz = np.zeros((nproc, k_dim), dtype=np.int64)
-        for r0 in range(0, n_rows, step):
-            r1 = min(n_rows, r0 + step)
-            col_nnz += np.count_nonzero(arr_3d[r0:r1], axis=0)
-
-    # Verus-verified strictly-sorted, pairwise-disjoint column tri-partition per process
-    dense_cols_per_proc: list[np.ndarray] = []
-    sparse_cols_per_proc: list[np.ndarray] = []
-    sparse_nnz_per_proc: list[int] = []
-    dense_proc_ids: list[int] = []
-    est_dense_bytes = 0
-    est_sparse_nnz = 0
-
-    for p in range(nproc):
-        d_list, s_list, _ = _vd.partition_columns(
-            col_nnz[p].tolist(), n_rows, thresh_num, thresh_den
-        )
-        d_arr = np.asarray(d_list, dtype=np.int32)
-        s_arr = np.asarray(s_list, dtype=np.int32)
-        dense_cols_per_proc.append(d_arr)
-        sparse_cols_per_proc.append(s_arr)
-        if d_arr.size > 0:
-            dense_proc_ids.append(p)
-            est_dense_bytes += int(n_rows * d_arr.size * 8 + d_arr.size * 4)
-        snnz_p = int(np.sum(col_nnz[p, s_arr])) if s_arr.size > 0 else 0
-        sparse_nnz_per_proc.append(snnz_p)
-        est_sparse_nnz += snnz_p
-
-    est_sparse_bytes = (
-        int(est_sparse_nnz * 12 + (nproc * n_rows + 1) * 4) if est_sparse_nnz > 0 else 0
-    )
+    est_sparse_nnz = int(s_data_np.size)
+    has_sparse = est_sparse_nnz > 0
     hybrid_bytes = est_dense_bytes + est_sparse_bytes
 
-    if not force:
-        if not _vd.should_use_hybrid_logk(
-            dense_bytes,
-            hybrid_bytes,
-            min_dense_bytes,
-            savings_num,
-            savings_den,
-        ):
-            return None
-
-    # Pass 2: build contiguous dense blocks & already-sorted process-major CSR in parallel
-    # across processes (single contiguous slice per chunk+proc, zero sorting!).
-    has_sparse = est_sparse_nnz > 0
-    if has_sparse:
-        s_data_np = np.empty((est_sparse_nnz,), dtype=np.float64)
-        s_indices_np = np.empty((est_sparse_nnz,), dtype=np.int32)
-        s_indptr_np = np.zeros((nproc * n_rows + 1,), dtype=np.int32)
-    else:
-        s_data_np = np.zeros((0,), dtype=np.float64)
-        s_indices_np = np.zeros((0,), dtype=np.int32)
-        s_indptr_np = np.zeros((nproc * n_rows + 1,), dtype=np.int32)
-
-    csr_offsets = np.zeros((nproc + 1,), dtype=np.int64)
-    for p in range(nproc):
-        csr_offsets[p + 1] = csr_offsets[p] + sparse_nnz_per_proc[p]
-
-    dense_blocks_host: list[Optional[np.ndarray]] = [None] * nproc
-
-    def _extract_proc(p: int) -> None:
-        d_arr = dense_cols_per_proc[p]
-        s_arr = sparse_cols_per_proc[p]
-        has_d = d_arr.size > 0
-        has_s = s_arr.size > 0 and sparse_nnz_per_proc[p] > 0
-        if (not has_d) and (not has_s):
-            return
-        blk = np.empty((n_rows, d_arr.size), dtype=np.float64) if has_d else None
-        pos = int(csr_offsets[p])
-        row_base = p * n_rows
-
-        for r0 in range(0, n_rows, step):
-            r1 = min(n_rows, r0 + step)
-            rc = r1 - r0
-            sub_p = np.ascontiguousarray(arr_3d[r0:r1, p, :])
-            if blk is not None:
-                np.take(sub_p, d_arr, axis=1, out=blk[r0:r1])
-            if has_s:
-                sub_s = np.take(sub_p, s_arr, axis=1)
-                nz_r, nz_c = np.nonzero(sub_s)
-                cnt = int(nz_r.size)
-                if cnt > 0:
-                    s_data_np[pos : pos + cnt] = sub_s[nz_r, nz_c]
-                    s_indices_np[pos : pos + cnt] = s_arr[nz_c]
-                    s_indptr_np[row_base + r0 + 1 : row_base + r1 + 1] = np.bincount(
-                        nz_r, minlength=rc
-                    )
-                    pos += cnt
-        if has_s:
-            assert pos == int(csr_offsets[p + 1]), f"CSR nnz mismatch for proc {p}: {pos} vs {csr_offsets[p + 1]}"
-        if blk is not None:
-            dense_blocks_host[p] = blk
-
-    if n_workers > 1 and dense_bytes >= 32 * 1024 * 1024:
-        with ThreadPoolExecutor(max_workers=n_workers) as pool:
-            list(pool.map(_extract_proc, range(nproc)))
-    else:
-        for p in range(nproc):
-            _extract_proc(p)
-
-    dense_blocks_j: list[jax.Array] = []
-    dense_idxs_j: list[jax.Array] = []
-    for p in dense_proc_ids:
-        blk = dense_blocks_host[p]
-        assert blk is not None
-        dense_blocks_j.append(jax.device_put(blk))
-        dense_idxs_j.append(jax.device_put(dense_cols_per_proc[p]))
-        dense_blocks_host[p] = None
-
-    if has_sparse:
-        np.cumsum(s_indptr_np, out=s_indptr_np)
-        assert int(s_indptr_np[-1]) == est_sparse_nnz
-        # Precompute per-nonzero local row index (0..n_rows-1) for O(1) GPU bin-chunk materialization
-        row_counts_all = np.diff(s_indptr_np)
-        row_ids_pmaj = np.repeat(np.arange(nproc * n_rows, dtype=np.int32), row_counts_all)
-        s_local_rows_np = (row_ids_pmaj % n_rows).astype(np.int32)
-        del row_counts_all, row_ids_pmaj
-    else:
-        s_local_rows_np = np.zeros((0,), dtype=np.int32)
-
+    dense_blocks_j = tuple(jax.device_put(blk) for blk in dense_blocks_host)
+    dense_idxs_j = tuple(jax.device_put(idx) for idx in dense_idxs_host)
     s_indptr_host = s_indptr_np.copy()
-    s_data_j = jax.device_put(s_data_np)
-    s_indices_j = jax.device_put(s_indices_np)
-    s_indptr_j = jax.device_put(s_indptr_np)
-    s_local_rows_j = jax.device_put(s_local_rows_np)
-    del s_data_np, s_indices_np, s_indptr_np, s_local_rows_np
+    arrays = (
+        dense_blocks_j,
+        dense_idxs_j,
+        jax.device_put(s_data_np),
+        jax.device_put(s_indices_np),
+        jax.device_put(s_indptr_np),
+        jax.device_put(s_local_rows_np),
+    )
 
     spec = HybridLogkSpec(
         n_rows=n_rows,
@@ -234,17 +124,9 @@ def build_hybrid_logk_from_host(
         k_dim=int(k_dim),
         dense_proc_ids=tuple(dense_proc_ids),
         has_sparse=has_sparse,
-        s_nnz=int(est_sparse_nnz),
+        s_nnz=est_sparse_nnz,
         dense_bytes=dense_bytes,
         hybrid_bytes=hybrid_bytes,
-    )
-    arrays = (
-        tuple(dense_blocks_j),
-        tuple(dense_idxs_j),
-        s_data_j,
-        s_indices_j,
-        s_indptr_j,
-        s_local_rows_j,
     )
     logger.info(
         f"[hybrid_logk] compressed ({n_folds}x{nbins}x{nproc}x{k_dim}): "
@@ -341,20 +223,9 @@ def compute_chunk_sparse_caps(
     """Compute exact per-process max sparse nnz across all `(fold, bin_chunk)` windows."""
     if not spec.has_sparse:
         return tuple(0 for _ in range(spec.nproc))
-    cb = max(1, min(int(chunk_bins), spec.nbins))
-    caps = []
-    for p in range(spec.nproc):
-        row_base = p * spec.n_rows
-        mx = 0
-        for f in range(spec.n_folds):
-            f_off = f * spec.nbins
-            for b0 in range(0, spec.nbins, cb):
-                b1 = min(spec.nbins, b0 + cb)
-                c = int(s_indptr_host[row_base + f_off + b1] - s_indptr_host[row_base + f_off + b0])
-                if c > mx:
-                    mx = c
-        caps.append(mx)
-    return tuple(caps)
+    return _vn.compute_chunk_sparse_caps(
+        s_indptr_host, spec.n_folds, spec.nbins, spec.nproc, int(chunk_bins)
+    )
 
 
 def materialize_hybrid_bin_chunk(

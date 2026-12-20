@@ -17,14 +17,24 @@ for p in \
 done
 
 BIN_PATH="${BUILD_DIR}/emit_rabbit_jax"
+UNAME_S="$(uname -s)"
+if [ "${UNAME_S}" = "Darwin" ]; then
+  LIB_EXT="dylib"
+else
+  LIB_EXT="so"
+fi
+LIB_PATH="${BUILD_DIR}/librabbit_verus.${LIB_EXT}"
 OUT_PY="${1:-${SCRIPT_DIR}/../rabbit_jax/_verified_kernels.py}"
 MODE="${2:---out}"
 OUT_DIR="$(dirname "${OUT_PY}")"
 DISPATCH_PY="${OUT_DIR}/_verified_dispatch.py"
 DISPATCH_MODE="${MODE}-dispatch"
 
-echo "[verus] Verifying Rabbit IR + proofs + dispatch + VRAM budget and compiling ${BIN_PATH}..."
+echo "[verus] Verifying Rabbit IR + proofs + emitter + dispatch + VRAM budget + preprocessing -> ${BIN_PATH}..."
 verus --compile -O -o "${BIN_PATH}" "${SCRIPT_DIR}/src/main.rs"
+
+echo "[verus] Verifying & compiling native Verus C-ABI preprocessing library -> ${LIB_PATH}..."
+verus --crate-type=cdylib --compile -O -o "${LIB_PATH}" "${SCRIPT_DIR}/src/lib.rs"
 
 echo "[verus] Running ${BIN_PATH} ${MODE} ${OUT_PY}..."
 "${BIN_PATH}" "${MODE}" "${OUT_PY}"

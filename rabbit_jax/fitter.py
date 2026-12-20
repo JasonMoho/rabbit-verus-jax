@@ -2557,6 +2557,37 @@ class JaxFitter:
                 raise
         h_np[:, active_pm] = h_np[active_pm, :].T
 
+    @staticmethod
+    def _slice_pad_bins(arr: jax.Array, b0: jax.Array, rc: jax.Array, cb: int) -> jax.Array:
+        n = int(arr.shape[0])
+        tail = tuple(int(s) for s in arr.shape[1:])
+        row_mask = (jnp.arange(cb, dtype=jnp.int32) < rc).reshape((cb,) + (1,) * len(tail))
+        if n >= cb:
+            sb = jnp.minimum(b0, jnp.int32(n - cb))
+            sl = jax.lax.dynamic_slice(arr, (sb,) + (jnp.int32(0),) * len(tail), (cb,) + tail)
+            gi = jnp.minimum(jnp.arange(cb, dtype=jnp.int32) + (b0 - sb), cb - 1)
+            return jnp.where(row_mask, sl[gi], 0.0)
+        pad = jnp.zeros((cb,) + tail, dtype=arr.dtype).at[:n].set(arr)
+        return jnp.where(row_mask, pad, 0.0)
+
+    def _finalize_bin_dgemm_matrix(
+        self,
+        H_tt: jax.Array,
+        pm_chunk_fn: Optional[Callable[..., Any]],
+        cache: tuple[Any, ...],
+        mt: tuple[Any, ...],
+        *,
+        extra_factor: float = 1.0,
+    ) -> np.ndarray:
+        h_np = np.zeros((self.npar, self.npar), dtype=np.float64)
+        h_np[self.nparams :, self.nparams :] = np.asarray(H_tt, dtype=np.float64)
+        if self.nparams > 0 and pm_chunk_fn is not None:
+            self._assemble_pm_rows_only(pm_chunk_fn, cache, mt, h_np, extra_factor=extra_factor)
+        h_np = 0.5 * (h_np + h_np.T)
+        h_np[self.frozen_mask, :] = 0.0
+        h_np[:, self.frozen_mask] = 0.0
+        return h_np
+
     def _assemble_hessian_bin_dgemm(
         self,
         cache: tuple[Any, ...],
@@ -2636,41 +2667,17 @@ class JaxFitter:
 
         M_full_j, M_f_j, d2_c_j = _build_weights()
 
-        def _slice_pad_3d(arr, b0, rc):
-            n = int(arr.shape[0])
-            row_mask = (jnp.arange(cb, dtype=jnp.int32) < rc)[:, None, None]
-            if n >= cb:
-                sb = jnp.minimum(b0, jnp.int32(n - cb))
-                sh = b0 - sb
-                sl = jax.lax.dynamic_slice(arr, (sb, jnp.int32(0), jnp.int32(0)), (cb, npr, npr))
-                gi = jnp.minimum(jnp.arange(cb, dtype=jnp.int32) + sh, cb - 1)
-                return jnp.where(row_mask, sl[gi], 0.0)
-            pad = jnp.zeros((cb, npr, npr), dtype=self.dtype).at[:n].set(arr)
-            return jnp.where(row_mask, pad, 0.0)
-
-        def _slice_pad_2d(arr, b0, rc):
-            n = int(arr.shape[0])
-            row_mask = (jnp.arange(cb, dtype=jnp.int32) < rc)[:, None]
-            if n >= cb:
-                sb = jnp.minimum(b0, jnp.int32(n - cb))
-                sh = b0 - sb
-                sl = jax.lax.dynamic_slice(arr, (sb, jnp.int32(0)), (cb, npr))
-                gi = jnp.minimum(jnp.arange(cb, dtype=jnp.int32) + sh, cb - 1)
-                return jnp.where(row_mask, sl[gi], 0.0)
-            pad = jnp.zeros((cb, npr), dtype=self.dtype).at[:n].set(arr)
-            return jnp.where(row_mask, pad, 0.0)
-
         @jax.jit
         def _accum_obs_only(H_in, lk_obs, M_all, b0, rc, p0, cnt):
             L_c = mat_obs(lk_obs, b0, rc, p0, cnt)
-            M_c = _slice_pad_3d(M_all, b0, rc)
+            M_c = self._slice_pad_bins(M_all, b0, rc, cb)
             U_c = jnp.einsum("bpq,bqk->bpk", M_c, L_c)
             return H_in + U_c.reshape((cb * npr, K)).T @ L_c.reshape((cb * npr, K))
 
         @jax.jit
         def _accum_kfold_split(H_in, lk_obs, lk_f, M_full_all, M_f_all, d1_all, d2_all, b0, rc, p0_o, cnt_o, p0_f0, cnt_f0, p0_f1, cnt_f1):
             L_full = mat_obs(lk_obs, b0, rc, p0_o, cnt_o)
-            M_fc = _slice_pad_3d(M_full_all, b0, rc)
+            M_fc = self._slice_pad_bins(M_full_all, b0, rc, cb)
             U_full = jnp.einsum("bpq,bqk->bpk", M_fc, L_full)
             H_out = H_in + U_full.reshape((cb * npr, K)).T @ L_full.reshape((cb * npr, K))
 
@@ -2678,16 +2685,16 @@ class JaxFitter:
             for f_idx, (pf, cf) in enumerate(((p0_f0, cnt_f0), (p0_f1, cnt_f1))):
                 r0_f = jnp.int32(f_idx * self.nbins) + b0
                 L_fold = mat_f(lk_f, r0_f, rc, pf, cf)
-                M_kc = _slice_pad_3d(M_f_all[f_idx], b0, rc)
+                M_kc = self._slice_pad_bins(M_f_all[f_idx], b0, rc, cb)
                 if use_fold_bound:
-                    d1_c = _slice_pad_2d(d1_all[f_idx], b0, rc)[:, :, None]
+                    d1_c = self._slice_pad_bins(d1_all[f_idx], b0, rc, cb)[:, :, None]
                     L_eff = L_full + d1_c * (L_fold - L_full)
                 else:
                     L_eff = L_fold
                 U_k = jnp.einsum("bpq,bqk->bpk", M_kc, L_eff)
                 H_out = H_out + U_k.reshape((cb * npr, K)).T @ L_eff.reshape((cb * npr, K))
                 if use_fold_bound:
-                    d2_c = _slice_pad_2d(d2_all[f_idx], b0, rc)[:, :, None]
+                    d2_c = self._slice_pad_bins(d2_all[f_idx], b0, rc, cb)[:, :, None]
                     L_diff = L_fold - L_full
                     U_d2 = d2_c * L_diff
                     H_out = H_out + U_d2.reshape((cb * npr, K)).T @ L_diff.reshape((cb * npr, K))
@@ -2721,17 +2728,8 @@ class JaxFitter:
                 H_tt = _accum_obs_only(H_tt, lk_obs, M_full_j, jnp.int32(b0), jnp.int32(rc), p0_o, cnt_o)
 
         H_tt = H_tt + jnp.diag(self.cw[self.nparams :])
-        h_np = np.zeros((self.npar, self.npar), dtype=np.float64)
-        h_np[self.nparams :, self.nparams :] = np.asarray(H_tt, dtype=np.float64)
-
-        if self.nparams > 0:
-            _, _, chunk_j = self._get_linearized_hvp_kernels(use_kfold=use_kfold, meat=meat)
-            self._assemble_pm_rows_only(chunk_j, cache, mt, h_np)
-
-        h_np = 0.5 * (h_np + h_np.T)
-        h_np[self.frozen_mask, :] = 0.0
-        h_np[:, self.frozen_mask] = 0.0
-        return h_np
+        pm_chunk = self._get_linearized_hvp_kernels(use_kfold=use_kfold, meat=meat)[2] if self.nparams > 0 else None
+        return self._finalize_bin_dgemm_matrix(H_tt, pm_chunk, cache, mt)
 
     def _assemble_fisher_bin_dgemm(
         self,
@@ -2771,30 +2769,6 @@ class JaxFitter:
         ) = cache
         has_marg = bool(self._mcstat_bb_comp_active and not (debiased and fold_active) and (W_marg.ndim == 3))
 
-        def _slice_pad_2d(arr, b0, rc):
-            n = int(arr.shape[0])
-            row_mask = (jnp.arange(cb, dtype=jnp.int32) < rc)[:, None]
-            if n >= cb:
-                sb = jnp.minimum(b0, jnp.int32(n - cb))
-                sh = b0 - sb
-                sl = jax.lax.dynamic_slice(arr, (sb, jnp.int32(0)), (cb, npr))
-                gi = jnp.minimum(jnp.arange(cb, dtype=jnp.int32) + sh, cb - 1)
-                return jnp.where(row_mask, sl[gi], 0.0)
-            pad = jnp.zeros((cb, npr), dtype=self.dtype).at[:n].set(arr)
-            return jnp.where(row_mask, pad, 0.0)
-
-        def _slice_pad_3d(arr, b0, rc):
-            n = int(arr.shape[0])
-            row_mask = (jnp.arange(cb, dtype=jnp.int32) < rc)[:, None, None]
-            if n >= cb:
-                sb = jnp.minimum(b0, jnp.int32(n - cb))
-                sh = b0 - sb
-                sl = jax.lax.dynamic_slice(arr, (sb, jnp.int32(0), jnp.int32(0)), (cb, npr, npr))
-                gi = jnp.minimum(jnp.arange(cb, dtype=jnp.int32) + sh, cb - 1)
-                return jnp.where(row_mask, sl[gi], 0.0)
-            pad = jnp.zeros((cb, npr, npr), dtype=self.dtype).at[:n].set(arr)
-            return jnp.where(row_mask, pad, 0.0)
-
         sqrt_D = jnp.sqrt(jnp.maximum(D, 0.0))
         w_full_2d = sqrt_D[:, None] * y_full * clip_full
         w_f_3d = (sqrt_D[None, :, None] * y_f * clip_f) if fold_active else jnp.zeros((1,), dtype=self.dtype)
@@ -2822,11 +2796,11 @@ class JaxFitter:
                     L_fl = mat_f(lk_fl, r0_f, rc, p0_f_arr[f_idx], cnt_f_arr[f_idx])
                     if use_fold_bound:
                         assert L_o is not None
-                        d1_c = _slice_pad_2d(d1_all[f_idx], b0, rc)[:, :, None]
+                        d1_c = self._slice_pad_bins(d1_all[f_idx], b0, rc, cb)[:, :, None]
                         L_eff = L_o + d1_c * (L_fl - L_o)
                     else:
                         L_eff = L_fl
-                    wf_c = _slice_pad_2d(wf[f_idx], b0, rc)
+                    wf_c = self._slice_pad_bins(wf[f_idx], b0, rc, cb)
                     V_list.append(jnp.einsum("bp,bpk->bk", wf_c, L_eff))
                 V_sum = sum(V_list[1:], V_list[0])
                 if debiased:
@@ -2838,7 +2812,7 @@ class JaxFitter:
                     H_out = H_in + V_sum.T @ V_sum
                 if has_marg:
                     assert L_o is not None
-                    Mm_c = _slice_pad_3d(M_m, b0, rc)
+                    Mm_c = self._slice_pad_bins(M_m, b0, rc, cb)
                     Um = jnp.einsum("bpq,bqk->bpk", Mm_c, L_o)
                     H_out = H_out + Um.reshape((cb * npr, K)).T @ L_o.reshape((cb * npr, K))
                 return H_out
@@ -2863,7 +2837,7 @@ class JaxFitter:
                 L_o = mat_obs(lk_o, b0, rc, p0_o, cnt_o)
                 if fold_active:
                     coeff = (k_folds / (k_folds - 1.0)) if debiased else 1.0
-                    V_list = [jnp.einsum("bp,bpk->bk", _slice_pad_2d(wf[fi], b0, rc), L_o) for fi in range(k_folds)]
+                    V_list = [jnp.einsum("bp,bpk->bk", self._slice_pad_bins(wf[fi], b0, rc, cb), L_o) for fi in range(k_folds)]
                     V_sum = sum(V_list[1:], V_list[0])
                     if debiased:
                         acc = V_sum.T @ V_sum
@@ -2873,11 +2847,11 @@ class JaxFitter:
                     else:
                         H_out = H_in + V_sum.T @ V_sum
                 else:
-                    wf_c = _slice_pad_2d(w_full, b0, rc)
+                    wf_c = self._slice_pad_bins(w_full, b0, rc, cb)
                     V_c = jnp.einsum("bp,bpk->bk", wf_c, L_o)
                     H_out = H_in + V_c.T @ V_c
                 if has_marg:
-                    Mm_c = _slice_pad_3d(M_m, b0, rc)
+                    Mm_c = self._slice_pad_bins(M_m, b0, rc, cb)
                     Um = jnp.einsum("bpq,bqk->bpk", Mm_c, L_o)
                     H_out = H_out + Um.reshape((cb * npr, K)).T @ L_o.reshape((cb * npr, K))
                 return H_out
@@ -2891,17 +2865,8 @@ class JaxFitter:
                 )
 
         H_tt = H_tt + jnp.diag(self.cw[self.nparams :])
-        h_np = np.zeros((self.npar, self.npar), dtype=np.float64)
-        h_np[self.nparams :, self.nparams :] = np.asarray(H_tt, dtype=np.float64)
-
-        if self.nparams > 0:
-            _, chunk_j = self._get_linearized_fisher_kernels(debiased=debiased)
-            self._assemble_pm_rows_only(chunk_j, cache, mt, h_np)
-
-        h_np = 0.5 * (h_np + h_np.T)
-        h_np[self.frozen_mask, :] = 0.0
-        h_np[:, self.frozen_mask] = 0.0
-        return h_np
+        pm_chunk = self._get_linearized_fisher_kernels(debiased=debiased)[1] if self.nparams > 0 else None
+        return self._finalize_bin_dgemm_matrix(H_tt, pm_chunk, cache, mt)
 
     def _assemble_split_meat_bin_dgemm(
         self,
@@ -2985,30 +2950,6 @@ class JaxFitter:
 
         M_split_all = _build_M_split()
 
-        def _slice_pad_M(arr, b0, rc):
-            n = int(arr.shape[0])
-            row_mask = (jnp.arange(cb, dtype=jnp.int32) < rc)[:, None, None]
-            if n >= cb:
-                sb = jnp.minimum(b0, jnp.int32(n - cb))
-                sh = b0 - sb
-                sl = jax.lax.dynamic_slice(arr, (sb, jnp.int32(0), jnp.int32(0)), (cb, knpr, knpr))
-                gi = jnp.minimum(jnp.arange(cb, dtype=jnp.int32) + sh, cb - 1)
-                return jnp.where(row_mask, sl[gi], 0.0)
-            pad = jnp.zeros((cb, knpr, knpr), dtype=self.dtype).at[:n].set(arr)
-            return jnp.where(row_mask, pad, 0.0)
-
-        def _slice_pad_2d(arr, b0, rc):
-            n = int(arr.shape[0])
-            row_mask = (jnp.arange(cb, dtype=jnp.int32) < rc)[:, None]
-            if n >= cb:
-                sb = jnp.minimum(b0, jnp.int32(n - cb))
-                sh = b0 - sb
-                sl = jax.lax.dynamic_slice(arr, (sb, jnp.int32(0)), (cb, npr))
-                gi = jnp.minimum(jnp.arange(cb, dtype=jnp.int32) + sh, cb - 1)
-                return jnp.where(row_mask, sl[gi], 0.0)
-            pad = jnp.zeros((cb, npr), dtype=self.dtype).at[:n].set(arr)
-            return jnp.where(row_mask, pad, 0.0)
-
         @jax.jit
         def _accum_split(H_in, lk_o, lk_fl, M_all, d1_all, b0, rc, p0_o, cnt_o, p0_f_arr, cnt_f_arr):
             L_o = mat_obs(lk_o, b0, rc, p0_o, cnt_o) if ((not split_lk) or use_fold_bound) else None
@@ -3020,7 +2961,7 @@ class JaxFitter:
                     L_fl = mat_f(lk_fl, r0_f, rc, p0_f_arr[f_idx], cnt_f_arr[f_idx])
                     if use_fold_bound:
                         assert L_o is not None
-                        d1_c = _slice_pad_2d(d1_all[f_idx], b0, rc)[:, :, None]
+                        d1_c = self._slice_pad_bins(d1_all[f_idx], b0, rc, cb)[:, :, None]
                         L_list.append(L_o + d1_c * (L_fl - L_o))
                     else:
                         L_list.append(L_fl)
@@ -3028,7 +2969,7 @@ class JaxFitter:
                     assert L_o is not None
                     L_list.append(L_o)
             L_all = jnp.concatenate(L_list, axis=1)  # (cb, k*nproc, K)
-            M_c = _slice_pad_M(M_all, b0, rc)
+            M_c = self._slice_pad_bins(M_all, b0, rc, cb)
             U_c = jnp.einsum("bmn,bnk->bmk", M_c, L_all)
             return H_in + U_c.reshape((cb * knpr, K)).T @ L_all.reshape((cb * knpr, K))
 
@@ -3054,17 +2995,8 @@ class JaxFitter:
                 jnp.stack(p0_fl, axis=0), jnp.stack(cnt_fl, axis=0),
             )
 
-        h_np = np.zeros((self.npar, self.npar), dtype=np.float64)
-        h_np[self.nparams :, self.nparams :] = np.asarray(H_tt, dtype=np.float64)
-
-        if self.nparams > 0:
-            _, chunk_j = self._get_linearized_split_meat_kernels()
-            self._assemble_pm_rows_only(chunk_j, cache, mt, h_np, extra_factor=1.3)
-
-        h_np = 0.5 * (h_np + h_np.T)
-        h_np[self.frozen_mask, :] = 0.0
-        h_np[:, self.frozen_mask] = 0.0
-        return h_np
+        pm_chunk = self._get_linearized_split_meat_kernels()[1] if self.nparams > 0 else None
+        return self._finalize_bin_dgemm_matrix(H_tt, pm_chunk, cache, mt, extra_factor=1.3)
 
     def _current_args(self) -> tuple[Any, ...]:
         beta0 = self.bbstat.beta0 if self.bbstat.enabled else None

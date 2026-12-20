@@ -1036,13 +1036,49 @@ pub fn build_global_impacts_data_stat_rem() -> (k: Kernel)
     b.finish(out, Rank::Vec1D)
 }
 
+/// Exact parameter count for each verified kernel ID `0..27`.
+pub open spec fn spec_kernel_n_params(name_id: usize) -> usize {
+    if name_id == KID_RABBIT_HALF_MTHETAALPHA { 1 }
+    else if name_id == KID_EXPECTED_NORM_DENSE_LOG_NORMAL { 6 }
+    else if name_id == KID_EXPECTED_NORM_DENSE_NORMAL { 6 }
+    else if name_id == KID_EXPECTED_NORM_SPARSE_LOG_NORMAL { 12 }
+    else if name_id == KID_EXPECTED_NORM_SPARSE_NORMAL { 12 }
+    else if name_id == KID_POISSON_SATURATED_NLL { 2 }
+    else if name_id == KID_CHISQ_NLL { 3 }
+    else if name_id == KID_COVARIANCE_NLL { 3 }
+    else if name_id == KID_GAUSSIAN_CONSTRAINT_NLL { 3 }
+    else if name_id == KID_GAUSSIAN_CONSTRAINT_FULL_OFFSET { 1 }
+    else if name_id == KID_SOLVE_QUAD_EQ { 3 }
+    else if name_id == KID_GAMMA_FULL_BETA { 3 }
+    else if name_id == KID_BB_PROFILE_POISSON_GAMMA_LITE { 6 }
+    else if name_id == KID_BB_PROFILE_POISSON_NORMAL_MULT_LITE { 6 }
+    else if name_id == KID_BB_PROFILE_POISSON_NORMAL_MULT_FULL { 5 }
+    else if name_id == KID_BB_PROFILE_POISSON_NORMAL_ADD_LITE { 5 }
+    else if name_id == KID_BB_PROFILE_POISSON_NORMAL_ADD_FULL { 5 }
+    else if name_id == KID_BB_PROFILE_CHISQ_GAMMA_LITE { 7 }
+    else if name_id == KID_BB_PROFILE_CHISQ_NORMAL_MULT_LITE { 7 }
+    else if name_id == KID_BB_PROFILE_CHISQ_NORMAL_MULT_FULL { 6 }
+    else if name_id == KID_BB_PROFILE_CHISQ_NORMAL_ADD_LITE { 6 }
+    else if name_id == KID_BB_PROFILE_CHISQ_NORMAL_ADD_FULL { 6 }
+    else if name_id == KID_BB_LBETA_GAMMA_REDUCED { 4 }
+    else if name_id == KID_BB_LBETA_NORMAL_MULT { 4 }
+    else if name_id == KID_BB_LBETA_NORMAL_ADD_REDUCED { 2 }
+    else if name_id == KID_GLOBAL_IMPACTS_X0 { 2 }
+    else if name_id == KID_GLOBAL_IMPACTS_DATA_STAT_REM { 4 }
+    else { 0 }
+}
+
 /// Collect all 27 Verus-verified Rabbit kernels in canonical order.
 pub fn build_all_verified_kernels() -> (ks: Vec<Kernel>)
     ensures
         ks@.len() == 27,
         forall|i: int| 0 <= i < ks@.len() ==> {
             let k = #[trigger] ks@[i];
-            spec_well_scoped_kernel(k) && spec_ad_safe_kernel(k)
+            spec_well_scoped_kernel(k)
+                && spec_ad_safe_kernel(k)
+                && k.name_id == (i as usize)
+                && k.name_id < 27
+                && k.n_params == spec_kernel_n_params(k.name_id)
         },
 {
     let mut ks: Vec<Kernel> = Vec::new();

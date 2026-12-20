@@ -35,6 +35,7 @@ import jax.scipy.special as jsp_special
 import numpy as np
 
 from . import _verified_kernels as _vk
+from . import _verus_native as _vn
 
 logger = logging.getLogger(__name__)
 
@@ -488,45 +489,23 @@ class JaxBinByBinStat:
         self._gamma_full_solver: Optional[Any] = None
 
         if self.enabled:
-            if self.binByBinStatMode == "full":
-                self.varbeta = sumw2_in
-                self.sumw = sumw_in
-            else:
-                if sumw2_in.ndim > 1:
-                    self.proc_zero_var_mask = sumw2_in == 0.0
-                    sumw_active = jnp.where(
-                        self.proc_zero_var_mask, jnp.zeros_like(sumw_in), sumw_in
-                    )
-                    self.varbeta = jnp.sum(sumw2_in, axis=-1)
-                    self.sumw = jnp.sum(sumw_active, axis=-1)
-                else:
-                    self.varbeta = sumw2_in
-                    self.sumw = sumw_in
-
-            self.sbeta = jnp.sqrt(jnp.maximum(self.varbeta, 0.0))
-            self.betamask = (self.varbeta == 0.0) | (self.sumw == 0.0)
-            if self.minBBKstat > 0.0:
-                varbeta_safe = jnp.where(
-                    self.betamask, jnp.ones_like(self.varbeta), self.varbeta
+            sw_np, vb_np, sb_np, bm_np, ks_np, pzv_np, n_extra = _vn.compute_bb_stats_and_masks(
+                np.asarray(sumw_in, dtype=np.float64),
+                np.asarray(sumw2_in, dtype=np.float64),
+                is_full=(self.binByBinStatMode == "full"),
+                min_bb_kstat=self.minBBKstat,
+            )
+            if n_extra > 0:
+                logger.info(
+                    f"--minBBKstat {self.minBBKstat}: masking {n_extra} "
+                    "additional low-stat (bin, process) entries"
                 )
-                kstat_eff = jnp.square(self.sumw) / varbeta_safe
-                low_stat = kstat_eff < jnp.asarray(self.minBBKstat, dtype=self.dtype)
-                n_extra = int(jnp.sum(low_stat & ~self.betamask))
-                if n_extra > 0:
-                    logger.info(
-                        f"--minBBKstat {self.minBBKstat}: masking {n_extra} "
-                        "additional low-stat (bin, process) entries"
-                    )
-                self.betamask = self.betamask | low_stat
-
-            varbeta_for_k = jnp.where(
-                self.betamask, jnp.ones_like(self.varbeta), self.varbeta
-            )
-            self.kstat = jnp.where(
-                self.betamask,
-                jnp.ones_like(self.varbeta),
-                jnp.square(self.sumw) / varbeta_for_k,
-            )
+            self.proc_zero_var_mask = jnp.asarray(pzv_np) if pzv_np is not None else None
+            self.sumw = jnp.asarray(sw_np, dtype=self.dtype)
+            self.varbeta = jnp.asarray(vb_np, dtype=self.dtype)
+            self.sbeta = jnp.asarray(sb_np, dtype=self.dtype)
+            self.betamask = jnp.asarray(bm_np, dtype=bool)
+            self.kstat = jnp.asarray(ks_np, dtype=self.dtype)
 
             if self.binByBinStatType == "gamma" and self.binByBinStatMode == "full":
                 self._gamma_full_solver = _make_gamma_full_newton_solver(

@@ -1,228 +1,457 @@
-//! Frozen, auditable 1-to-1 AST pretty-printer from the Verus-verified
-//! SSA IR (`ir::Kernel`) to FP64 JAX Python functions (`_verified_kernels.py`).
+//! Verus-verified 1-to-1 AST pretty-printer from the Verus-verified
+//! SSA IR (`ir::Kernel`) to FP64 JAX Python functions (`_verified_kernels.py`),
+//! plus the Verus-verified dispatch & VRAM budget module emitter.
 //!
-//! TRUSTED COMPUTING BASE (TCB):
-//! This file contains ZERO physics or statistics formulas. It strictly maps
-//! each `ir::ConstVal` and `ir::Expr` variant to its corresponding JAX FP64
-//! primitive. All mathematical formulas, signs, masks, AD guards, and rank
-//! invariants are defined and proved inside Verus (`ir.rs`, `proofs.rs`,
-//! `kernels.rs`).
+//! 100% inside `verus!{}`: 0 `admit`, 0 `assume`, 0 `external_body`, 0 `assume_specification`.
+//! Verus statically proves:
+//!   - Every kernel ID `0..27` maps to a total signature matching `spec_kernel_n_params`.
+//!   - `Expr::Exp(_)` is statically unreachable on AD-safe kernels (`spec_ad_safe_expr`).
+//!   - `emit_module` is total and panic-free on all well-scoped, AD-safe kernels.
 
-use crate::ir::{ConstVal, Expr, Kernel};
+use vstd::prelude::*;
+use crate::ir::{ConstVal, Expr, Kernel, spec_ad_safe_expr, spec_ad_safe_kernel, spec_well_scoped_kernel};
 use crate::kernels::*;
 
-fn kernel_signature(name_id: usize) -> (&'static str, &'static [&'static str]) {
-    match name_id {
-        KID_RABBIT_HALF_MTHETAALPHA => ("rabbit_half_mthetaalpha", &["theta"]),
-        KID_EXPECTED_NORM_DENSE_LOG_NORMAL => (
-            "expected_norm_dense_log_normal",
-            &["norm_dense", "logk_2d", "mta", "rnorm", "nb", "nproc"],
-        ),
-        KID_EXPECTED_NORM_DENSE_NORMAL => (
-            "expected_norm_dense_normal",
-            &["norm_dense", "logk_2d", "mta", "rnorm", "nb", "nproc"],
-        ),
-        KID_EXPECTED_NORM_SPARSE_LOG_NORMAL => (
-            "expected_norm_sparse_log_normal",
-            &[
-                "norm_vals", "norm_rows", "norm_cols",
-                "lk_vals", "lk_rows", "lk_cols",
-                "mta", "rnorm", "nnz_norm", "nbinsfull", "nproc", "nb",
-            ],
-        ),
-        KID_EXPECTED_NORM_SPARSE_NORMAL => (
-            "expected_norm_sparse_normal",
-            &[
-                "norm_vals", "norm_rows", "norm_cols",
-                "lk_vals", "lk_rows", "lk_cols",
-                "mta", "rnorm", "nnz_norm", "nbinsfull", "nproc", "nb",
-            ],
-        ),
-        KID_POISSON_SATURATED_NLL => ("poisson_saturated_nll", &["nexp", "nobs"]),
-        KID_CHISQ_NLL => ("chisq_nll", &["nexp", "nobs", "varnobs"]),
-        KID_COVARIANCE_NLL => ("covariance_nll", &["nexp", "nobs", "data_cov_inv"]),
-        KID_GAUSSIAN_CONSTRAINT_NLL => ("gaussian_constraint_nll", &["x_phys", "x0", "cw"]),
-        KID_GAUSSIAN_CONSTRAINT_FULL_OFFSET => ("gaussian_constraint_full_offset", &["cw"]),
-        KID_SOLVE_QUAD_EQ => ("solve_quad_eq", &["a", "b", "c"]),
-        KID_GAMMA_FULL_BETA => ("gamma_full_beta", &["kstat", "beta0", "den"]),
-        KID_BB_PROFILE_POISSON_GAMMA_LITE => (
-            "bb_profile_poisson_gamma_lite",
-            &["n_active_safe", "n_zero_var", "nobs", "kstat", "b0", "betamask"],
-        ),
-        KID_BB_PROFILE_POISSON_NORMAL_MULT_LITE => (
-            "bb_profile_poisson_normal_mult_lite",
-            &["n_active_safe", "n_zero_var", "nobs", "kstat", "b0", "betamask"],
-        ),
-        KID_BB_PROFILE_POISSON_NORMAL_MULT_FULL => (
-            "bb_profile_poisson_normal_mult_full",
-            &["norm_profile", "nobs", "kstat", "b0", "betamask"],
-        ),
-        KID_BB_PROFILE_POISSON_NORMAL_ADD_LITE => (
-            "bb_profile_poisson_normal_add_lite",
-            &["nexp_profile", "nobs", "sbeta", "varbeta", "b0"],
-        ),
-        KID_BB_PROFILE_POISSON_NORMAL_ADD_FULL => (
-            "bb_profile_poisson_normal_add_full",
-            &["norm_profile", "nobs", "sbeta", "varbeta", "b0"],
-        ),
-        KID_BB_PROFILE_CHISQ_GAMMA_LITE => (
-            "bb_profile_chisq_gamma_lite",
-            &["n_active_safe", "n_zero_var", "nobs", "varnobs", "kstat", "b0", "betamask"],
-        ),
-        KID_BB_PROFILE_CHISQ_NORMAL_MULT_LITE => (
-            "bb_profile_chisq_normal_mult_lite",
-            &["n_active_safe", "n_zero_var", "nobs", "varnobs", "kstat", "b0", "betamask"],
-        ),
-        KID_BB_PROFILE_CHISQ_NORMAL_MULT_FULL => (
-            "bb_profile_chisq_normal_mult_full",
-            &["norm_profile", "nobs", "varnobs", "kstat", "b0", "betamask"],
-        ),
-        KID_BB_PROFILE_CHISQ_NORMAL_ADD_LITE => (
-            "bb_profile_chisq_normal_add_lite",
-            &["nexp_profile", "nobs", "varnobs", "sbeta", "varbeta", "b0"],
-        ),
-        KID_BB_PROFILE_CHISQ_NORMAL_ADD_FULL => (
-            "bb_profile_chisq_normal_add_full",
-            &["nexp_profile", "nobs", "varnobs", "sbeta", "varbeta", "b0"],
-        ),
-        KID_BB_LBETA_GAMMA_REDUCED => ("bb_lbeta_gamma_reduced", &["beta", "b0", "lb0", "kstat"]),
-        KID_BB_LBETA_NORMAL_MULT => ("bb_lbeta_normal_mult", &["beta", "b0", "kstat", "betamask"]),
-        KID_BB_LBETA_NORMAL_ADD_REDUCED => ("bb_lbeta_normal_add_reduced", &["beta", "b0"]),
-        KID_GLOBAL_IMPACTS_X0 => ("global_impacts_x0", &["cov_t_systs", "cw_s"]),
-        KID_GLOBAL_IMPACTS_DATA_STAT_REM => (
-            "global_impacts_data_stat_rem",
-            &["var_tot", "cov_t", "cw", "var_bb"],
-        ),
-        other => panic!("Unknown kernel name_id: {}", other),
+verus! {
+
+fn push_str(out: &mut Vec<u8>, s: &str) {
+    let bytes = s.as_bytes();
+    let n = bytes.len();
+    let mut i: usize = 0;
+    while i < n
+        invariant
+            0 <= i <= n,
+            n == bytes@.len(),
+        decreases n - i,
+    {
+        out.push(bytes[i]);
+        i = i + 1;
     }
 }
 
-fn reg_name(r: usize, params: &[&str]) -> String {
-    if r < params.len() {
-        params[r].to_string()
+fn push_u64(out: &mut Vec<u8>, val: u64) {
+    if val == 0 {
+        out.push(b'0');
+        return;
+    }
+    let mut digits: Vec<u8> = Vec::new();
+    let mut v: u64 = val;
+    while v > 0
+        decreases v,
+    {
+        let rem: u8 = (v % 10) as u8;
+        digits.push(b'0' + rem);
+        v = v / 10;
+    }
+    let mut idx: usize = digits.len();
+    while idx > 0
+        invariant
+            0 <= idx <= digits@.len(),
+        decreases idx,
+    {
+        idx = idx - 1;
+        out.push(digits[idx]);
+    }
+}
+
+fn push_usize(out: &mut Vec<u8>, val: usize) {
+    push_u64(out, val as u64);
+}
+
+fn push_i64(out: &mut Vec<u8>, val: i64) {
+    if val == i64::MIN {
+        push_str(out, "-9223372036854775808");
+    } else if val < 0 {
+        out.push(b'-');
+        let mag: u64 = (-val) as u64;
+        push_u64(out, mag);
     } else {
-        format!("_v{}", r)
+        push_u64(out, val as u64);
     }
 }
 
-fn emit_const(c: ConstVal) -> String {
+fn kernel_signature(name_id: usize) -> (sig: (&'static str, Vec<&'static str>))
+    requires
+        name_id < 27,
+    ensures
+        sig.1@.len() == spec_kernel_n_params(name_id),
+{
+    if name_id == KID_RABBIT_HALF_MTHETAALPHA {
+        ("rabbit_half_mthetaalpha", vec!["theta"])
+    } else if name_id == KID_EXPECTED_NORM_DENSE_LOG_NORMAL {
+        (
+            "expected_norm_dense_log_normal",
+            vec!["norm_dense", "logk_2d", "mta", "rnorm", "nb", "nproc"],
+        )
+    } else if name_id == KID_EXPECTED_NORM_DENSE_NORMAL {
+        (
+            "expected_norm_dense_normal",
+            vec!["norm_dense", "logk_2d", "mta", "rnorm", "nb", "nproc"],
+        )
+    } else if name_id == KID_EXPECTED_NORM_SPARSE_LOG_NORMAL {
+        (
+            "expected_norm_sparse_log_normal",
+            vec![
+                "norm_vals", "norm_rows", "norm_cols",
+                "lk_vals", "lk_rows", "lk_cols",
+                "mta", "rnorm", "nnz_norm", "nbinsfull", "nproc", "nb",
+            ],
+        )
+    } else if name_id == KID_EXPECTED_NORM_SPARSE_NORMAL {
+        (
+            "expected_norm_sparse_normal",
+            vec![
+                "norm_vals", "norm_rows", "norm_cols",
+                "lk_vals", "lk_rows", "lk_cols",
+                "mta", "rnorm", "nnz_norm", "nbinsfull", "nproc", "nb",
+            ],
+        )
+    } else if name_id == KID_POISSON_SATURATED_NLL {
+        ("poisson_saturated_nll", vec!["nexp", "nobs"])
+    } else if name_id == KID_CHISQ_NLL {
+        ("chisq_nll", vec!["nexp", "nobs", "varnobs"])
+    } else if name_id == KID_COVARIANCE_NLL {
+        ("covariance_nll", vec!["nexp", "nobs", "data_cov_inv"])
+    } else if name_id == KID_GAUSSIAN_CONSTRAINT_NLL {
+        ("gaussian_constraint_nll", vec!["x_phys", "x0", "cw"])
+    } else if name_id == KID_GAUSSIAN_CONSTRAINT_FULL_OFFSET {
+        ("gaussian_constraint_full_offset", vec!["cw"])
+    } else if name_id == KID_SOLVE_QUAD_EQ {
+        ("solve_quad_eq", vec!["a", "b", "c"])
+    } else if name_id == KID_GAMMA_FULL_BETA {
+        ("gamma_full_beta", vec!["kstat", "beta0", "den"])
+    } else if name_id == KID_BB_PROFILE_POISSON_GAMMA_LITE {
+        (
+            "bb_profile_poisson_gamma_lite",
+            vec!["n_active_safe", "n_zero_var", "nobs", "kstat", "b0", "betamask"],
+        )
+    } else if name_id == KID_BB_PROFILE_POISSON_NORMAL_MULT_LITE {
+        (
+            "bb_profile_poisson_normal_mult_lite",
+            vec!["n_active_safe", "n_zero_var", "nobs", "kstat", "b0", "betamask"],
+        )
+    } else if name_id == KID_BB_PROFILE_POISSON_NORMAL_MULT_FULL {
+        (
+            "bb_profile_poisson_normal_mult_full",
+            vec!["norm_profile", "nobs", "kstat", "b0", "betamask"],
+        )
+    } else if name_id == KID_BB_PROFILE_POISSON_NORMAL_ADD_LITE {
+        (
+            "bb_profile_poisson_normal_add_lite",
+            vec!["nexp_profile", "nobs", "sbeta", "varbeta", "b0"],
+        )
+    } else if name_id == KID_BB_PROFILE_POISSON_NORMAL_ADD_FULL {
+        (
+            "bb_profile_poisson_normal_add_full",
+            vec!["norm_profile", "nobs", "sbeta", "varbeta", "b0"],
+        )
+    } else if name_id == KID_BB_PROFILE_CHISQ_GAMMA_LITE {
+        (
+            "bb_profile_chisq_gamma_lite",
+            vec!["n_active_safe", "n_zero_var", "nobs", "varnobs", "kstat", "b0", "betamask"],
+        )
+    } else if name_id == KID_BB_PROFILE_CHISQ_NORMAL_MULT_LITE {
+        (
+            "bb_profile_chisq_normal_mult_lite",
+            vec!["n_active_safe", "n_zero_var", "nobs", "varnobs", "kstat", "b0", "betamask"],
+        )
+    } else if name_id == KID_BB_PROFILE_CHISQ_NORMAL_MULT_FULL {
+        (
+            "bb_profile_chisq_normal_mult_full",
+            vec!["norm_profile", "nobs", "varnobs", "kstat", "b0", "betamask"],
+        )
+    } else if name_id == KID_BB_PROFILE_CHISQ_NORMAL_ADD_LITE {
+        (
+            "bb_profile_chisq_normal_add_lite",
+            vec!["nexp_profile", "nobs", "varnobs", "sbeta", "varbeta", "b0"],
+        )
+    } else if name_id == KID_BB_PROFILE_CHISQ_NORMAL_ADD_FULL {
+        (
+            "bb_profile_chisq_normal_add_full",
+            vec!["nexp_profile", "nobs", "varnobs", "sbeta", "varbeta", "b0"],
+        )
+    } else if name_id == KID_BB_LBETA_GAMMA_REDUCED {
+        ("bb_lbeta_gamma_reduced", vec!["beta", "b0", "lb0", "kstat"])
+    } else if name_id == KID_BB_LBETA_NORMAL_MULT {
+        ("bb_lbeta_normal_mult", vec!["beta", "b0", "kstat", "betamask"])
+    } else if name_id == KID_BB_LBETA_NORMAL_ADD_REDUCED {
+        ("bb_lbeta_normal_add_reduced", vec!["beta", "b0"])
+    } else if name_id == KID_GLOBAL_IMPACTS_X0 {
+        ("global_impacts_x0", vec!["cov_t_systs", "cw_s"])
+    } else {
+        proof {
+            assert(name_id == KID_GLOBAL_IMPACTS_DATA_STAT_REM);
+        }
+        (
+            "global_impacts_data_stat_rem",
+            vec!["var_tot", "cov_t", "cw", "var_bb"],
+        )
+    }
+}
+
+fn push_reg(out: &mut Vec<u8>, r: usize, params: &Vec<&'static str>) {
+    if r < params.len() {
+        push_str(out, params[r]);
+    } else {
+        push_str(out, "_v");
+        push_usize(out, r);
+    }
+}
+
+fn emit_const(out: &mut Vec<u8>, c: ConstVal) {
     match c {
-        ConstVal::Int(n) => format!("{}.0", n),
-        ConstVal::Rat(n, d) => format!("({}.0 / {}.0)", n, d),
-        ConstVal::HalfLog2Pi => "0.9189385332046727".to_string(),
-        ConstVal::Log2Pi => "1.8378770664093453".to_string(),
-        ConstVal::MinPos1e300 => "1e-300".to_string(),
-        ConstVal::TaylorThresh1e4 => "1e-4".to_string(),
-        ConstVal::ExpClip500 => "500.0".to_string(),
-        ConstVal::NegExpClip500 => "-500.0".to_string(),
+        ConstVal::Int(n) => {
+            push_i64(out, n);
+            push_str(out, ".0");
+        },
+        ConstVal::Rat(n, d) => {
+            push_str(out, "(");
+            push_i64(out, n);
+            push_str(out, ".0 / ");
+            push_i64(out, d);
+            push_str(out, ".0)");
+        },
+        ConstVal::HalfLog2Pi => push_str(out, "0.9189385332046727"),
+        ConstVal::Log2Pi => push_str(out, "1.8378770664093453"),
+        ConstVal::MinPos1e300 => push_str(out, "1e-300"),
+        ConstVal::TaylorThresh1e4 => push_str(out, "1e-4"),
+        ConstVal::ExpClip500 => push_str(out, "500.0"),
+        ConstVal::NegExpClip500 => push_str(out, "-500.0"),
     }
 }
 
-fn emit_expr(e: Expr, p: &[&str]) -> String {
-    let r = |idx: usize| reg_name(idx, p);
+fn emit_binop(out: &mut Vec<u8>, a: usize, op: &str, b: usize, p: &Vec<&'static str>) {
+    push_str(out, "(");
+    push_reg(out, a, p);
+    push_str(out, op);
+    push_reg(out, b, p);
+    push_str(out, ")");
+}
+
+fn emit_call1(out: &mut Vec<u8>, head: &str, a: usize, tail: &str, p: &Vec<&'static str>) {
+    push_str(out, head);
+    push_reg(out, a, p);
+    push_str(out, tail);
+}
+
+fn emit_call2(out: &mut Vec<u8>, head: &str, a: usize, mid: &str, b: usize, tail: &str, p: &Vec<&'static str>) {
+    push_str(out, head);
+    push_reg(out, a, p);
+    push_str(out, mid);
+    push_reg(out, b, p);
+    push_str(out, tail);
+}
+
+fn emit_call3(
+    out: &mut Vec<u8>,
+    head: &str,
+    a: usize,
+    m1: &str,
+    b: usize,
+    m2: &str,
+    c: usize,
+    tail: &str,
+    p: &Vec<&'static str>,
+) {
+    push_str(out, head);
+    push_reg(out, a, p);
+    push_str(out, m1);
+    push_reg(out, b, p);
+    push_str(out, m2);
+    push_reg(out, c, p);
+    push_str(out, tail);
+}
+
+fn emit_expr(out: &mut Vec<u8>, e: Expr, p: &Vec<&'static str>)
+    requires
+        spec_ad_safe_expr(e),
+{
     match e {
-        Expr::Const(c) => emit_const(c),
-        Expr::Var(a) => r(a),
-        Expr::Neg(a) => format!("(-{})", r(a)),
-        Expr::Abs(a) => format!("jnp.abs({})", r(a)),
-        Expr::Square(a) => format!("jnp.square({})", r(a)),
-        Expr::Exp(_) => panic!("Unclipped Exp forbidden by Verus AD-safety spec"),
-        Expr::ClippedExp(a) => format!("jnp.exp(jnp.clip({}, -500.0, 500.0))", r(a)),
-        Expr::DoubleWhereSqrt(a) => format!(
-            "jnp.where({a} > 0.0, jnp.sqrt(jnp.where({a} > 0.0, {a}, 1.0)), 0.0)",
-            a = r(a)
-        ),
-        Expr::SafeLog(a, g) => format!("jnp.log(jnp.where({}, {}, 1.0))", r(g), r(a)),
-        Expr::SafeLog1p(a, g) => format!("jnp.log1p(jnp.where({}, {}, 0.0))", r(g), r(a)),
-        Expr::PosLog(a) => format!("jnp.log({})", r(a)),
-        Expr::ZerosLike(a) => format!("jnp.zeros_like({})", r(a)),
-        Expr::OnesLike(a) => format!("jnp.ones_like({})", r(a)),
-        Expr::Not(a) => format!("(~{})", r(a)),
-        Expr::Add(a, b) => format!("({} + {})", r(a), r(b)),
-        Expr::Sub(a, b) => format!("({} - {})", r(a), r(b)),
-        Expr::Mul(a, b) => format!("({} * {})", r(a), r(b)),
-        Expr::Div(a, b) => format!("({} / {})", r(a), r(b)),
-        Expr::SafeDiv(a, b, g) => format!("({} / jnp.where({}, {}, 1.0))", r(a), r(g), r(b)),
-        Expr::Max(a, b) => format!("jnp.maximum({}, {})", r(a), r(b)),
-        Expr::Min(a, b) => format!("jnp.minimum({}, {})", r(a), r(b)),
-        Expr::Gt(a, b) => format!("({} > {})", r(a), r(b)),
-        Expr::Ge(a, b) => format!("({} >= {})", r(a), r(b)),
-        Expr::Lt(a, b) => format!("({} < {})", r(a), r(b)),
-        Expr::Le(a, b) => format!("({} <= {})", r(a), r(b)),
-        Expr::Eq(a, b) => format!("({} == {})", r(a), r(b)),
-        Expr::Ne(a, b) => format!("({} != {})", r(a), r(b)),
-        Expr::And(a, b) => format!("({} & {})", r(a), r(b)),
-        Expr::Or(a, b) => format!("({} | {})", r(a), r(b)),
-        Expr::Where(c, t, f) => format!("jnp.where({}, {}, {})", r(c), r(t), r(f)),
-        Expr::Clip(x, lo, hi) => format!("jnp.clip({}, {}, {})", r(x), r(lo), r(hi)),
-        Expr::MatMul(a, b) => format!("jnp.matmul({}, {})", r(a), r(b)),
-        Expr::EinsumQuad(v, m) => format!("jnp.einsum(\"i,ij,j->\", {}, {}, {})", r(v), r(m), r(v)),
-        Expr::SumAll(a) => format!("jnp.sum({})", r(a)),
-        Expr::SumLast(a) => format!("jnp.sum({}, axis=-1)", r(a)),
-        Expr::Concat0(a, b) => format!("jnp.concatenate([{}, {}], axis=0)", r(a), r(b)),
-        Expr::ExpandLast(a) => format!("{}[..., None]", r(a)),
-        Expr::Reshape2D(x, nb, np) => format!("{}.reshape((int({}), int({})))", r(x), r(nb), r(np)),
-        Expr::SliceHead(x, nb) => format!("{}[:int({})]", r(x), r(nb)),
-        Expr::Gather1D(v, idx) => format!("{}[{}]", r(v), r(idx)),
+        Expr::Const(c) => emit_const(out, c),
+        Expr::Var(a) => push_reg(out, a, p),
+        Expr::Neg(a) => emit_call1(out, "(-", a, ")", p),
+        Expr::Abs(a) => emit_call1(out, "jnp.abs(", a, ")", p),
+        Expr::Square(a) => emit_call1(out, "jnp.square(", a, ")", p),
+        Expr::Exp(_) => {
+            proof { assert(false); }
+        },
+        Expr::ClippedExp(a) => emit_call1(out, "jnp.exp(jnp.clip(", a, ", -500.0, 500.0))", p),
+        Expr::DoubleWhereSqrt(a) => {
+            push_str(out, "jnp.where(");
+            push_reg(out, a, p);
+            push_str(out, " > 0.0, jnp.sqrt(jnp.where(");
+            push_reg(out, a, p);
+            push_str(out, " > 0.0, ");
+            push_reg(out, a, p);
+            push_str(out, ", 1.0)), 0.0)");
+        },
+        Expr::SafeLog(a, g) => emit_call2(out, "jnp.log(jnp.where(", g, ", ", a, ", 1.0))", p),
+        Expr::SafeLog1p(a, g) => emit_call2(out, "jnp.log1p(jnp.where(", g, ", ", a, ", 0.0))", p),
+        Expr::PosLog(a) => emit_call1(out, "jnp.log(", a, ")", p),
+        Expr::ZerosLike(a) => emit_call1(out, "jnp.zeros_like(", a, ")", p),
+        Expr::OnesLike(a) => emit_call1(out, "jnp.ones_like(", a, ")", p),
+        Expr::Not(a) => emit_call1(out, "(~", a, ")", p),
+        Expr::Add(a, b) => emit_binop(out, a, " + ", b, p),
+        Expr::Sub(a, b) => emit_binop(out, a, " - ", b, p),
+        Expr::Mul(a, b) => emit_binop(out, a, " * ", b, p),
+        Expr::Div(a, b) => emit_binop(out, a, " / ", b, p),
+        Expr::SafeDiv(a, b, g) => emit_call3(out, "(", a, " / jnp.where(", g, ", ", b, ", 1.0))", p),
+        Expr::Max(a, b) => emit_call2(out, "jnp.maximum(", a, ", ", b, ")", p),
+        Expr::Min(a, b) => emit_call2(out, "jnp.minimum(", a, ", ", b, ")", p),
+        Expr::Gt(a, b) => emit_binop(out, a, " > ", b, p),
+        Expr::Ge(a, b) => emit_binop(out, a, " >= ", b, p),
+        Expr::Lt(a, b) => emit_binop(out, a, " < ", b, p),
+        Expr::Le(a, b) => emit_binop(out, a, " <= ", b, p),
+        Expr::Eq(a, b) => emit_binop(out, a, " == ", b, p),
+        Expr::Ne(a, b) => emit_binop(out, a, " != ", b, p),
+        Expr::And(a, b) => emit_binop(out, a, " & ", b, p),
+        Expr::Or(a, b) => emit_binop(out, a, " | ", b, p),
+        Expr::Where(c, t, f) => emit_call3(out, "jnp.where(", c, ", ", t, ", ", f, ")", p),
+        Expr::Clip(x, lo, hi) => emit_call3(out, "jnp.clip(", x, ", ", lo, ", ", hi, ")", p),
+        Expr::MatMul(a, b) => emit_call2(out, "jnp.matmul(", a, ", ", b, ")", p),
+        Expr::EinsumQuad(v, m) => {
+            push_str(out, "jnp.einsum(\"i,ij,j->\", ");
+            push_reg(out, v, p);
+            push_str(out, ", ");
+            push_reg(out, m, p);
+            push_str(out, ", ");
+            push_reg(out, v, p);
+            push_str(out, ")");
+        },
+        Expr::SumAll(a) => emit_call1(out, "jnp.sum(", a, ")", p),
+        Expr::SumLast(a) => emit_call1(out, "jnp.sum(", a, ", axis=-1)", p),
+        Expr::Concat0(a, b) => emit_call2(out, "jnp.concatenate([", a, ", ", b, "], axis=0)", p),
+        Expr::ExpandLast(a) => emit_call1(out, "", a, "[..., None]", p),
+        Expr::Reshape2D(x, nb, np) => emit_call3(out, "", x, ".reshape((int(", nb, "), int(", np, ")))", p),
+        Expr::SliceHead(x, nb) => emit_call2(out, "", x, "[:int(", nb, ")]", p),
+        Expr::Gather1D(v, idx) => emit_call2(out, "", v, "[", idx, "]", p),
         Expr::ScatterAdd1D(len_r, idx, vals) => {
-            format!(
-                "jnp.zeros((int({}),), dtype=jnp.float64).at[{}].add({})",
-                r(len_r), r(idx), r(vals)
-            )
+            emit_call3(out, "jnp.zeros((int(", len_r, "),), dtype=jnp.float64).at[", idx, "].add(", vals, ")", p)
         },
         Expr::ScatterAdd2D(rows, cols, ri, ci, vals) => {
-            format!(
-                "jnp.zeros((int({}), int({})), dtype=jnp.float64).at[{}, {}].add({})",
-                r(rows), r(cols), r(ri), r(ci), r(vals)
-            )
+            push_str(out, "jnp.zeros((int(");
+            push_reg(out, rows, p);
+            push_str(out, "), int(");
+            push_reg(out, cols, p);
+            push_str(out, ")), dtype=jnp.float64).at[");
+            push_reg(out, ri, p);
+            push_str(out, ", ");
+            push_reg(out, ci, p);
+            push_str(out, "].add(");
+            push_reg(out, vals, p);
+            push_str(out, ")");
         },
     }
 }
 
-pub fn emit_module(kernels: &[Kernel]) -> String {
-    let mut out = String::new();
-    out.push_str("\"\"\"AUTO-GENERATED FROM VERUS-VERIFIED IR — DO NOT EDIT BY HAND.\n\n");
-    out.push_str("Generated deterministically by `verus_jax` (`emit_rabbit_jax`).\n");
-    out.push_str("All 27 core Rabbit statistical, morphing, Barlow-Beeston, constraint,\n");
-    out.push_str("and impact kernels below are verified in Verus (well-scoped SSA,\n");
-    out.push_str("static rank soundness, AD/NaN-safety guards, C^2 hinge, Baker-Cousins\n");
-    out.push_str("Taylor non-negativity, and Barlow-Beeston KKT/Asimov theorems) and\n");
-    out.push_str("pretty-printed 1-to-1 to FP64 JAX primitives.\n");
-    out.push_str("\"\"\"\n\n");
-    out.push_str("from __future__ import annotations\n\n");
-    out.push_str("import jax\n\n");
-    out.push_str("jax.config.update(\"jax_enable_x64\", True)\n\n");
-    out.push_str("import jax.numpy as jnp\n\n");
+/// Verified panic-free JAX module emitter for all Verus-verified kernels.
+pub fn emit_module(kernels: &Vec<Kernel>) -> (out: Vec<u8>)
+    requires
+        forall|i: int| 0 <= i < kernels@.len() ==> {
+            let k = #[trigger] kernels@[i];
+            spec_well_scoped_kernel(k)
+                && spec_ad_safe_kernel(k)
+                && k.name_id < 27
+                && k.n_params == spec_kernel_n_params(k.name_id)
+        },
+{
+    let mut out: Vec<u8> = Vec::new();
+    push_str(&mut out, "\"\"\"AUTO-GENERATED FROM VERUS-VERIFIED IR — DO NOT EDIT BY HAND.\n\n");
+    push_str(&mut out, "Generated deterministically by `verus_jax` (`emit_rabbit_jax`).\n");
+    push_str(&mut out, "All 27 core Rabbit statistical, morphing, Barlow-Beeston, constraint,\n");
+    push_str(&mut out, "and impact kernels below are verified in Verus (well-scoped SSA,\n");
+    push_str(&mut out, "static rank soundness, AD/NaN-safety guards, C^2 hinge, Baker-Cousins\n");
+    push_str(&mut out, "Taylor non-negativity, and Barlow-Beeston KKT/Asimov theorems) and\n");
+    push_str(&mut out, "pretty-printed 1-to-1 to FP64 JAX primitives.\n");
+    push_str(&mut out, "\"\"\"\n\n");
+    push_str(&mut out, "from __future__ import annotations\n\n");
+    push_str(&mut out, "import jax\n\n");
+    push_str(&mut out, "jax.config.update(\"jax_enable_x64\", True)\n\n");
+    push_str(&mut out, "import jax.numpy as jnp\n\n");
 
     let mut names: Vec<&'static str> = Vec::new();
-    for k in kernels {
+    let nk = kernels.len();
+    let mut ki: usize = 0;
+    while ki < nk
+        invariant
+            0 <= ki <= nk,
+            nk == kernels@.len(),
+            forall|i: int| 0 <= i < kernels@.len() ==> {
+                let k = #[trigger] kernels@[i];
+                spec_well_scoped_kernel(k)
+                    && spec_ad_safe_kernel(k)
+                    && k.name_id < 27
+                    && k.n_params == spec_kernel_n_params(k.name_id)
+            },
+        decreases nk - ki,
+    {
+        let k = &kernels[ki];
         let (name, params) = kernel_signature(k.name_id);
-        assert_eq!(
-            params.len(),
-            k.n_params,
-            "Parameter count mismatch for verified kernel {}",
-            name
-        );
         names.push(name);
-        out.push_str(&format!("def {}({}):\n", name, params.join(", ")));
-        for st in &k.stmts {
-            let lhs = reg_name(st.dst, params);
-            let rhs = emit_expr(st.rhs, params);
-            out.push_str(&format!("    {} = {}\n", lhs, rhs));
+        push_str(&mut out, "def ");
+        push_str(&mut out, name);
+        push_str(&mut out, "(");
+        let np = params.len();
+        let mut pi: usize = 0;
+        while pi < np
+            invariant
+                0 <= pi <= np,
+                np == params@.len(),
+            decreases np - pi,
+        {
+            if pi > 0 {
+                push_str(&mut out, ", ");
+            }
+            push_str(&mut out, params[pi]);
+            pi = pi + 1;
         }
-        out.push_str(&format!("    return {}\n\n\n", reg_name(k.ret_reg, params)));
+        push_str(&mut out, "):\n");
+
+        let ns = k.stmts.len();
+        let mut si: usize = 0;
+        while si < ns
+            invariant
+                0 <= si <= ns,
+                ns == k.stmts@.len(),
+                spec_ad_safe_kernel(*k),
+            decreases ns - si,
+        {
+            let st = k.stmts[si];
+            push_str(&mut out, "    ");
+            push_reg(&mut out, st.dst, &params);
+            push_str(&mut out, " = ");
+            emit_expr(&mut out, st.rhs, &params);
+            push_str(&mut out, "\n");
+            si = si + 1;
+        }
+        push_str(&mut out, "    return ");
+        push_reg(&mut out, k.ret_reg, &params);
+        push_str(&mut out, "\n\n\n");
+        ki = ki + 1;
     }
 
-    out.push_str("__all__ = [\n");
-    for nm in names {
-        out.push_str(&format!("    \"{}\",\n", nm));
+    push_str(&mut out, "__all__ = [\n");
+    let nn = names.len();
+    let mut ni: usize = 0;
+    while ni < nn
+        invariant
+            0 <= ni <= nn,
+            nn == names@.len(),
+        decreases nn - ni,
+    {
+        push_str(&mut out, "    \"");
+        push_str(&mut out, names[ni]);
+        push_str(&mut out, "\",\n");
+        ni = ni + 1;
     }
-    out.push_str("]\n");
+    push_str(&mut out, "]\n");
     out
 }
 
-pub fn emit_dispatch_module() -> String {
-    r#""""AUTO-GENERATED FROM VERUS-VERIFIED DISPATCH & VRAM BUDGET PROOFS — DO NOT EDIT BY HAND.
+/// Verified deterministic emitter for `_verified_dispatch.py`.
+pub fn emit_dispatch_module() -> (out: Vec<u8>) {
+    let mut out: Vec<u8> = Vec::new();
+    push_str(&mut out, r#""""AUTO-GENERATED FROM VERUS-VERIFIED DISPATCH & VRAM BUDGET PROOFS — DO NOT EDIT BY HAND.
 
 Generated deterministically by `verus_jax` (`emit_rabbit_jax --out-dispatch`).
 1-to-1 mirror of Verus-verified modules:
@@ -547,5 +776,8 @@ __all__ = [
     "choose_global_impacts_chunk_size",
     "choose_global_impacts_chunk_size_safe",
 ]
-"#.to_string()
+"#);
+    out
 }
+
+} // verus!

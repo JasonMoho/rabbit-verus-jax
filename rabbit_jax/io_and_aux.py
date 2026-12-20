@@ -38,6 +38,8 @@ import jax.numpy as jnp
 import numpy as np
 from scipy import sparse as sp_sparse
 
+from . import _verus_native as _vn
+
 try:
     import hdf5plugin  # type: ignore[import-not-found]
 
@@ -1444,6 +1446,27 @@ class JaxFitInputData:
                 self.mcstat_folded_syst_idx = None
 
             self._finalize_channel_offsets()
+            has_dense_lk = (not self.sparse) and (self.nsyst > 0) and (self.logk is not None)
+            layout_err = _vn.validate_hdf5_layout(
+                nbins=self.nbins,
+                nbinsfull=self.nbinsfull,
+                nproc=self.nproc,
+                nsyst=self.nsyst,
+                nsystnoconstraint=self.nsystnoconstraint,
+                nsignals=self.nsignals,
+                logk_dim0=int(self.logk.shape[0]) if has_dense_lk else 0,
+                logk_dim1=int(self.logk.shape[1]) if has_dense_lk else 0,
+                has_logk=has_dense_lk,
+                has_folds=self.norm_folds is not None,
+                k_folds=int(self.mcstat_fold_k or 0),
+                fold_nbins=int(self.norm_folds.shape[1]) if self.norm_folds is not None else 0,
+            )
+            if layout_err != 0:
+                raise ValueError(f"Invalid Rabbit HDF5 layout (Verus layout code {layout_err})")
+            if self.nsyst > 0 and self.systgroupidxs is not None and len(self.systgroupidxs):
+                flat_g = np.concatenate([np.asarray(g, dtype=np.int64).ravel() for g in self.systgroupidxs if len(g)]) if any(len(g) for g in self.systgroupidxs) else np.zeros((0,), dtype=np.int64)
+                if flat_g.size and not _vn.validate_index_bounds(flat_g, self.nsyst):
+                    raise ValueError("Invalid systgroupidxs: systematic index out of bounds")
             self.axis_procs = SimpleAxis.str_category(self.procs, name="processes")
 
             self.external_terms = read_external_terms_from_h5(f.get("external_terms"))
