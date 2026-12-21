@@ -1,10 +1,10 @@
 [← Back to Verification Summary](README.md)
 
-# Maintainer Internals: `Rabbit (Profile Likelihood Fits)`
+# Maintainer Internals: `Rabbit (Profile-Likelihood Fitter)`
 
 > Internal Rust modules, proof libraries, C-ABI shims, and unverified Python/C++ glue.
 
-- **[Unverified Glue Files (`unverified_glue.md`)](unverified_glue.md)** — 6,097 core + 14,346 wrapper lines outside Rust proofs
+- **[Unverified Glue Files (`unverified_glue.md`)](unverified_glue.md)** — 6,097 core + 14,380 wrapper lines outside Rust proofs
 
 ## Internal Rust & Proof Modules
 

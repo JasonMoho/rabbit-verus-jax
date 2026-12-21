@@ -51,7 +51,7 @@ pub fn choose_chunk_within_budget(
 ### `choose_fold_chunk_size`
 Verified chunk size for host/GPU fold-template processing (`opt_out` & `share_noisy`).
 
-- **Guarantee:** Proved spec · **Source:** `verus/src/vram_budget.rs:L90` · **Called from:** `rabbit_jax/_verified_dispatch.py`
+- **Guarantee:** Proved spec · **Source:** `verus/src/vram_budget.rs:L90` · **Called from:** `rabbit_jax/__init__.py`, `rabbit_jax/_verified_dispatch.py`
 - **Tested by:** `tests/fuzz_rabbit_adversarial.py::test_fuzz_verus_vram_budget_calculators`, tests/fuzz_rabbit_adversarial.py::test_fuzz_verus_vram_budget_calculators *(via `choose_fold_chunk_size_safe`)*, tests/test_gpu_sparse_opt.py::test_verus_sparse_partition_and_cholesky_dispatch *(via `should_use_hybrid_logk`)*
 
 <details><summary>View Rust/Verus specification</summary>
@@ -81,7 +81,7 @@ pub fn choose_fold_chunk_size(
 ### `choose_fold_chunk_size_safe`
 Safe total wrapper for fold chunking (degrades to 1 if budget < bytes_per_bin).
 
-- **Guarantee:** Proved spec · **Source:** `verus/src/vram_budget.rs:L113` · **Called from:** `rabbit_jax/_verified_dispatch.py`, `rabbit_jax/fitter.py`
+- **Guarantee:** Proved spec · **Source:** `verus/src/vram_budget.rs:L113` · **Called from:** `rabbit_jax/__init__.py`, `rabbit_jax/_verified_dispatch.py`, `rabbit_jax/fitter.py`
 - **Tested by:** `tests/fuzz_rabbit_adversarial.py::test_fuzz_verus_vram_budget_calculators`, tests/test_gpu_sparse_opt.py::test_verus_sparse_partition_and_cholesky_dispatch *(via `should_use_hybrid_logk`)*
 
 <details><summary>View Rust/Verus specification</summary>
@@ -109,7 +109,7 @@ pub fn choose_fold_chunk_size_safe(
 ### `choose_hessian_batch_size`
 Verified HVP Hessian batch size bounded strictly by GPU VRAM working-set budget.
 
-- **Guarantee:** Proved spec · **Source:** `verus/src/vram_budget.rs:L138` · **Called from:** `rabbit_jax/_verified_dispatch.py`
+- **Guarantee:** Proved spec · **Source:** `verus/src/vram_budget.rs:L138` · **Called from:** `rabbit_jax/__init__.py`, `rabbit_jax/_verified_dispatch.py`
 - **Tested by:** `tests/fuzz_rabbit_adversarial.py::test_fuzz_verus_vram_budget_calculators`, tests/fuzz_rabbit_adversarial.py::test_fuzz_verus_vram_budget_calculators *(via `choose_hessian_batch_size_safe`)*, tests/test_gpu_sparse_opt.py::test_verus_sparse_partition_and_cholesky_dispatch *(via `should_use_hybrid_logk`)*
 
 <details><summary>View Rust/Verus specification</summary>
@@ -139,7 +139,7 @@ pub fn choose_hessian_batch_size(
 ### `choose_hessian_batch_size_safe`
 Safe total wrapper when budget may fall below one direction (degrades to batch=1).
 
-- **Guarantee:** Proved spec · **Source:** `verus/src/vram_budget.rs:L161` · **Called from:** `rabbit_jax/_verified_dispatch.py`, `rabbit_jax/fitter.py`
+- **Guarantee:** Proved spec · **Source:** `verus/src/vram_budget.rs:L161` · **Called from:** `rabbit_jax/__init__.py`, `rabbit_jax/_verified_dispatch.py`, `rabbit_jax/fitter.py`
 - **Tested by:** `tests/fuzz_rabbit_adversarial.py::test_fuzz_verus_vram_budget_calculators`, tests/test_gpu_sparse_opt.py::test_verus_sparse_partition_and_cholesky_dispatch *(via `should_use_hybrid_logk`)*
 
 <details><summary>View Rust/Verus specification</summary>
@@ -167,7 +167,7 @@ pub fn choose_hessian_batch_size_safe(
 ### `choose_global_impacts_chunk_size`
 Verified chunk size for JVP global-impacts target batching (`O(n_beta)` per target).
 
-- **Guarantee:** Proved spec · **Source:** `verus/src/vram_budget.rs:L186` · **Called from:** `rabbit_jax/_verified_dispatch.py`
+- **Guarantee:** Proved spec · **Source:** `verus/src/vram_budget.rs:L186` · **Called from:** `rabbit_jax/__init__.py`, `rabbit_jax/_verified_dispatch.py`
 - **Tested by:** `tests/fuzz_rabbit_adversarial.py::test_fuzz_verus_vram_budget_calculators`, tests/fuzz_rabbit_adversarial.py::test_fuzz_verus_vram_budget_calculators *(via `choose_global_impacts_chunk_size_safe`)*, tests/test_gpu_sparse_opt.py::test_verus_sparse_partition_and_cholesky_dispatch *(via `should_use_hybrid_logk`)*, tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback *(via `global_impacts_parms -> choose_global_impacts_chunk_size_safe`)*
 
 <details><summary>View Rust/Verus specification</summary>
@@ -197,7 +197,7 @@ pub fn choose_global_impacts_chunk_size(
 ### `choose_global_impacts_chunk_size_safe`
 Safe total wrapper for global-impacts target batching (degrades to 1 if budget < bytes_per_target).
 
-- **Guarantee:** Proved spec · **Source:** `verus/src/vram_budget.rs:L209` · **Called from:** `rabbit_jax/_verified_dispatch.py`, `rabbit_jax/fitter.py`
+- **Guarantee:** Proved spec · **Source:** `verus/src/vram_budget.rs:L209` · **Called from:** `rabbit_jax/__init__.py`, `rabbit_jax/_verified_dispatch.py`, `rabbit_jax/fitter.py`
 - **Tested by:** `tests/fuzz_rabbit_adversarial.py::test_fuzz_verus_vram_budget_calculators`, tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback *(via `global_impacts_parms`)*, tests/test_gpu_sparse_opt.py::test_verus_sparse_partition_and_cholesky_dispatch *(via `should_use_hybrid_logk`)*
 
 <details><summary>View Rust/Verus specification</summary>

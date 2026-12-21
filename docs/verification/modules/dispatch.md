@@ -16,7 +16,7 @@
 ### `build_fit_dispatch_plan`
 Verified fit dispatch planner enforcing zero silent fallbacks across all CLI combinations.
 
-- **Guarantee:** Proved spec · **Source:** `verus/src/dispatch.rs:L136` · **Called from:** `bin/rabbit_fit.py`, `rabbit_jax/_verified_dispatch.py`, `rabbit_jax/fitter.py`
+- **Guarantee:** Proved spec · **Source:** `verus/src/dispatch.rs:L136` · **Called from:** `bin/rabbit_fit.py`, `rabbit_jax/__init__.py`, `rabbit_jax/_verified_dispatch.py`
 - **Tested by:** `tests/fuzz_rabbit_adversarial.py::test_exhaustive_verus_dispatch_state_machine`, tests/test_gpu_sparse_opt.py::test_verus_sparse_partition_and_cholesky_dispatch *(via `should_use_hybrid_logk`)*
 
 <details><summary>View Rust/Verus specification</summary>

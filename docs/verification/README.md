@@ -1,4 +1,4 @@
-# Verification Summary: `Rabbit (Profile Likelihood Fits)`
+# Verification Summary: `Rabbit (Profile-Likelihood Fitter)`
 
 > Generated automatically from source code (`verus-audit docs`). Nothing here is hand-maintained.
 > **Measured parity vs. original:** 18k-bin CMS W-mass fit delta m_W = 1.4e-5 MeV vs TensorFlow 2 (8.5 vs 30.8+ GiB VRAM) (commit `6da9753`)
@@ -14,7 +14,7 @@
 | Generated Python/JAX formulas match verified code | **PROVED** | Verified code generator + byte-for-byte build check (see `verus-audit equations`) |
 | Sparse/dense layout equivalence | **PROVED** | 38 machine-checked helper proofs verified with 0 errors |
 | Floating-point rounding & GPU compilers | **TESTED ONLY** | Not proved by Verus; checked by differential tests against the original code |
-| Python, C++, and CLI glue | **TESTED ONLY** | 6,097 core + 14,346 wrapper lines outside Rust proofs; checked by unit & analysis tests |
+| Python, C++, and CLI glue | **TESTED ONLY** | 6,097 core + 14,380 wrapper lines outside Rust proofs; checked by unit & analysis tests |
 
 **Summary:** `4,985 / 5,218` Rust lines verified (95.5%) · `1,302` specification lines (**75.0%** proof/implementation code hidden).
 
@@ -40,4 +40,4 @@
 ## Maintainer Reference
 
 - **[Maintainer Internals & Proof Modules](internals.md)** — 7 internal Rust/proof file(s) & build details
-- **[Unverified Glue Files (Python / C++)](unverified_glue.md)** — 6,097 core + 14,346 wrapper lines outside Rust proofs
+- **[Unverified Glue Files (Python / C++)](unverified_glue.md)** — 6,097 core + 14,380 wrapper lines outside Rust proofs
