@@ -922,7 +922,7 @@ def _find_verified_kernels_and_check(root: Path) -> Tuple[Optional[Path], str]:
         return None, ""
     kpy = kfiles[0]
     emitter_status = "not checked locally (build the Verus emitter to run `--check`)"
-    for cand in root.rglob("emit_*"):
+    for cand in sorted(root.rglob("emit_*")):
         if cand.is_file() and os.access(cand, os.X_OK) and "build" in cand.parts:
             chk = subprocess.run([str(cand), "--check", str(kpy)], capture_output=True, text=True, check=False)
             if chk.returncode == 0:
@@ -1980,7 +1980,7 @@ def _detect_external_entry_points(root: Path, all_fns: Sequence[FnDecl]) -> Dict
     if elig:
         sym_re = re.compile(r"\b(" + "|".join(re.escape(s) for s in elig) + r")\b")
         for dirpath, dirnames, filenames in os.walk(root):
-            dirnames[:] = [d for d in dirnames if d not in ("target", ".git", "__pycache__", "build", ".pytest_cache")]
+            dirnames[:] = sorted(d for d in dirnames if d not in ("target", ".git", "__pycache__", "build", ".pytest_cache"))
             for fn in sorted(filenames):
                 if not fn.endswith((".py", ".cpp", ".cc", ".hpp", ".h")):
                     continue
@@ -2025,7 +2025,7 @@ def _discover_test_witnesses(
         elig_rs = sorted(rust_names, key=len, reverse=True)
         rs_re = re.compile(r"\b(" + "|".join(re.escape(s) for s in elig_rs) + r")\b")
         for dirpath, dirnames, filenames in os.walk(root):
-            dirnames[:] = [d for d in dirnames if d not in ("target", ".git", "__pycache__", "build", ".pytest_cache")]
+            dirnames[:] = sorted(d for d in dirnames if d not in ("target", ".git", "__pycache__", "build", ".pytest_cache"))
             for fn in sorted(filenames):
                 if not fn.endswith(".py") or fn.startswith("test_"):
                     continue
@@ -2052,7 +2052,7 @@ def _discover_test_witnesses(
         elig_all = sorted(all_searchable, key=len, reverse=True)
         sym_re = re.compile(r"\b(" + "|".join(re.escape(s) for s in elig_all) + r")\b")
         for dirpath, dirnames, filenames in os.walk(root):
-            dirnames[:] = [d for d in dirnames if d not in ("target", ".git", "__pycache__", "build", ".pytest_cache")]
+            dirnames[:] = sorted(d for d in dirnames if d not in ("target", ".git", "__pycache__", "build", ".pytest_cache"))
             for fn in sorted(filenames):
                 fp = Path(dirpath) / fn
                 rel = fp.relative_to(root).as_posix()

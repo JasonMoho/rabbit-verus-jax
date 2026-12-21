@@ -30,7 +30,8 @@ jobs:
           python -m venv /tmp/wheel_venv
           /tmp/wheel_venv/bin/pip install --upgrade pip
           /tmp/wheel_venv/bin/pip install dist_wheels/*.whl
-          /tmp/wheel_venv/bin/python -c "import rabbit_jax, rabbit, jax; assert jax.config.jax_enable_x64; assert hasattr(rabbit_jax, 'CovMode'); print('WHEEL_SMOKE_OK', rabbit_jax.__file__)"
+          cd /tmp
+          /tmp/wheel_venv/bin/python -c "import rabbit_jax, rabbit, jax; assert 'site-packages' in rabbit_jax.__file__; assert jax.config.jax_enable_x64; assert hasattr(rabbit_jax, 'CovMode'); print('WHEEL_SMOKE_OK', rabbit_jax.__file__)"
       - name: Upload wheel artifact
         uses: actions/upload-artifact@v4
         with:
