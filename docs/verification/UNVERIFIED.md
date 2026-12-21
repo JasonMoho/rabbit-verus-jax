@@ -5,62 +5,58 @@
 > Files outside Rust/Verus proofs. Checked by unit tests, differential parity tests, and downstream physics jobs.
 
 <details>
-<summary><strong>Core glue (C++ bridges, binary caches, runtime solvers)</strong> — 5 files (6,097 lines)</summary>
+<summary><strong>Core glue (C++ bridges, binary caches, runtime solvers)</strong> — 5 files</summary>
 
-| File | Lines |
-| :--- | :---: |
-| `rabbit_jax/fitter.py` | 4,131 |
-| `rabbit_jax/constraints.py` | 1,712 |
-| `rabbit_jax/_verus_native.py` | 230 |
-| `rabbit/constraints/constraints.py` | 17 |
-| `rabbit/fitter.py` | 7 |
+- `rabbit/constraints/constraints.py`
+- `rabbit/fitter.py`
+- `rabbit_jax/_verus_native.py`
+- `rabbit_jax/constraints.py`
+- `rabbit_jax/fitter.py`
 
 </details>
 
 <details>
-<summary><strong>Wrappers & CLI (Python scripts, plotting, entrypoints)</strong> — 40 files (14,518 lines)</summary>
+<summary><strong>Wrappers & CLI (Python scripts, plotting, entrypoints)</strong> — 40 files</summary>
 
-| File | Lines |
-| :--- | :---: |
-| `tools/verus_audit.py` | 3,203 |
-| `rabbit_jax/param_models.py` | 2,377 |
-| `rabbit_jax/io_and_aux.py` | 2,260 |
-| `rabbit_jax/mcstat.py` | 1,307 |
-| `rabbit_jax/diagnostics.py` | 1,002 |
-| `rabbit_jax/bbstat.py` | 970 |
-| `bin/rabbit_fit.py` | 642 |
-| `rabbit/io_tools.py` | 479 |
-| `rabbit_jax/_verified_kernels.py` | 468 |
-| `rabbit/parsing.py` | 277 |
-| `rabbit_jax/_verified_dispatch.py` | 271 |
-| `tools/ir_ad_fuzzer.py` | 271 |
-| `rabbit_jax/hybrid_logk.py` | 259 |
-| `rabbit_jax/__init__.py` | 250 |
-| `bin/rabbit_text2hdf5.py` | 70 |
-| `rabbit/param_models/__init__.py` | 48 |
-| `rabbit/constraints/helpers.py` | 45 |
-| `rabbit/param_models/param_model.py` | 45 |
-| `rabbit/datacard_converter.py` | 35 |
-| `rabbit/debugdata.py` | 22 |
-| `rabbit/constraints/postfit.py` | 19 |
-| `rabbit/__init__.py` | 17 |
-| `rabbit/auxiliary.py` | 17 |
-| `rabbit/bbstat/bbstat.py` | 17 |
-| `rabbit/constraints/warm_start.py` | 17 |
-| `rabbit/bbstat/__init__.py` | 15 |
-| `rabbit/chi2.py` | 15 |
-| `rabbit/mappings/mapping.py` | 15 |
-| `rabbit/regularization/regularizer.py` | 14 |
-| `rabbit/asymptotic_limits.py` | 13 |
-| `rabbit/constraints/__init__.py` | 11 |
-| `rabbit/blinding.py` | 9 |
-| `rabbit/common.py` | 5 |
-| `rabbit/constraints/scipy_adapter.py` | 5 |
-| `rabbit/inputdata.py` | 5 |
-| `rabbit/param_models/helpers.py` | 5 |
-| `rabbit/snapshot.py` | 5 |
-| `rabbit/tensorwriter.py` | 5 |
-| `rabbit/mappings/__init__.py` | 4 |
-| `rabbit/regularization/__init__.py` | 4 |
+- `bin/rabbit_fit.py`
+- `bin/rabbit_text2hdf5.py`
+- `rabbit/__init__.py`
+- `rabbit/asymptotic_limits.py`
+- `rabbit/auxiliary.py`
+- `rabbit/bbstat/__init__.py`
+- `rabbit/bbstat/bbstat.py`
+- `rabbit/blinding.py`
+- `rabbit/chi2.py`
+- `rabbit/common.py`
+- `rabbit/constraints/__init__.py`
+- `rabbit/constraints/helpers.py`
+- `rabbit/constraints/postfit.py`
+- `rabbit/constraints/scipy_adapter.py`
+- `rabbit/constraints/warm_start.py`
+- `rabbit/datacard_converter.py`
+- `rabbit/debugdata.py`
+- `rabbit/inputdata.py`
+- `rabbit/io_tools.py`
+- `rabbit/mappings/__init__.py`
+- `rabbit/mappings/mapping.py`
+- `rabbit/param_models/__init__.py`
+- `rabbit/param_models/helpers.py`
+- `rabbit/param_models/param_model.py`
+- `rabbit/parsing.py`
+- `rabbit/regularization/__init__.py`
+- `rabbit/regularization/regularizer.py`
+- `rabbit/snapshot.py`
+- `rabbit/tensorwriter.py`
+- `rabbit_jax/__init__.py`
+- `rabbit_jax/_verified_dispatch.py`
+- `rabbit_jax/_verified_kernels.py`
+- `rabbit_jax/bbstat.py`
+- `rabbit_jax/diagnostics.py`
+- `rabbit_jax/hybrid_logk.py`
+- `rabbit_jax/io_and_aux.py`
+- `rabbit_jax/mcstat.py`
+- `rabbit_jax/param_models.py`
+- `tools/ir_ad_fuzzer.py`
+- `tools/verus_audit.py`
 
 </details>

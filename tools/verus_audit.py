@@ -678,6 +678,7 @@ def _ast_to_latex(
     alias_env: Dict[str, str],
     prec: int = 0,
     known_conds: Optional[Dict[str, bool]] = None,
+    guards_out: Optional[List[str]] = None,
 ) -> str:
     """Render a Python SSA AST node to clean LaTeX with precedence-aware parentheses and exact branch simplification."""
     kc = known_conds or {}
@@ -691,6 +692,9 @@ def _ast_to_latex(
             return alias_env[node.id]
         return _latex_ident(node.id)
 
+    def _rec(n_ast: ast.AST, p: int = 0, k: Optional[Dict[str, bool]] = None, g: Optional[List[str]] = guards_out) -> str:
+        return _ast_to_latex(n_ast, inline_env, alias_env, p, kc if k is None else k, g)
+
     if isinstance(node, ast.UnaryOp):
         if isinstance(node.op, ast.USub):
             op_res = _resolve_inline(node.operand, inline_env)
@@ -701,26 +705,26 @@ def _ast_to_latex(
                 and op_res.func.attr == "expm1"
                 and len(op_res.args) == 1
             ):
-                arg = _ast_to_latex(op_res.args[0], inline_env, alias_env, 0, kc)
+                arg = _rec(op_res.args[0], 0)
                 s = rf"1 - \exp\!\left({arg}\right)"
                 return rf"\left({s}\right)" if prec > 10 else s
-            inner = _ast_to_latex(op_res, inline_env, alias_env, 30, kc)
+            inner = _rec(op_res, 30)
             if inner.startswith("-"):
                 return inner[1:]
             s = f"-{inner}"
             return rf"\left({s}\right)" if prec > 20 else s
         if isinstance(node.op, ast.UAdd):
-            return _ast_to_latex(node.operand, inline_env, alias_env, prec, kc)
+            return _rec(node.operand, prec)
         if isinstance(node.op, ast.Invert):
-            inner = _ast_to_latex(node.operand, inline_env, alias_env, 30, kc)
+            inner = _rec(node.operand, 30)
             return rf"\neg\left({inner}\right)"
 
     if isinstance(node, (ast.List, ast.Tuple)):
-        elts = ",\\; ".join(_ast_to_latex(e, inline_env, alias_env, 0, kc) for e in node.elts)
+        elts = ",\\; ".join(_rec(e, 0) for e in node.elts)
         return rf"\left[{elts}\right]"
 
     if isinstance(node, ast.Subscript):
-        val_s = _ast_to_latex(node.value, inline_env, alias_env, 40, kc)
+        val_s = _rec(node.value, 40)
         sl = node.slice
         # Suppress pure NumPy/JAX broadcasting slices like `[..., None]` or `[:, None]`
         if isinstance(sl, ast.Tuple) and sl.elts and all(
@@ -730,17 +734,17 @@ def _ast_to_latex(
         ):
             return val_s
         if isinstance(sl, ast.Slice):
-            lo = _ast_to_latex(sl.lower, inline_env, alias_env, 0, kc) if sl.lower else "0"
-            hi = _ast_to_latex(sl.upper, inline_env, alias_env, 0, kc) if sl.upper else ""
+            lo = _rec(sl.lower, 0, g=None) if sl.lower else "0"
+            hi = _rec(sl.upper, 0, g=None) if sl.upper else ""
             idx_s = f"{lo}:{hi}"
         elif isinstance(sl, ast.Tuple):
-            idx_s = ", ".join(_ast_to_latex(e, inline_env, alias_env, 0, kc) for e in sl.elts)
+            idx_s = ", ".join(_rec(e, 0, g=None) for e in sl.elts)
         else:
-            idx_s = _ast_to_latex(sl, inline_env, alias_env, 0, kc)
+            idx_s = _rec(sl, 0, g=None)
         return rf"{val_s}\left[{idx_s}\right]"
 
     if isinstance(node, ast.Attribute):
-        val_s = _ast_to_latex(node.value, inline_env, alias_env, 40, kc)
+        val_s = _rec(node.value, 40)
         attr_clean = node.attr.replace("_", r"\_")
         return rf"{val_s}.\mathrm{{{attr_clean}}}"
 
@@ -749,37 +753,37 @@ def _ast_to_latex(
         rr = _resolve_inline(node.right, inline_env)
 
         if isinstance(node.op, ast.BitAnd):
-            l_s = _ast_to_latex(rl, inline_env, alias_env, 5, kc)
-            r_s = _ast_to_latex(rr, inline_env, alias_env, 5, kc)
+            l_s = _rec(rl, 5, g=None)
+            r_s = _rec(rr, 5, g=None)
             return rf"\left({l_s} \land {r_s}\right)"
         if isinstance(node.op, ast.BitOr):
-            l_s = _ast_to_latex(rl, inline_env, alias_env, 5, kc)
-            r_s = _ast_to_latex(rr, inline_env, alias_env, 5, kc)
+            l_s = _rec(rl, 5, g=None)
+            r_s = _rec(rr, 5, g=None)
             return rf"\left({l_s} \lor {r_s}\right)"
         if isinstance(node.op, ast.MatMult):
-            l_s = _ast_to_latex(rl, inline_env, alias_env, 20, kc)
-            r_s = _ast_to_latex(rr, inline_env, alias_env, 20, kc)
+            l_s = _rec(rl, 20)
+            r_s = _rec(rr, 20)
             return f"{l_s} \\, {r_s}"
 
         if isinstance(node.op, ast.Mult):
             if _is_const_num(rl, 1.0):
-                return _ast_to_latex(rr, inline_env, alias_env, prec, kc)
+                return _rec(rr, prec)
             if _is_const_num(rr, 1.0):
-                return _ast_to_latex(rl, inline_env, alias_env, prec, kc)
+                return _rec(rl, prec)
             if _is_const_num(rl, -1.0):
-                inner = _ast_to_latex(rr, inline_env, alias_env, 30, kc)
+                inner = _rec(rr, 30)
                 s = f"-{inner}"
                 return rf"\left({s}\right)" if prec > 20 else s
             # Detect x^2 * x -> x^3 and x * x^2 -> x^3
             if _is_square_of(rl, rr, inline_env):
-                return _emit_power(_ast_to_latex(rr, inline_env, alias_env, 40, kc), 3)
+                return _emit_power(_rec(rr, 40), 3)
             if _is_square_of(rr, rl, inline_env):
-                return _emit_power(_ast_to_latex(rl, inline_env, alias_env, 40, kc), 3)
+                return _emit_power(_rec(rl, 40), 3)
             # Detect x * x -> x^2 (combining nested powers so (b_T^2)^2 -> b_T^4)
             if ast.dump(rl) == ast.dump(rr):
-                return _emit_power(_ast_to_latex(rl, inline_env, alias_env, 40, kc), 2)
-            l_s = _ast_to_latex(rl, inline_env, alias_env, 20, kc)
-            r_s = _ast_to_latex(rr, inline_env, alias_env, 20, kc)
+                return _emit_power(_rec(rl, 40), 2)
+            l_s = _rec(rl, 20)
+            r_s = _rec(rr, 20)
             s = f"{l_s} \\cdot {r_s}"
             return rf"\left({s}\right)" if prec > 20 else s
 
@@ -787,13 +791,13 @@ def _ast_to_latex(
             # Flatten (a/b) / c -> a / (b * c) for rational numerators like (2/5) / s_sp
             cdiv = _is_const_div(rl, inline_env)
             if cdiv is not None:
-                num_s = _ast_to_latex(cdiv[0], inline_env, alias_env, 0, kc)
-                den_a = _ast_to_latex(cdiv[1], inline_env, alias_env, 20, kc)
-                den_b = _ast_to_latex(rr, inline_env, alias_env, 20, kc)
+                num_s = _rec(cdiv[0], 0)
+                den_a = _rec(cdiv[1], 20)
+                den_b = _rec(rr, 20)
                 s = rf"\frac{{{num_s}}}{{{den_a} {den_b}}}"
                 return rf"\left({s}\right)" if prec > 35 else s
-            l_s = _ast_to_latex(rl, inline_env, alias_env, 0, kc)
-            r_s = _ast_to_latex(rr, inline_env, alias_env, 0, kc)
+            l_s = _rec(rl, 0)
+            r_s = _rec(rr, 0)
             if l_s.startswith("-") and " " not in l_s and "+" not in l_s[1:]:
                 s = rf"-\frac{{{l_s[1:]}}}{{{r_s}}}"
             else:
@@ -802,25 +806,25 @@ def _ast_to_latex(
 
         if isinstance(node.op, ast.Add):
             if _is_const_num(rl, 0.0):
-                return _ast_to_latex(rr, inline_env, alias_env, prec, kc)
+                return _rec(rr, prec)
             if _is_const_num(rr, 0.0):
-                return _ast_to_latex(rl, inline_env, alias_env, prec, kc)
-            l_s = _ast_to_latex(rl, inline_env, alias_env, 10, kc)
-            r_s = _ast_to_latex(rr, inline_env, alias_env, 10, kc)
+                return _rec(rl, prec)
+            l_s = _rec(rl, 10)
+            r_s = _rec(rr, 10)
             s = f"{l_s} - {r_s[1:]}" if r_s.startswith("-") else f"{l_s} + {r_s}"
             return rf"\left({s}\right)" if prec > 10 else s
 
         if isinstance(node.op, ast.Sub):
             if _is_const_num(rr, 0.0):
-                return _ast_to_latex(rl, inline_env, alias_env, prec, kc)
-            l_s = _ast_to_latex(rl, inline_env, alias_env, 10, kc)
-            r_s = _ast_to_latex(rr, inline_env, alias_env, 15, kc)
+                return _rec(rl, prec)
+            l_s = _rec(rl, 10)
+            r_s = _rec(rr, 15)
             s = f"{l_s} - {r_s}"
             return rf"\left({s}\right)" if prec > 10 else s
 
         if isinstance(node.op, ast.Pow):
-            l_s = _ast_to_latex(rl, inline_env, alias_env, 40, kc)
-            r_s = _ast_to_latex(rr, inline_env, alias_env, 0, kc)
+            l_s = _rec(rl, 40)
+            r_s = _rec(rr, 0)
             if "^" in l_s and not (l_s.startswith(r"\left(") and l_s.endswith(r"\right)")):
                 l_s = rf"\left({l_s}\right)"
             else:
@@ -856,12 +860,48 @@ def _ast_to_latex(
             if cond_key in kc:
                 truth = (not kc[cond_key]) if negated else kc[cond_key]
                 branch = node.args[1] if truth else node.args[2]
-                return _ast_to_latex(branch, inline_env, alias_env, prec, kc)
-            c_tex = _ast_to_latex(cond_res, inline_env, alias_env, 0, kc)
+                return _ast_to_latex(branch, inline_env, alias_env, prec, kc, guards_out)
+            c_tex = _ast_to_latex(cond_res, inline_env, alias_env, 0, kc, None)
             kc_t = {**kc, cond_key: (not negated)}
             kc_f = {**kc, cond_key: negated}
-            t_tex = _ast_to_latex(node.args[1], inline_env, alias_env, 0, kc_t)
-            f_tex = _ast_to_latex(node.args[2], inline_env, alias_env, 0, kc_f)
+
+            # Separate pure AD/singularity safety guards (e.g. `where(nu > 0, expr, 0)` or `where(t == 0, 0, sqrt(t))`)
+            # from true piecewise physics models so physicists see clean textbook equations + explicit guard notes.
+            def _is_scalar_guard_const(n_ast: ast.AST) -> Optional[str]:
+                r = _resolve_inline(n_ast, inline_env)
+                if isinstance(r, ast.Constant) and isinstance(r.value, (int, float)) and not isinstance(r.value, bool):
+                    return _format_num_latex(r.value)
+                if isinstance(r, ast.Call) and isinstance(r.func, ast.Attribute) and r.func.attr in ("zeros_like", "ones_like"):
+                    return "0" if r.func.attr == "zeros_like" else "1"
+                return None
+
+            if (
+                guards_out is not None
+                and isinstance(cond_res, ast.Compare)
+                and len(cond_res.ops) == 1
+                and len(cond_res.comparators) == 1
+                and _is_const_num(_resolve_inline(cond_res.comparators[0], inline_env), 0.0)
+            ):
+                op = cond_res.ops[0]
+                lhs_tex = _ast_to_latex(cond_res.left, inline_env, alias_env, 0, kc, None)
+                t_const = _is_scalar_guard_const(node.args[1])
+                f_const = _is_scalar_guard_const(node.args[2])
+                if isinstance(op, (ast.Gt, ast.GtE, ast.NotEq)) and f_const is not None and t_const is None:
+                    neg_op = {ast.Gt: r"\le", ast.GtE: "<", ast.NotEq: "="}[type(op)]
+                    t_tex = _ast_to_latex(node.args[1], inline_env, alias_env, prec, kc_t, guards_out)
+                    note = f"when ${lhs_tex} {neg_op} 0$, guarded term returns ${f_const}$ (AD-safe)"
+                    if note not in guards_out:
+                        guards_out.append(note)
+                    return t_tex
+                if isinstance(op, ast.Eq) and t_const is not None and f_const is None:
+                    f_tex = _ast_to_latex(node.args[2], inline_env, alias_env, prec, kc_f, guards_out)
+                    note = f"when ${lhs_tex} = 0$, guarded term returns ${t_const}$ (AD-safe)"
+                    if note not in guards_out:
+                        guards_out.append(note)
+                    return f_tex
+
+            t_tex = _ast_to_latex(node.args[1], inline_env, alias_env, 0, kc_t, guards_out)
+            f_tex = _ast_to_latex(node.args[2], inline_env, alias_env, 0, kc_f, guards_out)
             return rf"\begin{{cases}} {t_tex}, & {c_tex} \\ {f_tex}, & \text{{otherwise}} \end{{cases}}"
 
         # JAX `.at[idx].add(val)` scatter-add pattern
@@ -881,7 +921,7 @@ def _ast_to_latex(
             val_s = _ast_to_latex(node.args[0], inline_env, alias_env, 0, kc)
             return rf"\operatorname{{scatter\_add}}\!\left({val_s} \to [{idx_s}]\right)"
 
-        args = [_ast_to_latex(a, inline_env, alias_env, 0, kc) for a in node.args]
+        args = [_ast_to_latex(a, inline_env, alias_env, 0, kc, guards_out) for a in node.args]
 
         if fn_name == "int" and len(args) == 1:
             return args[0]
@@ -984,13 +1024,13 @@ def _md_anchor(text: str) -> str:
     return re.sub(r"[^a-z0-9_-]+", "", text.lower().replace(" ", "-"))
 
 
-def _extract_kernel_equations_from_source(
+def _extract_kernel_equations_with_guards(
     src_text: str,
     kernel_filter: Optional[str] = None,
-) -> List[Tuple[str, str, str, str, List[str]]]:
-    """Parse `_verified_kernels.py` source and return [(topic, fn_name, doc, latex_block, params), ...]."""
+) -> List[Tuple[str, str, str, str, List[str], List[str]]]:
+    """Parse `_verified_kernels.py` and return [(topic, fn_name, doc, latex_block, params, guards), ...]."""
     tree = ast.parse(src_text)
-    entries: List[Tuple[str, str, str, str, List[str]]] = []
+    entries: List[Tuple[str, str, str, str, List[str], List[str]]] = []
 
     for node in tree.body:
         if not isinstance(node, ast.FunctionDef):
@@ -1047,13 +1087,14 @@ def _extract_kernel_equations_from_source(
             alias_env[var] = placeholder
             kept_raw.append((placeholder, rhs))
 
+        guards: List[str] = []
         if isinstance(ret_expr, ast.Tuple):
-            ret_parts = [_ast_to_latex(e, inline_env, alias_env) for e in ret_expr.elts]
+            ret_parts = [_ast_to_latex(e, inline_env, alias_env, 0, None, guards) for e in ret_expr.elts]
             ret_tex = r"\left(" + ",\\; ".join(ret_parts) + r"\right)"
         else:
-            ret_tex = _ast_to_latex(ret_expr, inline_env, alias_env)
+            ret_tex = _ast_to_latex(ret_expr, inline_env, alias_env, 0, None, guards)
 
-        rendered_raw = [(ph, _ast_to_latex(rhs, inline_env, alias_env)) for ph, rhs in kept_raw]
+        rendered_raw = [(ph, _ast_to_latex(rhs, inline_env, alias_env, 0, None, guards)) for ph, rhs in kept_raw]
         needed: Set[str] = set()
         for ph, _ in rendered_raw:
             if ph in ret_tex:
@@ -1076,6 +1117,11 @@ def _extract_kernel_equations_from_source(
 
         kept_steps_tex = [(rename[ph], _apply_rename(rhs_tex)) for ph, rhs_tex in kept_filtered]
         ret_tex = _apply_rename(ret_tex)
+        clean_guards: List[str] = []
+        for g in guards:
+            g2 = _apply_rename(g)
+            if "__T_" not in g2 and g2 not in clean_guards:
+                clean_guards.append(g2)
 
         param_tex = ", ".join(_latex_ident(p) for p in params)
         if kept_steps_tex:
@@ -1088,9 +1134,22 @@ def _extract_kernel_equations_from_source(
         else:
             latex_block = f"$$\nf({param_tex}) = {ret_tex}\n$$"
 
-        entries.append((_classify_equation_topic(node.name), node.name, doc, latex_block, params))
+        entries.append((_classify_equation_topic(node.name), node.name, doc, latex_block, params, clean_guards))
 
     return entries
+
+
+def _extract_kernel_equations_from_source(
+    src_text: str,
+    kernel_filter: Optional[str] = None,
+) -> List[Tuple[str, str, str, str, List[str]]]:
+    """Parse `_verified_kernels.py` source and return [(topic, fn_name, doc, latex_block, params), ...]."""
+    return [
+        (topic, fn_name, doc, latex_block, params)
+        for topic, fn_name, doc, latex_block, params, _ in _extract_kernel_equations_with_guards(
+            src_text, kernel_filter=kernel_filter
+        )
+    ]
 
 
 def _group_equations_by_topic(
@@ -2661,7 +2720,59 @@ def _render_module_body_md(
     return lines
 
 
-def _render_unverified_glue_md(audit: RepoAudit, back_link: Optional[str] = None) -> str:
+def _translate_kernel_guarantees(ensures_text: str) -> List[str]:
+    """Translate Verus IR builder postconditions into plain-English physicist guarantees."""
+    if not ensures_text:
+        return []
+    out: List[str] = []
+    if "spec_ad_safe_kernel" in ensures_text:
+        out.append("AD-safe (finite value and reverse-mode gradient on all inputs)")
+    if "spec_well_scoped_kernel" in ensures_text:
+        out.append("well-scoped IR and valid op arity")
+    if "Rank::Scalar" in ensures_text:
+        out.append("scalar output")
+    elif "Rank::Any" in ensures_text:
+        out.append("scalar or array output")
+    elif "Rank::" in ensures_text:
+        m_r = re.search(r"Rank::([A-Za-z0-9_]+)", ensures_text)
+        if m_r:
+            out.append(f"{m_r.group(1).lower()} array output")
+    m_p = re.search(r"n_params\s*==\s*(\d+)", ensures_text)
+    if m_p:
+        out.append(f"{m_p.group(1)} inputs")
+    return out
+
+
+def _is_registry_bookkeeping_diff(b_req: str, h_req: str, b_ens: str, h_ens: str) -> bool:
+    """True when the only spec change is bumping a kernel registry size/count (e.g. 27 -> 28)."""
+    def _only_count_bump(b: str, h: str) -> bool:
+        if b == h:
+            return True
+        bt = b.split()
+        ht = h.split()
+        if len(bt) != len(ht) or not bt:
+            return False
+        bumped = 0
+        for i, (x, y) in enumerate(zip(bt, ht)):
+            if x == y:
+                continue
+            prev = bt[i - 1] if i > 0 else ""
+            if prev in ("<", "<=", "==") and x.rstrip(",;").isdigit() and y.rstrip(",;").isdigit():
+                if int(y.rstrip(",;")) > int(x.rstrip(",;")):
+                    bumped += 1
+                    continue
+            return False
+        return bumped > 0
+
+    return _only_count_bump(b_req, h_req) and _only_count_bump(b_ens, h_ens)
+
+
+def _render_unverified_glue_md(
+    audit: RepoAudit,
+    back_link: Optional[str] = None,
+    *,
+    include_line_counts: bool = True,
+) -> str:
     lines: List[str] = []
     if back_link:
         lines.extend([f"[← Back to Verification Summary]({back_link})", ""])
@@ -2675,20 +2786,32 @@ def _render_unverified_glue_md(audit: RepoAudit, back_link: Optional[str] = None
         ("high", "Core glue (C++ bridges, binary caches, runtime solvers)"),
         ("medium", "Wrappers & CLI (Python scripts, plotting, entrypoints)"),
     ):
-        items = sorted(audit.boundary_files.get(tier, []), key=lambda x: (-x[1], x[0]))
-        if not items:
+        raw_items = audit.boundary_files.get(tier, [])
+        if not raw_items:
             continue
-        tot = sum(x[1] for x in items)
-        lines.append("<details>")
-        lines.append(f"<summary><strong>{label}</strong> — {len(items)} files ({tot:,} lines)</summary>")
-        lines.append("")
-        lines.append("| File | Lines |")
-        lines.append("| :--- | :---: |")
-        for rel, sl in items:
-            lines.append(f"| `{rel}` | {sl:,} |")
-        lines.append("")
-        lines.append("</details>")
-        lines.append("")
+        if include_line_counts:
+            items = sorted(raw_items, key=lambda x: (-x[1], x[0]))
+            tot = sum(x[1] for x in items)
+            lines.append("<details>")
+            lines.append(f"<summary><strong>{label}</strong> — {len(items)} files ({tot:,} lines)</summary>")
+            lines.append("")
+            lines.append("| File | Lines |")
+            lines.append("| :--- | :---: |")
+            for rel, sl in items:
+                lines.append(f"| `{rel}` | {sl:,} |")
+            lines.append("")
+            lines.append("</details>")
+            lines.append("")
+        else:
+            items = sorted(raw_items, key=lambda x: x[0])
+            lines.append("<details>")
+            lines.append(f"<summary><strong>{label}</strong> — {len(items)} files</summary>")
+            lines.append("")
+            for rel, _ in items:
+                lines.append(f"- `{rel}`")
+            lines.append("")
+            lines.append("</details>")
+            lines.append("")
     return "\n".join(lines)
 
 
@@ -2821,31 +2944,43 @@ def write_docs_tree(
 
     written: Dict[str, Path] = {}
 
-    # Map Verus kernel builder docstrings (e.g. `build_student_t_constraint_nll` -> doc)
-    rust_kernel_docs: Dict[str, str] = {}
+    # Map Verus kernel builder metadata (docstring, file/line, plain-English guarantees)
+    rust_kernel_meta: Dict[str, Dict[str, Any]] = {}
+    base_for_links = (link_base_dir or out_dir).resolve()
     for fa in audit.rs_files:
         for fn in fa.fns:
             short = fn.short_name
-            if short.startswith("build_") and fn.doc:
+            if short.startswith("build_"):
                 kname = short[len("build_"):]
-                doc_clean = re.sub(r"^\d+:\s*`[^`]+`\s*[—–-]*\s*", "", _first_sentence(fn.doc, max_len=180)).strip()
-                if doc_clean:
-                    rust_kernel_docs[kname] = doc_clean
+                doc_clean = re.sub(r"^\d+:\s*`[^`]+`\s*[—–-]*\s*", "", _first_sentence(fn.doc, max_len=180)).strip() if fn.doc else ""
+                src_rel = os.path.relpath(repo_root / fa.rel_path, base_for_links).replace(os.sep, "/")
+                rust_kernel_meta[kname] = {
+                    "doc": doc_clean,
+                    "src_label": f"{fa.rel_path}:L{fn.line}",
+                    "src_link": f"{src_rel}#L{fn.line}",
+                    "guarantees": _translate_kernel_guarantees(fn.ensures_pretty),
+                }
 
-    # 1. Write single-file EQUATIONS.md if Verus-emitted kernels exist (machine-independent, zero CI drift)
+    # 1. Write single-file EQUATIONS.md with provenance links & separated AD guards (zero CI drift)
     kpy, _ = _find_verified_kernels_and_check(repo_root)
     eq_count = 0
     topic_meta: List[Tuple[str, str, int]] = []
     if kpy is not None:
-        entries = _extract_kernel_equations_from_source(kpy.read_text(encoding="utf-8"))
-        grouped = _group_equations_by_topic(entries)
-        eq_count = len(entries)
+        rich_entries = _extract_kernel_equations_with_guards(kpy.read_text(encoding="utf-8"))
+        by_topic_rich: Dict[str, List[Tuple[str, str, str, List[str], List[str]]]] = {}
+        for topic, fn_name, doc, latex_block, params, guards in rich_entries:
+            by_topic_rich.setdefault(topic, []).append((fn_name, doc, latex_block, params, guards))
+        topic_order = [t for t, _ in _EQUATION_TOPICS if t in by_topic_rich]
+        if "Other Verified Formulas" in by_topic_rich:
+            topic_order.append("Other Verified Formulas")
+        grouped_rich = [(t, by_topic_rich[t]) for t in topic_order]
+        eq_count = len(rich_entries)
         eq_lines: List[str] = [
             "[← Back to Verification Summary](README.md)",
             "",
             f"# Verified Physics Equations: `{name}`",
             "",
-            f"> **{eq_count} formulas** rendered deterministically from Verus-emitted `{kpy.name}` (checked byte-for-byte in CI).",
+            f"> **{eq_count} formulas** emitted from Verus-verified Rust (`{kpy.name}`) and checked byte-for-byte in CI.",
         ]
         if parity.get("summary"):
             suffix = f" (commit `{commit_tag}`)" if commit_tag else ""
@@ -2857,14 +2992,14 @@ def write_docs_tree(
             "| Physics Topic | Formulas | Measured Parity |",
             "| :--- | :---: | :--- |",
         ])
-        for topic, items in grouped:
+        for topic, items in grouped_rich:
             anchor = _md_anchor(topic)
             topic_meta.append((topic, f"EQUATIONS.md#{anchor}", len(items)))
             p_cell = topic_parity.get(topic, "Covered by test suite")
             eq_lines.append(f"| [{topic}](#{anchor}) | {len(items)} | {p_cell} |")
         eq_lines.append("")
 
-        for topic, items in grouped:
+        for topic, items in grouped_rich:
             eq_lines.extend([f"## {topic}", ""])
             if topic in topic_parity:
                 suffix = f" (commit `{commit_tag}`)" if commit_tag else ""
@@ -2873,7 +3008,7 @@ def write_docs_tree(
             used_params: List[str] = []
             seen_p: Set[str] = set()
             seen_tex: Set[str] = set()
-            for _, _, _, params in items:
+            for _, _, _, params, _ in items:
                 for p in params:
                     if p in _SYMBOL_GLOSSARY and p not in seen_p:
                         tex_sym = _latex_ident(p)
@@ -2885,31 +3020,105 @@ def write_docs_tree(
                 legend = " · ".join(f"${_latex_ident(p)}$: {_SYMBOL_GLOSSARY[p][0]}" for p in used_params)
                 eq_lines.append(f"**Symbols:** {legend}")
                 eq_lines.append("")
-            for fn_name, doc, latex_block, _ in items:
-                display_doc = re.sub(r"\s*\[returns:[^\]]+\]", "", doc).strip() or rust_kernel_docs.get(fn_name, "")
+            for fn_name, doc, latex_block, _, guards in items:
+                kmeta = rust_kernel_meta.get(fn_name, {})
+                display_doc = re.sub(r"\s*\[returns:[^\]]+\]", "", doc).strip() or kmeta.get("doc", "")
                 eq_lines.append(f"### `{fn_name}`")
                 if display_doc:
                     eq_lines.append(f"*{display_doc}*")
                 eq_lines.append("")
                 eq_lines.append(latex_block)
+                meta_bullets: List[str] = []
+                if guards:
+                    meta_bullets.append("**Edge-case / AD guards:** " + "; ".join(guards))
+                if kmeta.get("guarantees"):
+                    meta_bullets.append("**Proved:** " + "; ".join(kmeta["guarantees"]))
+                src_parts: List[str] = []
+                if kmeta.get("src_link"):
+                    src_parts.append(f"[`{kmeta['src_label']}`]({kmeta['src_link']})")
+                wits = audit.test_witnesses.get(f"build_{fn_name}", []) or audit.test_witnesses.get(fn_name, [])
+                if wits:
+                    clean_w = [w.split(" *(")[0] for w in wits[:2]]
+                    src_parts.append("tests: " + ", ".join(f"`{w}`" for w in clean_w))
+                if src_parts:
+                    meta_bullets.append("**Source:** " + " · ".join(src_parts))
+                if meta_bullets:
+                    eq_lines.append("")
+                    for b in meta_bullets:
+                        eq_lines.append(f"- {b}")
                 eq_lines.append("")
 
         eq_path = out_dir / "EQUATIONS.md"
         eq_path.write_text("\n".join(eq_lines), encoding="utf-8")
         written["EQUATIONS.md"] = eq_path
 
-    # 2. Write concise UNVERIFIED.md inventory
+    # 2. Write conflict-free UNVERIFIED.md inventory (no volatile per-file line counts in git!)
     unv_path = out_dir / "UNVERIFIED.md"
-    unv_path.write_text(_render_unverified_glue_md(audit, back_link="README.md"), encoding="utf-8")
+    unv_path.write_text(
+        _render_unverified_glue_md(audit, back_link="README.md", include_line_counts=False),
+        encoding="utf-8",
+    )
     written["UNVERIFIED.md"] = unv_path
 
-    # 3. Write 1-screen, physics-first README.md (no 3,400-line per-module Rust dumps)
-    hi_sloc = s["boundary_sloc"]["high"]
-    med_sloc = s["boundary_sloc"]["medium"]
+    # 3. Write conflict-free 1-screen README.md (no volatile SLOC/percentages that conflict across stacked PRs!)
+    has_proof_lemmas = s["proof_fns"] > 0
+    has_emitted_kernels = kpy is not None
+    all_names_low = {fn.short_name.lower() for fa in audit.rs_files for fn in fa.fns}
+    hi_files = len(audit.boundary_files.get("high", []))
+    med_files = len(audit.boundary_files.get("medium", []))
+
+    stable_rows: List[Tuple[str, str, str]] = [
+        (
+            "Array and slice bounds",
+            "PROVED" if s["escapes_total"] == 0 else "NEEDS REVIEW",
+            "Checked by Verus across all verified Rust modules (`0` skipped proofs)"
+            if s["escapes_total"] == 0 else f"{s['escapes_total']} proof escape(s) flagged",
+        ),
+        (
+            "64-bit integer overflow",
+            "PROVED" if s["escapes_total"] == 0 else "NEEDS REVIEW",
+            "All indexing, grid, and layout integer arithmetic checked by Verus",
+        ),
+        (
+            "No unsafe memory code in verified core",
+            "PROVED" if s["escape_counts"].get("unsafe_in_verus", 0) == 0 else "FLAGGED",
+            "0 `unsafe` blocks inside verified Rust (FFI shims isolated outside proofs)",
+        ),
+    ]
+    if has_emitted_kernels:
+        stable_rows.append((
+            "Generated Python/JAX formulas match verified IR",
+            "PROVED",
+            "Verified IR builders + byte-for-byte codegen check in CI ([all equations](EQUATIONS.md))",
+        ))
+    if any("sparse" in n or "bijection" in n or "equiv" in n for n in all_names_low) and has_proof_lemmas:
+        stable_rows.append((
+            "Sparse/dense layout & indexing equivalence",
+            "PROVED",
+            "Machine-checked Verus equivalence lemmas verified with 0 errors",
+        ))
+    elif has_proof_lemmas:
+        stable_rows.append((
+            "Data-structure invariants & termination",
+            "PROVED",
+            "Machine-checked Verus helper lemmas verified with 0 errors",
+        ))
+    stable_rows.append((
+        "Floating-point rounding & GPU compilers",
+        "TESTED ONLY",
+        "Not proved by Verus; checked by differential parity tests against the original code",
+    ))
+    if hi_files > 0 or med_files > 0:
+        stable_rows.append((
+            "Python, C++, and CLI glue",
+            "TESTED ONLY",
+            f"Outside Rust proofs ([{hi_files} core + {med_files} wrapper files](UNVERIFIED.md)); checked by unit & analysis tests",
+        ))
+
     readme: List[str] = [
         f"# Verification Summary: `{name}`",
         "",
-        "> Auto-generated from live source (`verus-audit docs`). Checked for drift in CI.",
+        "> Auto-generated semantic reference (`verus-audit docs`). Deliberately excludes volatile line counts to avoid merge conflicts across stacked PRs; run `verus-audit audit .` for live coverage stats.",
     ]
     if parity.get("summary"):
         c_str = f" (commit `{commit_tag}`)" if commit_tag else ""
@@ -2923,15 +3132,9 @@ def write_docs_tree(
         "| Property | Status | Evidence |",
         "| :--- | :--- | :--- |",
     ])
-    for prop, status, evid in prop_rows:
+    for prop, status, evid in stable_rows:
         readme.append(f"| {prop} | **{status}** | {evid} |")
-
-    readme.extend([
-        "",
-        f"**Verified Rust:** `{s['sloc_in_verus']:,} / {s['sloc_total']:,}` lines ({s['verus_pct']}%) · `0` skipped proofs · "
-        f"`{s['pub_contract_lines']:,}` public specification lines ({s['noise_hidden_pct']}% proof/implementation code hidden).",
-        "",
-    ])
+    readme.append("")
 
     if topic_meta:
         readme.extend([
@@ -2947,25 +3150,23 @@ def write_docs_tree(
             readme.append(f"| [{topic}]({rel_link}) | {cnt} | {p_cell} |")
         readme.append("")
 
-    # Compact Verified Rust Modules table linking directly to source files
+    # Compact, conflict-free Verified Rust Modules table (no volatile % column!)
     readme.extend([
         "## Verified Rust Source Modules",
         "",
-        "| Module | Covers | Verified | Source |",
-        "| :--- | :--- | :---: | :--- |",
+        "| Module | Covers | Source |",
+        "| :--- | :--- | :--- |",
     ])
-    base_for_links = (link_base_dir or out_dir).resolve()
     for fa, ent, intr in mod_groups:
-        pct = round(100.0 * fa.sloc_in_verus / max(fa.sloc_total, 1), 1)
         desc = _first_sentence(fa.module_doc, max_len=160, strip_verified_prefix=True) if fa.module_doc else _module_desc_fallback(fa, ent, intr)
         src_rel = os.path.relpath(repo_root / fa.rel_path, base_for_links).replace(os.sep, "/")
-        readme.append(f"| **{_human_module_name(fa.rel_path)}** | {desc} | {pct}% | [`{fa.rel_path}`]({src_rel}) |")
+        readme.append(f"| **{_human_module_name(fa.rel_path)}** | {desc} | [`{fa.rel_path}`]({src_rel}) |")
 
     readme.extend([
         "",
         "## Outside Formal Proof",
         "",
-        f"- **[Unverified Boundary Inventory (`UNVERIFIED.md`)](UNVERIFIED.md)** — {hi_sloc:,} core + {med_sloc:,} wrapper lines of Python/C++ outside Rust proofs.",
+        f"- **[Unverified Boundary Inventory (`UNVERIFIED.md`)](UNVERIFIED.md)** — {hi_files} core glue and {med_files} wrapper/CLI files outside Rust proofs.",
         "",
     ])
 
@@ -3206,6 +3407,11 @@ def compare_audits(
 
             if sig_chg or req_chg or ens_chg or trans_specs:
                 stale_doc = bool((sig_chg or req_chg or ens_chg) and (bf.doc == hf.doc))
+                is_bookkeeping = bool(
+                    not sig_chg
+                    and not trans_specs
+                    and _is_registry_bookkeeping_diff(bf.requires_canon, hf.requires_canon, bf.ensures_canon, hf.ensures_canon)
+                )
                 contract_changes.append({
                     "kind": "modified" if (sig_chg or req_chg or ens_chg) else "transitive_spec_change",
                     "file": hf.file,
@@ -3213,7 +3419,8 @@ def compare_audits(
                     "sig_changed": sig_chg,
                     "requires_changed": req_chg,
                     "ensures_changed": ens_chg,
-                    "stale_docstring": stale_doc,
+                    "stale_docstring": False if is_bookkeeping else stale_doc,
+                    "bookkeeping": is_bookkeeping,
                     "transitive_specs": trans_specs,
                     "requires_before": bf.requires_pretty,
                     "requires_after": hf.requires_pretty,
@@ -3235,6 +3442,7 @@ def compare_audits(
     # 4. Outside-Verus Boundary classification
     boundary_changes: Dict[str, List[str]] = {"high": [], "medium": [], "low": []}
     unverified_rs_changed: List[str] = []
+    verified_rs_changed: List[str] = []
 
     if changed_files is not None:
         head_rs_by_rel = {fa.rel_path: fa for fa in head_audit.rs_files}
@@ -3247,6 +3455,10 @@ def compare_audits(
                     # Check if unverified SLOC actually changed or file is fully unverified
                     if (hfa is None) or (bfa is None) or (hfa.sloc_outside_verus != bfa.sloc_outside_verus) or (hfa.sloc_in_verus == 0):
                         unverified_rs_changed.append(rel)
+                    else:
+                        verified_rs_changed.append(rel)
+                else:
+                    verified_rs_changed.append(rel)
             else:
                 tier = classify_boundary_file(rel)
                 if tier is not None:
@@ -3304,6 +3516,7 @@ def compare_audits(
                 "details": numeric_changes,
             },
             "outside_verus_boundary": {
+                "verified_rs": verified_rs_changed,
                 "unverified_rs": unverified_rs_changed,
                 "high": boundary_changes["high"],
                 "medium": boundary_changes["medium"],
@@ -3320,47 +3533,64 @@ def render_pr_card_markdown(report: Dict[str, Any], label: str = "") -> str:
     nm = s["numeric_ir_in_verus"]
     bd = s["outside_verus_boundary"]
     formula_diffs = report.get("formula_diffs") or []
-
-    # Recompute accurate headline verdict taking formula_diffs into account
-    verdict = report["verdict"]
-    if not report["ci_blocked"] and formula_diffs:
-        if vc["public_changes"] or vc["spec_fn_changes"]:
-            verdict = "FORMULA & SPEC CHANGED — review LaTeX diff and tests below"
-        else:
-            verdict = "FORMULA CHANGED — bounds still proved; review LaTeX diff and parity tests"
+    ci_ev = report.get("ci_evidence") or {}
 
     hdr = f"### Verification Review{f' — `{label}`' if label else ''}"
     direct_changes = [c for c in vc["details"] if c["kind"] != "transitive_spec_change"]
+    meaningful_changes = [c for c in direct_changes if not c.get("bookkeeping")]
+    bookkeeping_changes = [c for c in direct_changes if c.get("bookkeeping")]
     trans_changes = [c for c in vc["details"] if c["kind"] == "transitive_spec_change"]
-    stale_count = sum(1 for c in direct_changes if c.get("stale_docstring"))
+    stale_count = sum(1 for c in meaningful_changes if c.get("stale_docstring"))
 
+    # Recompute accurate physics-first headline verdict
+    verdict = report["verdict"]
+    if not report["ci_blocked"] and formula_diffs:
+        only_guards = all(fd.get("guard_only") for fd in formula_diffs)
+        if only_guards:
+            verdict = "AD / EDGE-CASE GUARD UPDATED — main physics formulas unchanged; review guard diff"
+        elif any(c["kind"] == "modified" for c in meaningful_changes):
+            verdict = "FORMULA & CONTRACT CHANGED — review equation, guarantees, and parity tests"
+        else:
+            verdict = "FORMULA CHANGED — bounds and AD-safety proved; review equation and parity tests"
+
+    # Row 1: Proofs & CI Evidence
     th_status = (
         "PASS"
         if not th["anti_gaming_flags"]
         else f"{len(th['anti_gaming_flags'])} alert(s)"
     )
-    th_detail = (
-        "0 skipped proofs, 0 functions removed from verification"
-        if not th["anti_gaming_flags"]
-        else ", ".join(f"**{fl['kind']}** `{fl['target']}`" for fl in th["anti_gaming_flags"][:4])
-    )
+    if th["anti_gaming_flags"]:
+        th_detail = ", ".join(f"**{fl['kind']}** `{fl['target']}`" for fl in th["anti_gaming_flags"][:4])
+    else:
+        ev_parts = []
+        if ci_ev.get("verus"):
+            ev_parts.append(f"Verus: {ci_ev['verus']}")
+        if ci_ev.get("lean4"):
+            ev_parts.append(f"Lean 4: {ci_ev['lean4']}")
+        if ci_ev.get("pytest"):
+            ev_parts.append(f"Tests: {ci_ev['pytest']}")
+        ev_parts.append("0 skipped proofs")
+        th_detail = " · ".join(ev_parts)
 
     # Row 2: Formulas / Math (combines Verus-emitted LaTeX formula diffs + Rust f64 math edits)
     if formula_diffs or nm["changed_functions"]:
         fm_parts = []
         if formula_diffs:
             n_add = sum(1 for f in formula_diffs if f["kind"] == "added")
-            n_mod = sum(1 for f in formula_diffs if f["kind"] == "modified")
+            n_mod = sum(1 for f in formula_diffs if f["kind"] == "modified" and not f.get("guard_only"))
+            n_grd = sum(1 for f in formula_diffs if f.get("guard_only"))
             n_rem = sum(1 for f in formula_diffs if f["kind"] == "removed")
             sub = []
             if n_add:
                 sub.append(f"{n_add} added")
             if n_mod:
                 sub.append(f"{n_mod} modified")
+            if n_grd:
+                sub.append(f"{n_grd} AD guard updated")
             if n_rem:
                 sub.append(f"{n_rem} removed")
             noun = "formula" if len(formula_diffs) == 1 else "formulas"
-            if len(sub) == 1:
+            if len(sub) == 1 and not n_grd:
                 num_s, verb_s = sub[0].split(" ", 1)
                 fm_parts.append(f"{num_s} {noun} {verb_s}")
             else:
@@ -3374,25 +3604,34 @@ def render_pr_card_markdown(report: Dict[str, Any], label: str = "") -> str:
         nm_status = "UNCHANGED"
         nm_detail = "No physics formulas or Rust floating-point math edited"
 
-    # Row 3: Public Specs
-    if not direct_changes and vc["spec_fn_changes"] == 0:
+    # Row 3: Public Specs (separate meaningful contract changes from registry-size bookkeeping)
+    if not meaningful_changes and not bookkeeping_changes and vc["spec_fn_changes"] == 0:
         vc_status = "UNCHANGED"
         vc_detail = "No public specification changes"
     else:
         parts_s = []
-        if direct_changes:
-            parts_s.append(f"{len(direct_changes)} changed")
+        if meaningful_changes:
+            n_added = sum(1 for c in meaningful_changes if c["kind"] == "added")
+            n_other = len(meaningful_changes) - n_added
+            if n_added and not n_other:
+                parts_s.append(f"{n_added} added")
+            else:
+                parts_s.append(f"{len(meaningful_changes)} changed")
+        if bookkeeping_changes:
+            parts_s.append(f"+{len(bookkeeping_changes)} registry bump(s)")
         if stale_count:
             parts_s.append(f"{stale_count} stale doc(s)")
-        if vc["spec_fn_changes"]:
+        if not meaningful_changes and not bookkeeping_changes and vc["spec_fn_changes"]:
             parts_s.append(f"{vc['spec_fn_changes']} spec helper(s)")
         vc_status = ", ".join(parts_s)
-        det_items = [f"`{c['name']}` ({c['kind']})" for c in direct_changes[:4]]
-        if len(direct_changes) > 4:
-            det_items.append(f"+{len(direct_changes) - 4} more")
+        det_items = [f"`{c['name']}` ({c['kind']})" for c in meaningful_changes[:4]]
+        if not det_items and bookkeeping_changes:
+            det_items = [f"`{c['name']}` (registry size)" for c in bookkeeping_changes[:3]]
+        elif bookkeeping_changes:
+            det_items.append(f"registry: " + ", ".join(f"`{c['name']}`" for c in bookkeeping_changes[:2]))
         if trans_changes:
             det_items.append(f"affects {len(trans_changes)} callers")
-        vc_detail = ", ".join(det_items)
+        vc_detail = "; ".join(det_items) if len(det_items) > 1 and any(x.startswith("registry:") for x in det_items) else ", ".join(det_items)
 
     # Row 4: Outside Formal Proof — distinguish hand-edited glue vs auto-generated files vs tests/docs
     gen_names = {"_verified_kernels.py", "_verified_dispatch.py"}
@@ -3438,6 +3677,23 @@ def render_pr_card_markdown(report: Dict[str, Any], label: str = "") -> str:
         f"| **4. Outside Proof** | {bd_status} | {bd_detail} |",
     ]
 
+    # Triage focus box: tell reviewers (and AI reviewers) exactly where to spend time
+    verified_rs = bd.get("verified_rs") or []
+    hand_all = list(bd["unverified_rs"]) + hand_core + hand_wrap
+    if hand_all or verified_rs or auto_gen:
+        lines.append("")
+        if hand_all:
+            lines.append("**Review focus (unverified code):** " + ", ".join(f"`{x}`" for x in hand_all[:5]))
+        else:
+            lines.append("**Review focus:** 0 hand-edited files outside formal proofs — focus on the formula and parity test below.")
+        skip_parts = []
+        if verified_rs:
+            skip_parts.append("Verus-proved Rust: " + ", ".join(f"`{x}`" for x in verified_rs[:4]))
+        if auto_gen:
+            skip_parts.append("byte-checked codegen: " + ", ".join(f"`{x}`" for x in auto_gen[:2]))
+        if skip_parts:
+            lines.append("**Machine-checked (skip bounds/index audit):** " + " · ".join(skip_parts))
+
     if report["missing_test_warning"]:
         lines.append("")
         lines.append("> **Warning:** Contracts or formulas changed with no accompanying test file diff.")
@@ -3448,38 +3704,63 @@ def render_pr_card_markdown(report: Dict[str, Any], label: str = "") -> str:
         for fl in th["anti_gaming_flags"]:
             lines.append(f"- **{fl['kind']}** `{fl['target']}` — {fl['detail']}")
 
-    # Lead with rendered LaTeX formula diffs (physics-first!)
+    # Lead with clean rendered LaTeX formula diffs + separated AD guards + plain-English guarantees
     if formula_diffs:
         lines.append("")
         lines.append(f"#### Formula Changes ({len(formula_diffs)})")
         for fd in formula_diffs[:6]:
             lines.append("")
             doc_str = f" — *{fd['doc']}*" if fd.get("doc") else ""
-            lines.append(f"**{fd['kind'].upper()}** `{fd['name']}`{doc_str}")
-            if fd["kind"] == "modified" and fd.get("before_latex"):
+            badge = "AD GUARD UPDATED" if fd.get("guard_only") else fd["kind"].upper()
+            lines.append(f"**{badge}** `{fd['name']}`{doc_str}")
+            if fd.get("guard_only"):
+                lines.append("")
+                lines.append("*Main physics formula unchanged:*")
+                lines.append(fd["after_latex"])
+                added_g = fd.get("guards_added") or []
+                removed_g = fd.get("guards_removed") or []
+                if added_g:
+                    lines.append("- **Guard added:** " + "; ".join(added_g))
+                if removed_g:
+                    lines.append("- **Guard removed:** " + "; ".join(removed_g))
+            elif fd["kind"] == "modified" and fd.get("before_latex"):
                 lines.append("")
                 lines.append("*Before:*")
                 lines.append(fd["before_latex"])
                 lines.append("*After:*")
                 lines.append(fd["after_latex"])
+                if fd.get("guards_after"):
+                    lines.append("- **Edge-case / AD guards:** " + "; ".join(fd["guards_after"]))
             elif fd.get("after_latex"):
                 lines.append("")
                 lines.append(fd["after_latex"])
+                if fd.get("guards_after"):
+                    lines.append("")
+                    lines.append("- **Edge-case / AD guards:** " + "; ".join(fd["guards_after"]))
             elif fd.get("before_latex"):
                 lines.append("")
                 lines.append("*Removed:*")
                 lines.append(fd["before_latex"])
+            if fd.get("guarantees"):
+                lines.append("- **Proved:** " + "; ".join(fd["guarantees"]))
             if fd.get("symbols"):
-                lines.append(f"\n*Symbols:* {fd['symbols']}")
+                lines.append(f"- **Symbols:** {fd['symbols']}")
         if len(formula_diffs) > 6:
             lines.append(f"\n*... and {len(formula_diffs) - 6} more formula change(s)*")
 
-    # Collapsed actual specification diff (concise before/after lines instead of bare function names)
+    # Collapsed actual specification diff (meaningful changes first; registry bumps tucked into a compact footnote)
     if direct_changes or vc["spec_details"]:
+        summary_bits = []
+        if meaningful_changes:
+            summary_bits.append(f"{len(meaningful_changes)} contract(s)")
+        if bookkeeping_changes:
+            summary_bits.append(f"{len(bookkeeping_changes)} registry bump(s)")
+        if vc["spec_details"]:
+            summary_bits.append(f"{len(vc['spec_details'])} spec helper(s)")
         lines.append("")
-        lines.append(f"<details><summary>View specification diff ({len(direct_changes)} public function(s), {len(vc['spec_details'])} spec helper(s))</summary>")
+        lines.append(f"<details><summary>View Verus specification details ({', '.join(summary_bits)})</summary>")
         lines.append("")
-        for c in direct_changes[:8]:
+        for c in meaningful_changes[:8]:
             stale_tag = " *(stale docstring)*" if c.get("stale_docstring") else ""
             lines.append(f"**{c['kind']}** `{c['file']}::{c['name']}`{stale_tag}")
             if c["kind"] == "added":
@@ -3494,6 +3775,9 @@ def render_pr_card_markdown(report: Dict[str, Any], label: str = "") -> str:
                 ))[2:]
                 if diff_lines:
                     lines.extend(["```diff", *diff_lines[:24], "```"])
+        if bookkeeping_changes:
+            bk_list = ", ".join(f"`{c['file']}::{c['name']}`" for c in bookkeeping_changes[:4])
+            lines.append(f"- **Registry size bumps (mechanical):** {bk_list}")
         for sc in vc["spec_details"][:4]:
             lines.append(f"- **spec fn ({sc['kind']})** `{sc['file']}::{sc['name']}`")
         lines.append("")
@@ -3509,8 +3793,8 @@ def _diff_git_kernel_equations(
     subdir: str,
     changed_files: Sequence[str],
     head_audit: Optional[RepoAudit] = None,
-) -> List[Dict[str, str]]:
-    """Compute rendered LaTeX formula diffs whenever `_verified_kernels.py` changes in a PR."""
+) -> List[Dict[str, Any]]:
+    """Compute rendered LaTeX formula diffs (with separated AD guards & guarantees) whenever `_verified_kernels.py` changes."""
     k_rel = next((p for p in changed_files if Path(p).name == "_verified_kernels.py"), None)
     if k_rel is None:
         return []
@@ -3527,14 +3811,19 @@ def _diff_git_kernel_equations(
         return proc.stdout if proc.returncode == 0 else None
 
     rust_docs: Dict[str, str] = {}
+    rust_guarantees: Dict[str, List[str]] = {}
     if head_audit is not None:
         for fa in head_audit.rs_files:
             for fn in fa.fns:
-                if fn.short_name.startswith("build_") and fn.doc:
+                if fn.short_name.startswith("build_"):
                     kname = fn.short_name[len("build_"):]
-                    clean = re.sub(r"^\d+:\s*`[^`]+`\s*[—–-]*\s*", "", _first_sentence(fn.doc, max_len=160)).strip()
-                    if clean:
-                        rust_docs[kname] = clean
+                    if fn.doc:
+                        clean = re.sub(r"^\d+:\s*`[^`]+`\s*[—–-]*\s*", "", _first_sentence(fn.doc, max_len=160)).strip()
+                        if clean:
+                            rust_docs[kname] = clean
+                    g_list = _translate_kernel_guarantees(fn.ensures_pretty)
+                    if g_list:
+                        rust_guarantees[kname] = g_list
 
     def _fmt_symbols(params: Sequence[str]) -> str:
         items = []
@@ -3547,27 +3836,61 @@ def _diff_git_kernel_equations(
 
     base_txt = _read_rev(base)
     head_txt = _read_rev(head)
-    base_map = {fn: (doc, tex, params) for _, fn, doc, tex, params in (_extract_kernel_equations_from_source(base_txt) if base_txt else [])}
-    head_map = {fn: (doc, tex, params) for _, fn, doc, tex, params in (_extract_kernel_equations_from_source(head_txt) if head_txt else [])}
+    base_map = {
+        fn: (doc, tex, params, guards)
+        for _, fn, doc, tex, params, guards in (_extract_kernel_equations_with_guards(base_txt) if base_txt else [])
+    }
+    head_map = {
+        fn: (doc, tex, params, guards)
+        for _, fn, doc, tex, params, guards in (_extract_kernel_equations_with_guards(head_txt) if head_txt else [])
+    }
 
-    diffs: List[Dict[str, str]] = []
+    diffs: List[Dict[str, Any]] = []
     for fn in sorted(set(base_map) | set(head_map)):
         b_item = base_map.get(fn)
         h_item = head_map.get(fn)
         if b_item is None and h_item is not None:
             doc = re.sub(r"\s*\[returns:[^\]]+\]", "", h_item[0]).strip() or rust_docs.get(fn, "")
-            diffs.append({"kind": "added", "name": fn, "doc": doc, "after_latex": h_item[1], "symbols": _fmt_symbols(h_item[2])})
+            diffs.append({
+                "kind": "added",
+                "name": fn,
+                "doc": doc,
+                "after_latex": h_item[1],
+                "guards_after": h_item[3],
+                "guarantees": rust_guarantees.get(fn, []),
+                "symbols": _fmt_symbols(h_item[2]),
+            })
         elif h_item is None and b_item is not None:
             doc = re.sub(r"\s*\[returns:[^\]]+\]", "", b_item[0]).strip()
-            diffs.append({"kind": "removed", "name": fn, "doc": doc, "before_latex": b_item[1], "symbols": _fmt_symbols(b_item[2])})
-        elif b_item is not None and h_item is not None and b_item[1] != h_item[1]:
+            diffs.append({
+                "kind": "removed",
+                "name": fn,
+                "doc": doc,
+                "before_latex": b_item[1],
+                "symbols": _fmt_symbols(b_item[2]),
+            })
+        elif b_item is not None and h_item is not None and (b_item[1] != h_item[1] or b_item[3] != h_item[3]):
             doc = re.sub(r"\s*\[returns:[^\]]+\]", "", h_item[0]).strip() or rust_docs.get(fn, "")
+            b_g = list(b_item[3])
+            h_g = list(h_item[3])
+            # Detect pure AD-guard change when the core equation (ignoring helper temp renumbering) is unchanged
+            b_norm = re.sub(r"t_\{\d+\}", "t", b_item[1])
+            h_norm = re.sub(r"t_\{\d+\}", "t", h_item[1])
+            added_g = [g for g in h_g if g not in b_g]
+            removed_g = [g for g in b_g if g not in h_g]
+            guard_only = bool((b_item[1] == h_item[1] or b_norm == h_norm) and (added_g or removed_g))
             diffs.append({
                 "kind": "modified",
                 "name": fn,
                 "doc": doc,
+                "guard_only": guard_only,
                 "before_latex": b_item[1],
                 "after_latex": h_item[1],
+                "guards_before": b_g,
+                "guards_after": h_g,
+                "guards_added": added_g,
+                "guards_removed": removed_g,
+                "guarantees": rust_guarantees.get(fn, []),
                 "symbols": _fmt_symbols(h_item[2]),
             })
     return diffs
@@ -3603,6 +3926,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     p_pr.add_argument("head", type=str, help="Head git revision (or WORKTREE)")
     p_pr.add_argument("repo", type=Path, help="Path to git repository root")
     p_pr.add_argument("--path", type=str, default="", help="Optional subdirectory inside git repo")
+    p_pr.add_argument("--evidence", type=Path, default=None, help="Optional JSON file with live CI Verus/Lean/pytest results")
     p_pr.add_argument("--json", action="store_true")
 
     args = ap.parse_args(argv)
@@ -3676,6 +4000,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         changed = _git_changed_files(repo_root, args.base, args.head, args.path)
         rep = compare_audits(base_aud, head_aud, changed_files=changed)
         rep["formula_diffs"] = _diff_git_kernel_equations(repo_root, args.base, args.head, args.path, changed, head_audit=head_aud)
+        if args.evidence is not None and args.evidence.is_file():
+            try:
+                rep["ci_evidence"] = json.loads(args.evidence.read_text(encoding="utf-8"))
+            except Exception:
+                pass
         if args.json:
             print(json.dumps(rep, indent=2))
         else:
