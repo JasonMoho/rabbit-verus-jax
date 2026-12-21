@@ -34,7 +34,7 @@ All equations below are emitted directly from Verus-verified Rust and checked by
 | **Dispatch** | Verus-verified Typed CLI / Fit-Plan Dispatch State Machine (Zero Silent Fallbacks). | [`verus/src/dispatch.rs`](../../verus/src/dispatch.rs) |
 | **JAX Code Generator (Internal)** | Verus-verified 1-to-1 AST pretty-printer from the Verus-verified | [`verus/src/emit_jax.rs`](../../verus/src/emit_jax.rs) |
 | **Formula IR (Internal)** | Typed expression IR for verified Rabbit likelihood, morphing, and Barlow-Beeston kernels. | [`verus/src/ir.rs`](../../verus/src/ir.rs) |
-| **Kernels** | Includes `build_all_verified_kernels`, `build_rabbit_half_mthetaalpha`, `build_expected_norm_dense_log_normal`, +25 more | [`verus/src/kernels.rs`](../../verus/src/kernels.rs) |
+| **Kernels** | Includes `build_all_verified_kernels`, `build_rabbit_half_mthetaalpha`, `build_expected_norm_dense_log_normal`, +26 more | [`verus/src/kernels.rs`](../../verus/src/kernels.rs) |
 | **C-ABI Entry Shims (Internal)** | C-ABI shared library entrypoint (`librabbit_verus`) exposing Verus-verified | [`verus/src/lib.rs`](../../verus/src/lib.rs) |
 | **Main** | Includes `run_verified_runtime_checks` | [`verus/src/main.rs`](../../verus/src/main.rs) |
 | **Preprocess** | Verus-verified Native Host Preprocessing, Packing & Validation Kernels. | [`verus/src/preprocess.rs`](../../verus/src/preprocess.rs) |
