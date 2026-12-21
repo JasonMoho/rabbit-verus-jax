@@ -3,7 +3,7 @@
 # Systematic Morphing & Expected Yields
 
 > **5 verified formulas** rendered directly from `_verified_kernels.py`.
-> **Build byte-check:** PASS (`emit_rabbit_jax --check` matched `_verified_kernels.py` byte-for-byte)
+> **Build byte-check:** not checked locally (build the Verus emitter to run `--check`)
 > **Measured parity vs. original:** Sparse/dense systematic packing matches dense TF2 table bit-for-bit (commit `6da9753`)
 
 ## Symbols Used on This Page

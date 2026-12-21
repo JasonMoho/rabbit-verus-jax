@@ -20,7 +20,7 @@
 
 ## Verified Physics Formulas (28 formulas)
 
-> **Build byte-check:** PASS (`emit_rabbit_jax --check` matched `_verified_kernels.py` byte-for-byte) · [Browse all topics](equations/README.md)
+> **Build byte-check:** not checked locally (build the Verus emitter to run `--check`) · [Browse all topics](equations/README.md)
 
 | Physics Topic | Formulas | Measured Parity |
 | :--- | :---: | :--- |

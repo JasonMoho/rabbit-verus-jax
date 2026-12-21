@@ -3,7 +3,7 @@
 # Other Verified Formulas
 
 > **1 verified formulas** rendered directly from `_verified_kernels.py`.
-> **Build byte-check:** PASS (`emit_rabbit_jax --check` matched `_verified_kernels.py` byte-for-byte)
+> **Build byte-check:** not checked locally (build the Verus emitter to run `--check`)
 
 ## Formulas on This Page
 

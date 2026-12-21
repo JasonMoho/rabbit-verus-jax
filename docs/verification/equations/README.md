@@ -3,7 +3,7 @@
 # Verified Physics Equations: `rabbit_jax`
 
 > **28 verified formulas** across **5** topics, rendered automatically from `_verified_kernels.py`.
-> **Build byte-check:** PASS (`emit_rabbit_jax --check` matched `_verified_kernels.py` byte-for-byte)
+> **Build byte-check:** not checked locally (build the Verus emitter to run `--check`)
 > **Measured parity vs. original:** 18k-bin CMS W-mass fit delta m_W = 1.4e-5 MeV vs TensorFlow 2 (8.5 vs 30.8+ GiB VRAM) (commit `6da9753`)
 
 | Topic | Formulas | Measured Parity |
