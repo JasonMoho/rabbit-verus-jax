@@ -17,7 +17,7 @@
 ### `KernelBuilder::zeros_like`
 *No summary comment yet — add a 1-sentence `///` doc comment.*
 
-- **Guarantee:** Proved spec · **Source:** `verus/src/ir.rs:L594` · **Called from:** `tools/verus_audit.py`, `rabbit_jax/_verified_kernels.py`, `rabbit_jax/bbstat.py`
+- **Guarantee:** Proved spec · **Source:** `verus/src/ir.rs:L594` · **Called from:** `rabbit_jax/_verified_kernels.py`, `rabbit_jax/bbstat.py`, `rabbit_jax/constraints.py`
 - **Tested by:** `tests/test_verus_jax_codegen.py::test_all_27_verified_kernels_jit_and_ad_edge_cases`, tests/test_verus_jax_codegen.py::test_all_27_verified_kernels_jit_and_ad_edge_cases *(via `bb_lbeta_normal_mult`)*, tests/test_verus_jax_codegen.py::test_all_27_verified_kernels_jit_and_ad_edge_cases *(via `bb_profile_chisq_normal_mult_full`)*, tests/fuzz_rabbit_adversarial.py::test_adversarial_ieee754_verus_kernel_ad_safety *(via `bb_profile_poisson_normal_mult_full`)*
 
 <details><summary>View Rust/Verus specification</summary>
@@ -88,7 +88,7 @@ pub open spec fn spec_const_ok(c: ConstVal) -> bool
 ### `KernelBuilder::ones_like`
 *No summary comment yet — add a 1-sentence `///` doc comment.*
 
-- **Guarantee:** Proved spec · **Source:** `verus/src/ir.rs:L601` · **Called from:** `tools/verus_audit.py`, `rabbit_jax/_verified_kernels.py`, `rabbit_jax/bbstat.py`
+- **Guarantee:** Proved spec · **Source:** `verus/src/ir.rs:L601` · **Called from:** `rabbit_jax/_verified_kernels.py`, `rabbit_jax/bbstat.py`, `rabbit_jax/fitter.py`
 - **Tested by:** tests/test_verus_jax_codegen.py::test_all_27_verified_kernels_jit_and_ad_edge_cases *(via `bb_profile_poisson_normal_add_lite`)*, tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts *(via `build_bb_profile_poisson_normal_add_lite`)*, tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback *(via `build_bb_profile_poisson_normal_add_lite`)*
 
 <details><summary>View Rust/Verus specification</summary>
