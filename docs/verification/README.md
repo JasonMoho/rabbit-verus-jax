@@ -1,4 +1,4 @@
-# Verification Summary: `Rabbit (Profile-Likelihood Fitter)`
+# Verification Summary: `Rabbit (Profile Likelihood Fits)`
 
 > Generated automatically from source code (`verus-audit docs`). Nothing here is hand-maintained.
 > **Measured parity vs. original:** 18k-bin CMS W-mass fit delta m_W = 1.4e-5 MeV vs TensorFlow 2 (8.5 vs 30.8+ GiB VRAM) (commit `6da9753`)

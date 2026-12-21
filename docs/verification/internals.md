@@ -1,6 +1,6 @@
 [← Back to Verification Summary](README.md)
 
-# Maintainer Internals: `Rabbit (Profile-Likelihood Fitter)`
+# Maintainer Internals: `Rabbit (Profile Likelihood Fits)`
 
 > Internal Rust modules, proof libraries, C-ABI shims, and unverified Python/C++ glue.
 
