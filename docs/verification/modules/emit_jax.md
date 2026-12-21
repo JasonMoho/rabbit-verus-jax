@@ -34,12 +34,12 @@ pub fn emit_module(kernels: &Vec<Kernel>) -> (out: Vec<u8>)
 ```
 **Helper specifications used above:**
 ```rust
-// verus/src/ir.rs:L441
+// verus/src/ir.rs:L443
 pub open spec fn len(&self) -> nat
 {
     self.reg_ranks@.len()
 }
-// verus/src/ir.rs:L174
+// verus/src/ir.rs:L176
 pub open spec fn spec_ad_safe_expr(e: Expr) -> bool
 {
     match e {
@@ -48,12 +48,12 @@ pub open spec fn spec_ad_safe_expr(e: Expr) -> bool
         _ => true,
     }
 }
-// verus/src/ir.rs:L182
+// verus/src/ir.rs:L184
 pub open spec fn spec_ad_safe_kernel(k: Kernel) -> bool
 {
     forall|i: int| 0 <= i < k.stmts@.len() ==> spec_ad_safe_expr((#[trigger] k.stmts@[i]).rhs)
 }
-// verus/src/ir.rs:L94
+// verus/src/ir.rs:L96
 pub open spec fn spec_const_ok(c: ConstVal) -> bool
 {
     match c {
@@ -61,7 +61,7 @@ pub open spec fn spec_const_ok(c: ConstVal) -> bool
         _ => true,
     }
 }
-// verus/src/ir.rs:L101
+// verus/src/ir.rs:L103
 pub open spec fn spec_expr_scoped(e: Expr, bound: nat) -> bool
 {
     match e {

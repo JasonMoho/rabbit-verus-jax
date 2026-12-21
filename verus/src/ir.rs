@@ -1,3 +1,5 @@
+//! Typed expression IR for verified Rabbit likelihood, morphing, and Barlow-Beeston kernels.
+
 use vstd::prelude::*;
 
 verus! {

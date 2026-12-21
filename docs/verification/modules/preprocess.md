@@ -53,7 +53,7 @@ pub fn count_col_nnz_3d(
 ```
 **Helper specifications used above:**
 ```rust
-// verus/src/ir.rs:L441
+// verus/src/ir.rs:L443
 pub open spec fn len(&self) -> nat
 {
     self.reg_ranks@.len()
@@ -103,7 +103,7 @@ pub fn classify_and_plan_hybrid(
 ```
 **Helper specifications used above:**
 ```rust
-// verus/src/ir.rs:L441
+// verus/src/ir.rs:L443
 pub open spec fn len(&self) -> nat
 {
     self.reg_ranks@.len()
@@ -138,7 +138,7 @@ pub fn extract_dense_col_indices(
 ```
 **Helper specifications used above:**
 ```rust
-// verus/src/ir.rs:L441
+// verus/src/ir.rs:L443
 pub open spec fn len(&self) -> nat
 {
     self.reg_ranks@.len()
@@ -199,7 +199,7 @@ pub fn pack_hybrid_logk(
 ```
 **Helper specifications used above:**
 ```rust
-// verus/src/ir.rs:L441
+// verus/src/ir.rs:L443
 pub open spec fn len(&self) -> nat
 {
     self.reg_ranks@.len()
@@ -237,7 +237,7 @@ pub fn compute_chunk_sparse_caps_verified(
 ```
 **Helper specifications used above:**
 ```rust
-// verus/src/ir.rs:L441
+// verus/src/ir.rs:L443
 pub open spec fn len(&self) -> nat
 {
     self.reg_ranks@.len()
@@ -293,7 +293,7 @@ pub fn compute_bb_stats_and_masks(
 ```
 **Helper specifications used above:**
 ```rust
-// verus/src/ir.rs:L441
+// verus/src/ir.rs:L443
 pub open spec fn len(&self) -> nat
 {
     self.reg_ranks@.len()
@@ -352,7 +352,7 @@ pub fn opt_out_low_kstat_folds_verified(
 ```
 **Helper specifications used above:**
 ```rust
-// verus/src/ir.rs:L441
+// verus/src/ir.rs:L443
 pub open spec fn len(&self) -> nat
 {
     self.reg_ranks@.len()
@@ -405,7 +405,7 @@ pub fn share_noisy_folds_verified(
 ```
 **Helper specifications used above:**
 ```rust
-// verus/src/ir.rs:L441
+// verus/src/ir.rs:L443
 pub open spec fn len(&self) -> nat
 {
     self.reg_ranks@.len()
@@ -486,7 +486,7 @@ pub fn validate_index_bounds(indices: &[i64], upper_bound: i64) -> (ok: bool)
 ```
 **Helper specifications used above:**
 ```rust
-// verus/src/ir.rs:L441
+// verus/src/ir.rs:L443
 pub open spec fn len(&self) -> nat
 {
     self.reg_ranks@.len()
@@ -527,7 +527,7 @@ pub fn normalize_floating_mask(
 ```
 **Helper specifications used above:**
 ```rust
-// verus/src/ir.rs:L441
+// verus/src/ir.rs:L443
 pub open spec fn len(&self) -> nat
 {
     self.reg_ranks@.len()
@@ -551,7 +551,7 @@ pub fn validate_constraint_bounds(lb: &[f64], ub: &[f64]) -> (ok: bool)
 ```
 **Helper specifications used above:**
 ```rust
-// verus/src/ir.rs:L441
+// verus/src/ir.rs:L443
 pub open spec fn len(&self) -> nat
 {
     self.reg_ranks@.len()
@@ -588,7 +588,7 @@ pub fn classify_active_bounds(
 ```
 **Helper specifications used above:**
 ```rust
-// verus/src/ir.rs:L441
+// verus/src/ir.rs:L443
 pub open spec fn len(&self) -> nat
 {
     self.reg_ranks@.len()

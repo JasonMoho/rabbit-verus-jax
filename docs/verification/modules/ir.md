@@ -4,6 +4,8 @@
 
 *Source:* `verus/src/ir.rs`
 
+> Typed expression IR for verified Rabbit likelihood, morphing, and Barlow-Beeston kernels.
+
 **Status:** `777 / 778` Rust lines verified (99.9%) · `3` public function(s) · `0` skipped proofs.
 
 | Function | What It Does | Guarantee |
@@ -15,7 +17,7 @@
 ### `KernelBuilder::zeros_like`
 *No summary comment yet — add a 1-sentence `///` doc comment.*
 
-- **Guarantee:** Proved spec · **Source:** `verus/src/ir.rs:L592` · **Called from:** `tools/verus_audit.py`, `rabbit_jax/_verified_kernels.py`, `rabbit_jax/bbstat.py`
+- **Guarantee:** Proved spec · **Source:** `verus/src/ir.rs:L594` · **Called from:** `tools/verus_audit.py`, `rabbit_jax/_verified_kernels.py`, `rabbit_jax/bbstat.py`
 - **Tested by:** `tests/test_verus_jax_codegen.py::test_all_27_verified_kernels_jit_and_ad_edge_cases`, tests/test_verus_jax_codegen.py::test_all_27_verified_kernels_jit_and_ad_edge_cases *(via `bb_lbeta_normal_mult`)*, tests/test_verus_jax_codegen.py::test_all_27_verified_kernels_jit_and_ad_edge_cases *(via `bb_profile_chisq_normal_mult_full`)*, tests/fuzz_rabbit_adversarial.py::test_adversarial_ieee754_verus_kernel_ad_safety *(via `bb_profile_poisson_normal_mult_full`)*
 
 <details><summary>View Rust/Verus specification</summary>
@@ -30,17 +32,17 @@ pub fn zeros_like(&mut self, a: Reg) -> (r: Reg)
 ```
 **Helper specifications used above:**
 ```rust
-// verus/src/ir.rs:L445
+// verus/src/ir.rs:L447
 pub open spec fn has(&self, r: Reg) -> bool
 {
     (r.id as nat) < self.reg_ranks@.len() && self.reg_ranks@[r.id as int] == r.rank
 }
-// verus/src/ir.rs:L441
+// verus/src/ir.rs:L443
 pub open spec fn len(&self) -> nat
 {
     self.reg_ranks@.len()
 }
-// verus/src/ir.rs:L174
+// verus/src/ir.rs:L176
 pub open spec fn spec_ad_safe_expr(e: Expr) -> bool
 {
     match e {
@@ -49,7 +51,7 @@ pub open spec fn spec_ad_safe_expr(e: Expr) -> bool
         _ => true,
     }
 }
-// verus/src/ir.rs:L190
+// verus/src/ir.rs:L192
 pub open spec fn spec_broadcast_rank(r1: Rank, r2: Rank) -> Option<Rank>
 {
     match (r1, r2) {
@@ -63,7 +65,7 @@ pub open spec fn spec_broadcast_rank(r1: Rank, r2: Rank) -> Option<Rank>
         (_, Rank::Any) => Some(Rank::Any),
     }
 }
-// verus/src/ir.rs:L203
+// verus/src/ir.rs:L205
 pub open spec fn spec_broadcast_rank3(r1: Rank, r2: Rank, r3: Rank) -> Option<Rank>
 {
     match spec_broadcast_rank(r1, r2) {
@@ -71,7 +73,7 @@ pub open spec fn spec_broadcast_rank3(r1: Rank, r2: Rank, r3: Rank) -> Option<Ra
         None => None,
     }
 }
-// verus/src/ir.rs:L94
+// verus/src/ir.rs:L96
 pub open spec fn spec_const_ok(c: ConstVal) -> bool
 {
     match c {
@@ -86,7 +88,7 @@ pub open spec fn spec_const_ok(c: ConstVal) -> bool
 ### `KernelBuilder::ones_like`
 *No summary comment yet — add a 1-sentence `///` doc comment.*
 
-- **Guarantee:** Proved spec · **Source:** `verus/src/ir.rs:L599` · **Called from:** `tools/verus_audit.py`, `rabbit_jax/_verified_kernels.py`, `rabbit_jax/bbstat.py`
+- **Guarantee:** Proved spec · **Source:** `verus/src/ir.rs:L601` · **Called from:** `tools/verus_audit.py`, `rabbit_jax/_verified_kernels.py`, `rabbit_jax/bbstat.py`
 - **Tested by:** tests/test_verus_jax_codegen.py::test_all_27_verified_kernels_jit_and_ad_edge_cases *(via `bb_profile_poisson_normal_add_lite`)*, tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts *(via `build_bb_profile_poisson_normal_add_lite`)*, tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback *(via `build_bb_profile_poisson_normal_add_lite`)*
 
 <details><summary>View Rust/Verus specification</summary>
@@ -101,17 +103,17 @@ pub fn ones_like(&mut self, a: Reg) -> (r: Reg)
 ```
 **Helper specifications used above:**
 ```rust
-// verus/src/ir.rs:L445
+// verus/src/ir.rs:L447
 pub open spec fn has(&self, r: Reg) -> bool
 {
     (r.id as nat) < self.reg_ranks@.len() && self.reg_ranks@[r.id as int] == r.rank
 }
-// verus/src/ir.rs:L441
+// verus/src/ir.rs:L443
 pub open spec fn len(&self) -> nat
 {
     self.reg_ranks@.len()
 }
-// verus/src/ir.rs:L174
+// verus/src/ir.rs:L176
 pub open spec fn spec_ad_safe_expr(e: Expr) -> bool
 {
     match e {
@@ -120,7 +122,7 @@ pub open spec fn spec_ad_safe_expr(e: Expr) -> bool
         _ => true,
     }
 }
-// verus/src/ir.rs:L190
+// verus/src/ir.rs:L192
 pub open spec fn spec_broadcast_rank(r1: Rank, r2: Rank) -> Option<Rank>
 {
     match (r1, r2) {
@@ -134,7 +136,7 @@ pub open spec fn spec_broadcast_rank(r1: Rank, r2: Rank) -> Option<Rank>
         (_, Rank::Any) => Some(Rank::Any),
     }
 }
-// verus/src/ir.rs:L203
+// verus/src/ir.rs:L205
 pub open spec fn spec_broadcast_rank3(r1: Rank, r2: Rank, r3: Rank) -> Option<Rank>
 {
     match spec_broadcast_rank(r1, r2) {
@@ -142,7 +144,7 @@ pub open spec fn spec_broadcast_rank3(r1: Rank, r2: Rank, r3: Rank) -> Option<Ra
         None => None,
     }
 }
-// verus/src/ir.rs:L94
+// verus/src/ir.rs:L96
 pub open spec fn spec_const_ok(c: ConstVal) -> bool
 {
     match c {
@@ -157,7 +159,7 @@ pub open spec fn spec_const_ok(c: ConstVal) -> bool
 ### `KernelBuilder::where_`
 *No summary comment yet — add a 1-sentence `///` doc comment.*
 
-- **Guarantee:** Proved spec · **Source:** `verus/src/ir.rs:L713` · **Called from:** `tools/verus_audit.py`
+- **Guarantee:** Proved spec · **Source:** `verus/src/ir.rs:L715` · **Called from:** `tools/verus_audit.py`
 - **Tested by:** tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts *(via `build_bb_lbeta_normal_mult`)*, tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback *(via `build_bb_lbeta_normal_mult`)*
 
 <details><summary>View Rust/Verus specification</summary>
@@ -173,17 +175,17 @@ pub fn where_(&mut self, c: Reg, t: Reg, f: Reg) -> (r: Reg)
 ```
 **Helper specifications used above:**
 ```rust
-// verus/src/ir.rs:L445
+// verus/src/ir.rs:L447
 pub open spec fn has(&self, r: Reg) -> bool
 {
     (r.id as nat) < self.reg_ranks@.len() && self.reg_ranks@[r.id as int] == r.rank
 }
-// verus/src/ir.rs:L441
+// verus/src/ir.rs:L443
 pub open spec fn len(&self) -> nat
 {
     self.reg_ranks@.len()
 }
-// verus/src/ir.rs:L174
+// verus/src/ir.rs:L176
 pub open spec fn spec_ad_safe_expr(e: Expr) -> bool
 {
     match e {
@@ -192,7 +194,7 @@ pub open spec fn spec_ad_safe_expr(e: Expr) -> bool
         _ => true,
     }
 }
-// verus/src/ir.rs:L190
+// verus/src/ir.rs:L192
 pub open spec fn spec_broadcast_rank(r1: Rank, r2: Rank) -> Option<Rank>
 {
     match (r1, r2) {
@@ -206,7 +208,7 @@ pub open spec fn spec_broadcast_rank(r1: Rank, r2: Rank) -> Option<Rank>
         (_, Rank::Any) => Some(Rank::Any),
     }
 }
-// verus/src/ir.rs:L203
+// verus/src/ir.rs:L205
 pub open spec fn spec_broadcast_rank3(r1: Rank, r2: Rank, r3: Rank) -> Option<Rank>
 {
     match spec_broadcast_rank(r1, r2) {
@@ -214,7 +216,7 @@ pub open spec fn spec_broadcast_rank3(r1: Rank, r2: Rank, r3: Rank) -> Option<Ra
         None => None,
     }
 }
-// verus/src/ir.rs:L94
+// verus/src/ir.rs:L96
 pub open spec fn spec_const_ok(c: ConstVal) -> bool
 {
     match c {
@@ -231,7 +233,7 @@ pub open spec fn spec_const_ok(c: ConstVal) -> bool
 #### `broadcast_rank`
 *No summary comment yet — add a 1-sentence `///` doc comment.*
 
-- **Guarantee:** Proved spec · **Source:** `verus/src/ir.rs:L388`
+- **Guarantee:** Proved spec · **Source:** `verus/src/ir.rs:L390`
 - **Tested by:** tests/test_rabbit_dropin.py::test_dropin_rabbit_python_imports_zero_tensorflow *(via `centred_barrier -> clip`)*, tests/test_verus_jax_codegen.py::test_all_27_verified_kernels_jit_and_ad_edge_cases *(via `expected_norm_dense_log_normal -> clip`)*, tests/test_verus_jax_codegen.py::test_all_27_verified_kernels_jit_and_ad_edge_cases *(via `expected_norm_sparse_log_normal -> clip`)*, tests/test_verus_jax_codegen.py::test_all_27_verified_kernels_jit_and_ad_edge_cases *(via `rabbit_half_mthetaalpha -> clip`)*
 
 <details><summary>View Rust/Verus specification</summary>
@@ -243,7 +245,7 @@ pub fn broadcast_rank(r1: Rank, r2: Rank) -> (res: Rank)
 ```
 **Helper specifications used above:**
 ```rust
-// verus/src/ir.rs:L190
+// verus/src/ir.rs:L192
 pub open spec fn spec_broadcast_rank(r1: Rank, r2: Rank) -> Option<Rank>
 {
     match (r1, r2) {
@@ -263,7 +265,7 @@ pub open spec fn spec_broadcast_rank(r1: Rank, r2: Rank) -> Option<Rank>
 #### `KernelBuilder::new`
 *No summary comment yet — add a 1-sentence `///` doc comment.*
 
-- **Guarantee:** Proved spec · **Source:** `verus/src/ir.rs:L449`
+- **Guarantee:** Proved spec · **Source:** `verus/src/ir.rs:L451`
 - **Tested by:** *covered by downstream integration tests (no direct unit test match)*
 
 <details><summary>View Rust/Verus specification</summary>
@@ -280,12 +282,12 @@ pub fn new(name_id: usize, param_ranks: Vec<Rank>) -> (b: Self)
 ```
 **Helper specifications used above:**
 ```rust
-// verus/src/ir.rs:L441
+// verus/src/ir.rs:L443
 pub open spec fn len(&self) -> nat
 {
     self.reg_ranks@.len()
 }
-// verus/src/ir.rs:L174
+// verus/src/ir.rs:L176
 pub open spec fn spec_ad_safe_expr(e: Expr) -> bool
 {
     match e {
@@ -294,7 +296,7 @@ pub open spec fn spec_ad_safe_expr(e: Expr) -> bool
         _ => true,
     }
 }
-// verus/src/ir.rs:L190
+// verus/src/ir.rs:L192
 pub open spec fn spec_broadcast_rank(r1: Rank, r2: Rank) -> Option<Rank>
 {
     match (r1, r2) {
@@ -308,7 +310,7 @@ pub open spec fn spec_broadcast_rank(r1: Rank, r2: Rank) -> Option<Rank>
         (_, Rank::Any) => Some(Rank::Any),
     }
 }
-// verus/src/ir.rs:L203
+// verus/src/ir.rs:L205
 pub open spec fn spec_broadcast_rank3(r1: Rank, r2: Rank, r3: Rank) -> Option<Rank>
 {
     match spec_broadcast_rank(r1, r2) {
@@ -316,7 +318,7 @@ pub open spec fn spec_broadcast_rank3(r1: Rank, r2: Rank, r3: Rank) -> Option<Ra
         None => None,
     }
 }
-// verus/src/ir.rs:L94
+// verus/src/ir.rs:L96
 pub open spec fn spec_const_ok(c: ConstVal) -> bool
 {
     match c {
@@ -324,7 +326,7 @@ pub open spec fn spec_const_ok(c: ConstVal) -> bool
         _ => true,
     }
 }
-// verus/src/ir.rs:L101
+// verus/src/ir.rs:L103
 pub open spec fn spec_expr_scoped(e: Expr, bound: nat) -> bool
 {
     match e {
@@ -390,7 +392,7 @@ pub open spec fn spec_expr_scoped(e: Expr, bound: nat) -> bool
 #### `KernelBuilder::param`
 *No summary comment yet — add a 1-sentence `///` doc comment.*
 
-- **Guarantee:** Proved spec · **Source:** `verus/src/ir.rs:L481`
+- **Guarantee:** Proved spec · **Source:** `verus/src/ir.rs:L483`
 - **Tested by:** `tests/test_issue1_constrained_external.py::test_trust_constr_skips_dense_hessian_with_no_hessian_no_edm`, tests/test_issue1_constrained_external.py::test_trust_constr_skips_dense_hessian_with_no_hessian_no_edm *(via `compute`)*, tests/test_issue1_constrained_external.py::test_external_callback_constrained_cli_hdf5_minimizer_record_and_two_pass *(via `compute_batched`)*, tests/test_rabbit_dropin.py::test_dropin_rabbit_python_imports_zero_tensorflow *(via `load_model`)*
 
 <details><summary>View Rust/Verus specification</summary>
@@ -407,17 +409,17 @@ pub fn param(&self, idx: usize) -> (r: Reg)
 ```
 **Helper specifications used above:**
 ```rust
-// verus/src/ir.rs:L445
+// verus/src/ir.rs:L447
 pub open spec fn has(&self, r: Reg) -> bool
 {
     (r.id as nat) < self.reg_ranks@.len() && self.reg_ranks@[r.id as int] == r.rank
 }
-// verus/src/ir.rs:L441
+// verus/src/ir.rs:L443
 pub open spec fn len(&self) -> nat
 {
     self.reg_ranks@.len()
 }
-// verus/src/ir.rs:L174
+// verus/src/ir.rs:L176
 pub open spec fn spec_ad_safe_expr(e: Expr) -> bool
 {
     match e {
@@ -426,7 +428,7 @@ pub open spec fn spec_ad_safe_expr(e: Expr) -> bool
         _ => true,
     }
 }
-// verus/src/ir.rs:L190
+// verus/src/ir.rs:L192
 pub open spec fn spec_broadcast_rank(r1: Rank, r2: Rank) -> Option<Rank>
 {
     match (r1, r2) {
@@ -440,7 +442,7 @@ pub open spec fn spec_broadcast_rank(r1: Rank, r2: Rank) -> Option<Rank>
         (_, Rank::Any) => Some(Rank::Any),
     }
 }
-// verus/src/ir.rs:L203
+// verus/src/ir.rs:L205
 pub open spec fn spec_broadcast_rank3(r1: Rank, r2: Rank, r3: Rank) -> Option<Rank>
 {
     match spec_broadcast_rank(r1, r2) {
@@ -448,7 +450,7 @@ pub open spec fn spec_broadcast_rank3(r1: Rank, r2: Rank, r3: Rank) -> Option<Ra
         None => None,
     }
 }
-// verus/src/ir.rs:L94
+// verus/src/ir.rs:L96
 pub open spec fn spec_const_ok(c: ConstVal) -> bool
 {
     match c {
@@ -463,7 +465,7 @@ pub open spec fn spec_const_ok(c: ConstVal) -> bool
 #### `KernelBuilder::c`
 *No summary comment yet — add a 1-sentence `///` doc comment.*
 
-- **Guarantee:** Proved spec · **Source:** `verus/src/ir.rs:L541`
+- **Guarantee:** Proved spec · **Source:** `verus/src/ir.rs:L543`
 - **Tested by:** *covered by downstream integration tests (no direct unit test match)*
 
 <details><summary>View Rust/Verus specification</summary>
@@ -484,17 +486,17 @@ pub fn c(&mut self, val: ConstVal) -> (r: Reg)
 ```
 **Helper specifications used above:**
 ```rust
-// verus/src/ir.rs:L445
+// verus/src/ir.rs:L447
 pub open spec fn has(&self, r: Reg) -> bool
 {
     (r.id as nat) < self.reg_ranks@.len() && self.reg_ranks@[r.id as int] == r.rank
 }
-// verus/src/ir.rs:L441
+// verus/src/ir.rs:L443
 pub open spec fn len(&self) -> nat
 {
     self.reg_ranks@.len()
 }
-// verus/src/ir.rs:L174
+// verus/src/ir.rs:L176
 pub open spec fn spec_ad_safe_expr(e: Expr) -> bool
 {
     match e {
@@ -503,7 +505,7 @@ pub open spec fn spec_ad_safe_expr(e: Expr) -> bool
         _ => true,
     }
 }
-// verus/src/ir.rs:L190
+// verus/src/ir.rs:L192
 pub open spec fn spec_broadcast_rank(r1: Rank, r2: Rank) -> Option<Rank>
 {
     match (r1, r2) {
@@ -517,7 +519,7 @@ pub open spec fn spec_broadcast_rank(r1: Rank, r2: Rank) -> Option<Rank>
         (_, Rank::Any) => Some(Rank::Any),
     }
 }
-// verus/src/ir.rs:L203
+// verus/src/ir.rs:L205
 pub open spec fn spec_broadcast_rank3(r1: Rank, r2: Rank, r3: Rank) -> Option<Rank>
 {
     match spec_broadcast_rank(r1, r2) {
@@ -525,7 +527,7 @@ pub open spec fn spec_broadcast_rank3(r1: Rank, r2: Rank, r3: Rank) -> Option<Ra
         None => None,
     }
 }
-// verus/src/ir.rs:L94
+// verus/src/ir.rs:L96
 pub open spec fn spec_const_ok(c: ConstVal) -> bool
 {
     match c {
@@ -540,7 +542,7 @@ pub open spec fn spec_const_ok(c: ConstVal) -> bool
 #### `KernelBuilder::neg`
 *No summary comment yet — add a 1-sentence `///` doc comment.*
 
-- **Guarantee:** Proved spec · **Source:** `verus/src/ir.rs:L557`
+- **Guarantee:** Proved spec · **Source:** `verus/src/ir.rs:L559`
 - **Tested by:** *covered by downstream integration tests (no direct unit test match)*
 
 <details><summary>View Rust/Verus specification</summary>
@@ -555,17 +557,17 @@ pub fn neg(&mut self, a: Reg) -> (r: Reg)
 ```
 **Helper specifications used above:**
 ```rust
-// verus/src/ir.rs:L445
+// verus/src/ir.rs:L447
 pub open spec fn has(&self, r: Reg) -> bool
 {
     (r.id as nat) < self.reg_ranks@.len() && self.reg_ranks@[r.id as int] == r.rank
 }
-// verus/src/ir.rs:L441
+// verus/src/ir.rs:L443
 pub open spec fn len(&self) -> nat
 {
     self.reg_ranks@.len()
 }
-// verus/src/ir.rs:L174
+// verus/src/ir.rs:L176
 pub open spec fn spec_ad_safe_expr(e: Expr) -> bool
 {
     match e {
@@ -574,7 +576,7 @@ pub open spec fn spec_ad_safe_expr(e: Expr) -> bool
         _ => true,
     }
 }
-// verus/src/ir.rs:L190
+// verus/src/ir.rs:L192
 pub open spec fn spec_broadcast_rank(r1: Rank, r2: Rank) -> Option<Rank>
 {
     match (r1, r2) {
@@ -588,7 +590,7 @@ pub open spec fn spec_broadcast_rank(r1: Rank, r2: Rank) -> Option<Rank>
         (_, Rank::Any) => Some(Rank::Any),
     }
 }
-// verus/src/ir.rs:L203
+// verus/src/ir.rs:L205
 pub open spec fn spec_broadcast_rank3(r1: Rank, r2: Rank, r3: Rank) -> Option<Rank>
 {
     match spec_broadcast_rank(r1, r2) {
@@ -596,7 +598,7 @@ pub open spec fn spec_broadcast_rank3(r1: Rank, r2: Rank, r3: Rank) -> Option<Ra
         None => None,
     }
 }
-// verus/src/ir.rs:L94
+// verus/src/ir.rs:L96
 pub open spec fn spec_const_ok(c: ConstVal) -> bool
 {
     match c {
@@ -611,7 +613,7 @@ pub open spec fn spec_const_ok(c: ConstVal) -> bool
 #### `KernelBuilder::abs`
 *No summary comment yet — add a 1-sentence `///` doc comment.*
 
-- **Guarantee:** Proved spec · **Source:** `verus/src/ir.rs:L564`
+- **Guarantee:** Proved spec · **Source:** `verus/src/ir.rs:L566`
 - **Tested by:** *covered by downstream integration tests (no direct unit test match)*
 
 <details><summary>View Rust/Verus specification</summary>
@@ -626,17 +628,17 @@ pub fn abs(&mut self, a: Reg) -> (r: Reg)
 ```
 **Helper specifications used above:**
 ```rust
-// verus/src/ir.rs:L445
+// verus/src/ir.rs:L447
 pub open spec fn has(&self, r: Reg) -> bool
 {
     (r.id as nat) < self.reg_ranks@.len() && self.reg_ranks@[r.id as int] == r.rank
 }
-// verus/src/ir.rs:L441
+// verus/src/ir.rs:L443
 pub open spec fn len(&self) -> nat
 {
     self.reg_ranks@.len()
 }
-// verus/src/ir.rs:L174
+// verus/src/ir.rs:L176
 pub open spec fn spec_ad_safe_expr(e: Expr) -> bool
 {
     match e {
@@ -645,7 +647,7 @@ pub open spec fn spec_ad_safe_expr(e: Expr) -> bool
         _ => true,
     }
 }
-// verus/src/ir.rs:L190
+// verus/src/ir.rs:L192
 pub open spec fn spec_broadcast_rank(r1: Rank, r2: Rank) -> Option<Rank>
 {
     match (r1, r2) {
@@ -659,7 +661,7 @@ pub open spec fn spec_broadcast_rank(r1: Rank, r2: Rank) -> Option<Rank>
         (_, Rank::Any) => Some(Rank::Any),
     }
 }
-// verus/src/ir.rs:L203
+// verus/src/ir.rs:L205
 pub open spec fn spec_broadcast_rank3(r1: Rank, r2: Rank, r3: Rank) -> Option<Rank>
 {
     match spec_broadcast_rank(r1, r2) {
@@ -667,7 +669,7 @@ pub open spec fn spec_broadcast_rank3(r1: Rank, r2: Rank, r3: Rank) -> Option<Ra
         None => None,
     }
 }
-// verus/src/ir.rs:L94
+// verus/src/ir.rs:L96
 pub open spec fn spec_const_ok(c: ConstVal) -> bool
 {
     match c {
@@ -682,7 +684,7 @@ pub open spec fn spec_const_ok(c: ConstVal) -> bool
 #### `KernelBuilder::sq`
 *No summary comment yet — add a 1-sentence `///` doc comment.*
 
-- **Guarantee:** Proved spec · **Source:** `verus/src/ir.rs:L571`
+- **Guarantee:** Proved spec · **Source:** `verus/src/ir.rs:L573`
 - **Tested by:** *covered by downstream integration tests (no direct unit test match)*
 
 <details><summary>View Rust/Verus specification</summary>
@@ -697,17 +699,17 @@ pub fn sq(&mut self, a: Reg) -> (r: Reg)
 ```
 **Helper specifications used above:**
 ```rust
-// verus/src/ir.rs:L445
+// verus/src/ir.rs:L447
 pub open spec fn has(&self, r: Reg) -> bool
 {
     (r.id as nat) < self.reg_ranks@.len() && self.reg_ranks@[r.id as int] == r.rank
 }
-// verus/src/ir.rs:L441
+// verus/src/ir.rs:L443
 pub open spec fn len(&self) -> nat
 {
     self.reg_ranks@.len()
 }
-// verus/src/ir.rs:L174
+// verus/src/ir.rs:L176
 pub open spec fn spec_ad_safe_expr(e: Expr) -> bool
 {
     match e {
@@ -716,7 +718,7 @@ pub open spec fn spec_ad_safe_expr(e: Expr) -> bool
         _ => true,
     }
 }
-// verus/src/ir.rs:L190
+// verus/src/ir.rs:L192
 pub open spec fn spec_broadcast_rank(r1: Rank, r2: Rank) -> Option<Rank>
 {
     match (r1, r2) {
@@ -730,7 +732,7 @@ pub open spec fn spec_broadcast_rank(r1: Rank, r2: Rank) -> Option<Rank>
         (_, Rank::Any) => Some(Rank::Any),
     }
 }
-// verus/src/ir.rs:L203
+// verus/src/ir.rs:L205
 pub open spec fn spec_broadcast_rank3(r1: Rank, r2: Rank, r3: Rank) -> Option<Rank>
 {
     match spec_broadcast_rank(r1, r2) {
@@ -738,7 +740,7 @@ pub open spec fn spec_broadcast_rank3(r1: Rank, r2: Rank, r3: Rank) -> Option<Ra
         None => None,
     }
 }
-// verus/src/ir.rs:L94
+// verus/src/ir.rs:L96
 pub open spec fn spec_const_ok(c: ConstVal) -> bool
 {
     match c {
@@ -753,7 +755,7 @@ pub open spec fn spec_const_ok(c: ConstVal) -> bool
 #### `KernelBuilder::clipped_exp`
 *No summary comment yet — add a 1-sentence `///` doc comment.*
 
-- **Guarantee:** Proved spec · **Source:** `verus/src/ir.rs:L578`
+- **Guarantee:** Proved spec · **Source:** `verus/src/ir.rs:L580`
 - **Tested by:** tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts *(via `build_expected_norm_dense_log_normal`)*, tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback *(via `build_expected_norm_dense_log_normal`)*
 
 <details><summary>View Rust/Verus specification</summary>
@@ -768,17 +770,17 @@ pub fn clipped_exp(&mut self, a: Reg) -> (r: Reg)
 ```
 **Helper specifications used above:**
 ```rust
-// verus/src/ir.rs:L445
+// verus/src/ir.rs:L447
 pub open spec fn has(&self, r: Reg) -> bool
 {
     (r.id as nat) < self.reg_ranks@.len() && self.reg_ranks@[r.id as int] == r.rank
 }
-// verus/src/ir.rs:L441
+// verus/src/ir.rs:L443
 pub open spec fn len(&self) -> nat
 {
     self.reg_ranks@.len()
 }
-// verus/src/ir.rs:L174
+// verus/src/ir.rs:L176
 pub open spec fn spec_ad_safe_expr(e: Expr) -> bool
 {
     match e {
@@ -787,7 +789,7 @@ pub open spec fn spec_ad_safe_expr(e: Expr) -> bool
         _ => true,
     }
 }
-// verus/src/ir.rs:L190
+// verus/src/ir.rs:L192
 pub open spec fn spec_broadcast_rank(r1: Rank, r2: Rank) -> Option<Rank>
 {
     match (r1, r2) {
@@ -801,7 +803,7 @@ pub open spec fn spec_broadcast_rank(r1: Rank, r2: Rank) -> Option<Rank>
         (_, Rank::Any) => Some(Rank::Any),
     }
 }
-// verus/src/ir.rs:L203
+// verus/src/ir.rs:L205
 pub open spec fn spec_broadcast_rank3(r1: Rank, r2: Rank, r3: Rank) -> Option<Rank>
 {
     match spec_broadcast_rank(r1, r2) {
@@ -809,7 +811,7 @@ pub open spec fn spec_broadcast_rank3(r1: Rank, r2: Rank, r3: Rank) -> Option<Ra
         None => None,
     }
 }
-// verus/src/ir.rs:L94
+// verus/src/ir.rs:L96
 pub open spec fn spec_const_ok(c: ConstVal) -> bool
 {
     match c {
@@ -824,7 +826,7 @@ pub open spec fn spec_const_ok(c: ConstVal) -> bool
 #### `KernelBuilder::sqrt_safe`
 *No summary comment yet — add a 1-sentence `///` doc comment.*
 
-- **Guarantee:** Proved spec · **Source:** `verus/src/ir.rs:L585`
+- **Guarantee:** Proved spec · **Source:** `verus/src/ir.rs:L587`
 - **Tested by:** tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts *(via `build_global_impacts_data_stat_rem`)*, tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback *(via `build_global_impacts_data_stat_rem`)*
 
 <details><summary>View Rust/Verus specification</summary>
@@ -839,17 +841,17 @@ pub fn sqrt_safe(&mut self, a: Reg) -> (r: Reg)
 ```
 **Helper specifications used above:**
 ```rust
-// verus/src/ir.rs:L445
+// verus/src/ir.rs:L447
 pub open spec fn has(&self, r: Reg) -> bool
 {
     (r.id as nat) < self.reg_ranks@.len() && self.reg_ranks@[r.id as int] == r.rank
 }
-// verus/src/ir.rs:L441
+// verus/src/ir.rs:L443
 pub open spec fn len(&self) -> nat
 {
     self.reg_ranks@.len()
 }
-// verus/src/ir.rs:L174
+// verus/src/ir.rs:L176
 pub open spec fn spec_ad_safe_expr(e: Expr) -> bool
 {
     match e {
@@ -858,7 +860,7 @@ pub open spec fn spec_ad_safe_expr(e: Expr) -> bool
         _ => true,
     }
 }
-// verus/src/ir.rs:L190
+// verus/src/ir.rs:L192
 pub open spec fn spec_broadcast_rank(r1: Rank, r2: Rank) -> Option<Rank>
 {
     match (r1, r2) {
@@ -872,7 +874,7 @@ pub open spec fn spec_broadcast_rank(r1: Rank, r2: Rank) -> Option<Rank>
         (_, Rank::Any) => Some(Rank::Any),
     }
 }
-// verus/src/ir.rs:L203
+// verus/src/ir.rs:L205
 pub open spec fn spec_broadcast_rank3(r1: Rank, r2: Rank, r3: Rank) -> Option<Rank>
 {
     match spec_broadcast_rank(r1, r2) {
@@ -880,7 +882,7 @@ pub open spec fn spec_broadcast_rank3(r1: Rank, r2: Rank, r3: Rank) -> Option<Ra
         None => None,
     }
 }
-// verus/src/ir.rs:L94
+// verus/src/ir.rs:L96
 pub open spec fn spec_const_ok(c: ConstVal) -> bool
 {
     match c {
@@ -895,7 +897,7 @@ pub open spec fn spec_const_ok(c: ConstVal) -> bool
 #### `KernelBuilder::not_`
 *No summary comment yet — add a 1-sentence `///` doc comment.*
 
-- **Guarantee:** Proved spec · **Source:** `verus/src/ir.rs:L606`
+- **Guarantee:** Proved spec · **Source:** `verus/src/ir.rs:L608`
 - **Tested by:** tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts *(via `build_poisson_saturated_nll`)*, tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback *(via `build_poisson_saturated_nll`)*
 
 <details><summary>View Rust/Verus specification</summary>
@@ -910,17 +912,17 @@ pub fn not_(&mut self, a: Reg) -> (r: Reg)
 ```
 **Helper specifications used above:**
 ```rust
-// verus/src/ir.rs:L445
+// verus/src/ir.rs:L447
 pub open spec fn has(&self, r: Reg) -> bool
 {
     (r.id as nat) < self.reg_ranks@.len() && self.reg_ranks@[r.id as int] == r.rank
 }
-// verus/src/ir.rs:L441
+// verus/src/ir.rs:L443
 pub open spec fn len(&self) -> nat
 {
     self.reg_ranks@.len()
 }
-// verus/src/ir.rs:L174
+// verus/src/ir.rs:L176
 pub open spec fn spec_ad_safe_expr(e: Expr) -> bool
 {
     match e {
@@ -929,7 +931,7 @@ pub open spec fn spec_ad_safe_expr(e: Expr) -> bool
         _ => true,
     }
 }
-// verus/src/ir.rs:L190
+// verus/src/ir.rs:L192
 pub open spec fn spec_broadcast_rank(r1: Rank, r2: Rank) -> Option<Rank>
 {
     match (r1, r2) {
@@ -943,7 +945,7 @@ pub open spec fn spec_broadcast_rank(r1: Rank, r2: Rank) -> Option<Rank>
         (_, Rank::Any) => Some(Rank::Any),
     }
 }
-// verus/src/ir.rs:L203
+// verus/src/ir.rs:L205
 pub open spec fn spec_broadcast_rank3(r1: Rank, r2: Rank, r3: Rank) -> Option<Rank>
 {
     match spec_broadcast_rank(r1, r2) {
@@ -951,7 +953,7 @@ pub open spec fn spec_broadcast_rank3(r1: Rank, r2: Rank, r3: Rank) -> Option<Ra
         None => None,
     }
 }
-// verus/src/ir.rs:L94
+// verus/src/ir.rs:L96
 pub open spec fn spec_const_ok(c: ConstVal) -> bool
 {
     match c {
@@ -966,7 +968,7 @@ pub open spec fn spec_const_ok(c: ConstVal) -> bool
 #### `KernelBuilder::add`
 *No summary comment yet — add a 1-sentence `///` doc comment.*
 
-- **Guarantee:** Proved spec · **Source:** `verus/src/ir.rs:L613`
+- **Guarantee:** Proved spec · **Source:** `verus/src/ir.rs:L615`
 - **Tested by:** *covered by downstream integration tests (no direct unit test match)*
 
 <details><summary>View Rust/Verus specification</summary>
@@ -982,17 +984,17 @@ pub fn add(&mut self, a: Reg, b: Reg) -> (r: Reg)
 ```
 **Helper specifications used above:**
 ```rust
-// verus/src/ir.rs:L445
+// verus/src/ir.rs:L447
 pub open spec fn has(&self, r: Reg) -> bool
 {
     (r.id as nat) < self.reg_ranks@.len() && self.reg_ranks@[r.id as int] == r.rank
 }
-// verus/src/ir.rs:L441
+// verus/src/ir.rs:L443
 pub open spec fn len(&self) -> nat
 {
     self.reg_ranks@.len()
 }
-// verus/src/ir.rs:L174
+// verus/src/ir.rs:L176
 pub open spec fn spec_ad_safe_expr(e: Expr) -> bool
 {
     match e {
@@ -1001,7 +1003,7 @@ pub open spec fn spec_ad_safe_expr(e: Expr) -> bool
         _ => true,
     }
 }
-// verus/src/ir.rs:L190
+// verus/src/ir.rs:L192
 pub open spec fn spec_broadcast_rank(r1: Rank, r2: Rank) -> Option<Rank>
 {
     match (r1, r2) {
@@ -1015,7 +1017,7 @@ pub open spec fn spec_broadcast_rank(r1: Rank, r2: Rank) -> Option<Rank>
         (_, Rank::Any) => Some(Rank::Any),
     }
 }
-// verus/src/ir.rs:L203
+// verus/src/ir.rs:L205
 pub open spec fn spec_broadcast_rank3(r1: Rank, r2: Rank, r3: Rank) -> Option<Rank>
 {
     match spec_broadcast_rank(r1, r2) {
@@ -1023,7 +1025,7 @@ pub open spec fn spec_broadcast_rank3(r1: Rank, r2: Rank, r3: Rank) -> Option<Ra
         None => None,
     }
 }
-// verus/src/ir.rs:L94
+// verus/src/ir.rs:L96
 pub open spec fn spec_const_ok(c: ConstVal) -> bool
 {
     match c {
@@ -1038,7 +1040,7 @@ pub open spec fn spec_const_ok(c: ConstVal) -> bool
 #### `KernelBuilder::sub`
 *No summary comment yet — add a 1-sentence `///` doc comment.*
 
-- **Guarantee:** Proved spec · **Source:** `verus/src/ir.rs:L621`
+- **Guarantee:** Proved spec · **Source:** `verus/src/ir.rs:L623`
 - **Tested by:** *covered by downstream integration tests (no direct unit test match)*
 
 <details><summary>View Rust/Verus specification</summary>
@@ -1054,17 +1056,17 @@ pub fn sub(&mut self, a: Reg, b: Reg) -> (r: Reg)
 ```
 **Helper specifications used above:**
 ```rust
-// verus/src/ir.rs:L445
+// verus/src/ir.rs:L447
 pub open spec fn has(&self, r: Reg) -> bool
 {
     (r.id as nat) < self.reg_ranks@.len() && self.reg_ranks@[r.id as int] == r.rank
 }
-// verus/src/ir.rs:L441
+// verus/src/ir.rs:L443
 pub open spec fn len(&self) -> nat
 {
     self.reg_ranks@.len()
 }
-// verus/src/ir.rs:L174
+// verus/src/ir.rs:L176
 pub open spec fn spec_ad_safe_expr(e: Expr) -> bool
 {
     match e {
@@ -1073,7 +1075,7 @@ pub open spec fn spec_ad_safe_expr(e: Expr) -> bool
         _ => true,
     }
 }
-// verus/src/ir.rs:L190
+// verus/src/ir.rs:L192
 pub open spec fn spec_broadcast_rank(r1: Rank, r2: Rank) -> Option<Rank>
 {
     match (r1, r2) {
@@ -1087,7 +1089,7 @@ pub open spec fn spec_broadcast_rank(r1: Rank, r2: Rank) -> Option<Rank>
         (_, Rank::Any) => Some(Rank::Any),
     }
 }
-// verus/src/ir.rs:L203
+// verus/src/ir.rs:L205
 pub open spec fn spec_broadcast_rank3(r1: Rank, r2: Rank, r3: Rank) -> Option<Rank>
 {
     match spec_broadcast_rank(r1, r2) {
@@ -1095,7 +1097,7 @@ pub open spec fn spec_broadcast_rank3(r1: Rank, r2: Rank, r3: Rank) -> Option<Ra
         None => None,
     }
 }
-// verus/src/ir.rs:L94
+// verus/src/ir.rs:L96
 pub open spec fn spec_const_ok(c: ConstVal) -> bool
 {
     match c {
@@ -1110,7 +1112,7 @@ pub open spec fn spec_const_ok(c: ConstVal) -> bool
 #### `KernelBuilder::mul`
 *No summary comment yet — add a 1-sentence `///` doc comment.*
 
-- **Guarantee:** Proved spec · **Source:** `verus/src/ir.rs:L629`
+- **Guarantee:** Proved spec · **Source:** `verus/src/ir.rs:L631`
 - **Tested by:** *covered by downstream integration tests (no direct unit test match)*
 
 <details><summary>View Rust/Verus specification</summary>
@@ -1126,17 +1128,17 @@ pub fn mul(&mut self, a: Reg, b: Reg) -> (r: Reg)
 ```
 **Helper specifications used above:**
 ```rust
-// verus/src/ir.rs:L445
+// verus/src/ir.rs:L447
 pub open spec fn has(&self, r: Reg) -> bool
 {
     (r.id as nat) < self.reg_ranks@.len() && self.reg_ranks@[r.id as int] == r.rank
 }
-// verus/src/ir.rs:L441
+// verus/src/ir.rs:L443
 pub open spec fn len(&self) -> nat
 {
     self.reg_ranks@.len()
 }
-// verus/src/ir.rs:L174
+// verus/src/ir.rs:L176
 pub open spec fn spec_ad_safe_expr(e: Expr) -> bool
 {
     match e {
@@ -1145,7 +1147,7 @@ pub open spec fn spec_ad_safe_expr(e: Expr) -> bool
         _ => true,
     }
 }
-// verus/src/ir.rs:L190
+// verus/src/ir.rs:L192
 pub open spec fn spec_broadcast_rank(r1: Rank, r2: Rank) -> Option<Rank>
 {
     match (r1, r2) {
@@ -1159,7 +1161,7 @@ pub open spec fn spec_broadcast_rank(r1: Rank, r2: Rank) -> Option<Rank>
         (_, Rank::Any) => Some(Rank::Any),
     }
 }
-// verus/src/ir.rs:L203
+// verus/src/ir.rs:L205
 pub open spec fn spec_broadcast_rank3(r1: Rank, r2: Rank, r3: Rank) -> Option<Rank>
 {
     match spec_broadcast_rank(r1, r2) {
@@ -1167,7 +1169,7 @@ pub open spec fn spec_broadcast_rank3(r1: Rank, r2: Rank, r3: Rank) -> Option<Ra
         None => None,
     }
 }
-// verus/src/ir.rs:L94
+// verus/src/ir.rs:L96
 pub open spec fn spec_const_ok(c: ConstVal) -> bool
 {
     match c {
@@ -1182,7 +1184,7 @@ pub open spec fn spec_const_ok(c: ConstVal) -> bool
 #### `KernelBuilder::div`
 *No summary comment yet — add a 1-sentence `///` doc comment.*
 
-- **Guarantee:** Proved spec · **Source:** `verus/src/ir.rs:L637`
+- **Guarantee:** Proved spec · **Source:** `verus/src/ir.rs:L639`
 - **Tested by:** *covered by downstream integration tests (no direct unit test match)*
 
 <details><summary>View Rust/Verus specification</summary>
@@ -1198,17 +1200,17 @@ pub fn div(&mut self, a: Reg, b: Reg) -> (r: Reg)
 ```
 **Helper specifications used above:**
 ```rust
-// verus/src/ir.rs:L445
+// verus/src/ir.rs:L447
 pub open spec fn has(&self, r: Reg) -> bool
 {
     (r.id as nat) < self.reg_ranks@.len() && self.reg_ranks@[r.id as int] == r.rank
 }
-// verus/src/ir.rs:L441
+// verus/src/ir.rs:L443
 pub open spec fn len(&self) -> nat
 {
     self.reg_ranks@.len()
 }
-// verus/src/ir.rs:L174
+// verus/src/ir.rs:L176
 pub open spec fn spec_ad_safe_expr(e: Expr) -> bool
 {
     match e {
@@ -1217,7 +1219,7 @@ pub open spec fn spec_ad_safe_expr(e: Expr) -> bool
         _ => true,
     }
 }
-// verus/src/ir.rs:L190
+// verus/src/ir.rs:L192
 pub open spec fn spec_broadcast_rank(r1: Rank, r2: Rank) -> Option<Rank>
 {
     match (r1, r2) {
@@ -1231,7 +1233,7 @@ pub open spec fn spec_broadcast_rank(r1: Rank, r2: Rank) -> Option<Rank>
         (_, Rank::Any) => Some(Rank::Any),
     }
 }
-// verus/src/ir.rs:L203
+// verus/src/ir.rs:L205
 pub open spec fn spec_broadcast_rank3(r1: Rank, r2: Rank, r3: Rank) -> Option<Rank>
 {
     match spec_broadcast_rank(r1, r2) {
@@ -1239,7 +1241,7 @@ pub open spec fn spec_broadcast_rank3(r1: Rank, r2: Rank, r3: Rank) -> Option<Ra
         None => None,
     }
 }
-// verus/src/ir.rs:L94
+// verus/src/ir.rs:L96
 pub open spec fn spec_const_ok(c: ConstVal) -> bool
 {
     match c {
@@ -1254,7 +1256,7 @@ pub open spec fn spec_const_ok(c: ConstVal) -> bool
 #### `KernelBuilder::max`
 *No summary comment yet — add a 1-sentence `///` doc comment.*
 
-- **Guarantee:** Proved spec · **Source:** `verus/src/ir.rs:L645`
+- **Guarantee:** Proved spec · **Source:** `verus/src/ir.rs:L647`
 - **Tested by:** *covered by downstream integration tests (no direct unit test match)*
 
 <details><summary>View Rust/Verus specification</summary>
@@ -1270,17 +1272,17 @@ pub fn max(&mut self, a: Reg, b: Reg) -> (r: Reg)
 ```
 **Helper specifications used above:**
 ```rust
-// verus/src/ir.rs:L445
+// verus/src/ir.rs:L447
 pub open spec fn has(&self, r: Reg) -> bool
 {
     (r.id as nat) < self.reg_ranks@.len() && self.reg_ranks@[r.id as int] == r.rank
 }
-// verus/src/ir.rs:L441
+// verus/src/ir.rs:L443
 pub open spec fn len(&self) -> nat
 {
     self.reg_ranks@.len()
 }
-// verus/src/ir.rs:L174
+// verus/src/ir.rs:L176
 pub open spec fn spec_ad_safe_expr(e: Expr) -> bool
 {
     match e {
@@ -1289,7 +1291,7 @@ pub open spec fn spec_ad_safe_expr(e: Expr) -> bool
         _ => true,
     }
 }
-// verus/src/ir.rs:L190
+// verus/src/ir.rs:L192
 pub open spec fn spec_broadcast_rank(r1: Rank, r2: Rank) -> Option<Rank>
 {
     match (r1, r2) {
@@ -1303,7 +1305,7 @@ pub open spec fn spec_broadcast_rank(r1: Rank, r2: Rank) -> Option<Rank>
         (_, Rank::Any) => Some(Rank::Any),
     }
 }
-// verus/src/ir.rs:L203
+// verus/src/ir.rs:L205
 pub open spec fn spec_broadcast_rank3(r1: Rank, r2: Rank, r3: Rank) -> Option<Rank>
 {
     match spec_broadcast_rank(r1, r2) {
@@ -1311,7 +1313,7 @@ pub open spec fn spec_broadcast_rank3(r1: Rank, r2: Rank, r3: Rank) -> Option<Ra
         None => None,
     }
 }
-// verus/src/ir.rs:L94
+// verus/src/ir.rs:L96
 pub open spec fn spec_const_ok(c: ConstVal) -> bool
 {
     match c {
@@ -1326,7 +1328,7 @@ pub open spec fn spec_const_ok(c: ConstVal) -> bool
 #### `KernelBuilder::gt`
 *No summary comment yet — add a 1-sentence `///` doc comment.*
 
-- **Guarantee:** Proved spec · **Source:** `verus/src/ir.rs:L653`
+- **Guarantee:** Proved spec · **Source:** `verus/src/ir.rs:L655`
 - **Tested by:** *covered by downstream integration tests (no direct unit test match)*
 
 <details><summary>View Rust/Verus specification</summary>
@@ -1342,17 +1344,17 @@ pub fn gt(&mut self, a: Reg, b: Reg) -> (r: Reg)
 ```
 **Helper specifications used above:**
 ```rust
-// verus/src/ir.rs:L445
+// verus/src/ir.rs:L447
 pub open spec fn has(&self, r: Reg) -> bool
 {
     (r.id as nat) < self.reg_ranks@.len() && self.reg_ranks@[r.id as int] == r.rank
 }
-// verus/src/ir.rs:L441
+// verus/src/ir.rs:L443
 pub open spec fn len(&self) -> nat
 {
     self.reg_ranks@.len()
 }
-// verus/src/ir.rs:L174
+// verus/src/ir.rs:L176
 pub open spec fn spec_ad_safe_expr(e: Expr) -> bool
 {
     match e {
@@ -1361,7 +1363,7 @@ pub open spec fn spec_ad_safe_expr(e: Expr) -> bool
         _ => true,
     }
 }
-// verus/src/ir.rs:L190
+// verus/src/ir.rs:L192
 pub open spec fn spec_broadcast_rank(r1: Rank, r2: Rank) -> Option<Rank>
 {
     match (r1, r2) {
@@ -1375,7 +1377,7 @@ pub open spec fn spec_broadcast_rank(r1: Rank, r2: Rank) -> Option<Rank>
         (_, Rank::Any) => Some(Rank::Any),
     }
 }
-// verus/src/ir.rs:L203
+// verus/src/ir.rs:L205
 pub open spec fn spec_broadcast_rank3(r1: Rank, r2: Rank, r3: Rank) -> Option<Rank>
 {
     match spec_broadcast_rank(r1, r2) {
@@ -1383,7 +1385,7 @@ pub open spec fn spec_broadcast_rank3(r1: Rank, r2: Rank, r3: Rank) -> Option<Ra
         None => None,
     }
 }
-// verus/src/ir.rs:L94
+// verus/src/ir.rs:L96
 pub open spec fn spec_const_ok(c: ConstVal) -> bool
 {
     match c {
@@ -1398,7 +1400,7 @@ pub open spec fn spec_const_ok(c: ConstVal) -> bool
 #### `KernelBuilder::lt`
 *No summary comment yet — add a 1-sentence `///` doc comment.*
 
-- **Guarantee:** Proved spec · **Source:** `verus/src/ir.rs:L661`
+- **Guarantee:** Proved spec · **Source:** `verus/src/ir.rs:L663`
 - **Tested by:** *covered by downstream integration tests (no direct unit test match)*
 
 <details><summary>View Rust/Verus specification</summary>
@@ -1414,17 +1416,17 @@ pub fn lt(&mut self, a: Reg, b: Reg) -> (r: Reg)
 ```
 **Helper specifications used above:**
 ```rust
-// verus/src/ir.rs:L445
+// verus/src/ir.rs:L447
 pub open spec fn has(&self, r: Reg) -> bool
 {
     (r.id as nat) < self.reg_ranks@.len() && self.reg_ranks@[r.id as int] == r.rank
 }
-// verus/src/ir.rs:L441
+// verus/src/ir.rs:L443
 pub open spec fn len(&self) -> nat
 {
     self.reg_ranks@.len()
 }
-// verus/src/ir.rs:L174
+// verus/src/ir.rs:L176
 pub open spec fn spec_ad_safe_expr(e: Expr) -> bool
 {
     match e {
@@ -1433,7 +1435,7 @@ pub open spec fn spec_ad_safe_expr(e: Expr) -> bool
         _ => true,
     }
 }
-// verus/src/ir.rs:L190
+// verus/src/ir.rs:L192
 pub open spec fn spec_broadcast_rank(r1: Rank, r2: Rank) -> Option<Rank>
 {
     match (r1, r2) {
@@ -1447,7 +1449,7 @@ pub open spec fn spec_broadcast_rank(r1: Rank, r2: Rank) -> Option<Rank>
         (_, Rank::Any) => Some(Rank::Any),
     }
 }
-// verus/src/ir.rs:L203
+// verus/src/ir.rs:L205
 pub open spec fn spec_broadcast_rank3(r1: Rank, r2: Rank, r3: Rank) -> Option<Rank>
 {
     match spec_broadcast_rank(r1, r2) {
@@ -1455,7 +1457,7 @@ pub open spec fn spec_broadcast_rank3(r1: Rank, r2: Rank, r3: Rank) -> Option<Ra
         None => None,
     }
 }
-// verus/src/ir.rs:L94
+// verus/src/ir.rs:L96
 pub open spec fn spec_const_ok(c: ConstVal) -> bool
 {
     match c {
@@ -1470,7 +1472,7 @@ pub open spec fn spec_const_ok(c: ConstVal) -> bool
 #### `KernelBuilder::eq_`
 *No summary comment yet — add a 1-sentence `///` doc comment.*
 
-- **Guarantee:** Proved spec · **Source:** `verus/src/ir.rs:L669`
+- **Guarantee:** Proved spec · **Source:** `verus/src/ir.rs:L671`
 - **Tested by:** *covered by downstream integration tests (no direct unit test match)*
 
 <details><summary>View Rust/Verus specification</summary>
@@ -1486,17 +1488,17 @@ pub fn eq_(&mut self, a: Reg, b: Reg) -> (r: Reg)
 ```
 **Helper specifications used above:**
 ```rust
-// verus/src/ir.rs:L445
+// verus/src/ir.rs:L447
 pub open spec fn has(&self, r: Reg) -> bool
 {
     (r.id as nat) < self.reg_ranks@.len() && self.reg_ranks@[r.id as int] == r.rank
 }
-// verus/src/ir.rs:L441
+// verus/src/ir.rs:L443
 pub open spec fn len(&self) -> nat
 {
     self.reg_ranks@.len()
 }
-// verus/src/ir.rs:L174
+// verus/src/ir.rs:L176
 pub open spec fn spec_ad_safe_expr(e: Expr) -> bool
 {
     match e {
@@ -1505,7 +1507,7 @@ pub open spec fn spec_ad_safe_expr(e: Expr) -> bool
         _ => true,
     }
 }
-// verus/src/ir.rs:L190
+// verus/src/ir.rs:L192
 pub open spec fn spec_broadcast_rank(r1: Rank, r2: Rank) -> Option<Rank>
 {
     match (r1, r2) {
@@ -1519,7 +1521,7 @@ pub open spec fn spec_broadcast_rank(r1: Rank, r2: Rank) -> Option<Rank>
         (_, Rank::Any) => Some(Rank::Any),
     }
 }
-// verus/src/ir.rs:L203
+// verus/src/ir.rs:L205
 pub open spec fn spec_broadcast_rank3(r1: Rank, r2: Rank, r3: Rank) -> Option<Rank>
 {
     match spec_broadcast_rank(r1, r2) {
@@ -1527,7 +1529,7 @@ pub open spec fn spec_broadcast_rank3(r1: Rank, r2: Rank, r3: Rank) -> Option<Ra
         None => None,
     }
 }
-// verus/src/ir.rs:L94
+// verus/src/ir.rs:L96
 pub open spec fn spec_const_ok(c: ConstVal) -> bool
 {
     match c {
@@ -1542,7 +1544,7 @@ pub open spec fn spec_const_ok(c: ConstVal) -> bool
 #### `KernelBuilder::ne_`
 *No summary comment yet — add a 1-sentence `///` doc comment.*
 
-- **Guarantee:** Proved spec · **Source:** `verus/src/ir.rs:L677`
+- **Guarantee:** Proved spec · **Source:** `verus/src/ir.rs:L679`
 - **Tested by:** *covered by downstream integration tests (no direct unit test match)*
 
 <details><summary>View Rust/Verus specification</summary>
@@ -1558,17 +1560,17 @@ pub fn ne_(&mut self, a: Reg, b: Reg) -> (r: Reg)
 ```
 **Helper specifications used above:**
 ```rust
-// verus/src/ir.rs:L445
+// verus/src/ir.rs:L447
 pub open spec fn has(&self, r: Reg) -> bool
 {
     (r.id as nat) < self.reg_ranks@.len() && self.reg_ranks@[r.id as int] == r.rank
 }
-// verus/src/ir.rs:L441
+// verus/src/ir.rs:L443
 pub open spec fn len(&self) -> nat
 {
     self.reg_ranks@.len()
 }
-// verus/src/ir.rs:L174
+// verus/src/ir.rs:L176
 pub open spec fn spec_ad_safe_expr(e: Expr) -> bool
 {
     match e {
@@ -1577,7 +1579,7 @@ pub open spec fn spec_ad_safe_expr(e: Expr) -> bool
         _ => true,
     }
 }
-// verus/src/ir.rs:L190
+// verus/src/ir.rs:L192
 pub open spec fn spec_broadcast_rank(r1: Rank, r2: Rank) -> Option<Rank>
 {
     match (r1, r2) {
@@ -1591,7 +1593,7 @@ pub open spec fn spec_broadcast_rank(r1: Rank, r2: Rank) -> Option<Rank>
         (_, Rank::Any) => Some(Rank::Any),
     }
 }
-// verus/src/ir.rs:L203
+// verus/src/ir.rs:L205
 pub open spec fn spec_broadcast_rank3(r1: Rank, r2: Rank, r3: Rank) -> Option<Rank>
 {
     match spec_broadcast_rank(r1, r2) {
@@ -1599,7 +1601,7 @@ pub open spec fn spec_broadcast_rank3(r1: Rank, r2: Rank, r3: Rank) -> Option<Ra
         None => None,
     }
 }
-// verus/src/ir.rs:L94
+// verus/src/ir.rs:L96
 pub open spec fn spec_const_ok(c: ConstVal) -> bool
 {
     match c {
@@ -1614,7 +1616,7 @@ pub open spec fn spec_const_ok(c: ConstVal) -> bool
 #### `KernelBuilder::safe_log`
 *No summary comment yet — add a 1-sentence `///` doc comment.*
 
-- **Guarantee:** Proved spec · **Source:** `verus/src/ir.rs:L685`
+- **Guarantee:** Proved spec · **Source:** `verus/src/ir.rs:L687`
 - **Tested by:** tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts *(via `build_bb_lbeta_gamma_reduced`)*, tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback *(via `build_bb_lbeta_gamma_reduced`)*
 
 <details><summary>View Rust/Verus specification</summary>
@@ -1630,17 +1632,17 @@ pub fn safe_log(&mut self, a: Reg, g: Reg) -> (r: Reg)
 ```
 **Helper specifications used above:**
 ```rust
-// verus/src/ir.rs:L445
+// verus/src/ir.rs:L447
 pub open spec fn has(&self, r: Reg) -> bool
 {
     (r.id as nat) < self.reg_ranks@.len() && self.reg_ranks@[r.id as int] == r.rank
 }
-// verus/src/ir.rs:L441
+// verus/src/ir.rs:L443
 pub open spec fn len(&self) -> nat
 {
     self.reg_ranks@.len()
 }
-// verus/src/ir.rs:L174
+// verus/src/ir.rs:L176
 pub open spec fn spec_ad_safe_expr(e: Expr) -> bool
 {
     match e {
@@ -1649,7 +1651,7 @@ pub open spec fn spec_ad_safe_expr(e: Expr) -> bool
         _ => true,
     }
 }
-// verus/src/ir.rs:L190
+// verus/src/ir.rs:L192
 pub open spec fn spec_broadcast_rank(r1: Rank, r2: Rank) -> Option<Rank>
 {
     match (r1, r2) {
@@ -1663,7 +1665,7 @@ pub open spec fn spec_broadcast_rank(r1: Rank, r2: Rank) -> Option<Rank>
         (_, Rank::Any) => Some(Rank::Any),
     }
 }
-// verus/src/ir.rs:L203
+// verus/src/ir.rs:L205
 pub open spec fn spec_broadcast_rank3(r1: Rank, r2: Rank, r3: Rank) -> Option<Rank>
 {
     match spec_broadcast_rank(r1, r2) {
@@ -1671,7 +1673,7 @@ pub open spec fn spec_broadcast_rank3(r1: Rank, r2: Rank, r3: Rank) -> Option<Ra
         None => None,
     }
 }
-// verus/src/ir.rs:L94
+// verus/src/ir.rs:L96
 pub open spec fn spec_const_ok(c: ConstVal) -> bool
 {
     match c {
@@ -1686,7 +1688,7 @@ pub open spec fn spec_const_ok(c: ConstVal) -> bool
 #### `KernelBuilder::safe_log1p`
 *No summary comment yet — add a 1-sentence `///` doc comment.*
 
-- **Guarantee:** Proved spec · **Source:** `verus/src/ir.rs:L693`
+- **Guarantee:** Proved spec · **Source:** `verus/src/ir.rs:L695`
 - **Tested by:** *covered by downstream integration tests (no direct unit test match)*
 
 <details><summary>View Rust/Verus specification</summary>
@@ -1702,17 +1704,17 @@ pub fn safe_log1p(&mut self, a: Reg, g: Reg) -> (r: Reg)
 ```
 **Helper specifications used above:**
 ```rust
-// verus/src/ir.rs:L445
+// verus/src/ir.rs:L447
 pub open spec fn has(&self, r: Reg) -> bool
 {
     (r.id as nat) < self.reg_ranks@.len() && self.reg_ranks@[r.id as int] == r.rank
 }
-// verus/src/ir.rs:L441
+// verus/src/ir.rs:L443
 pub open spec fn len(&self) -> nat
 {
     self.reg_ranks@.len()
 }
-// verus/src/ir.rs:L174
+// verus/src/ir.rs:L176
 pub open spec fn spec_ad_safe_expr(e: Expr) -> bool
 {
     match e {
@@ -1721,7 +1723,7 @@ pub open spec fn spec_ad_safe_expr(e: Expr) -> bool
         _ => true,
     }
 }
-// verus/src/ir.rs:L190
+// verus/src/ir.rs:L192
 pub open spec fn spec_broadcast_rank(r1: Rank, r2: Rank) -> Option<Rank>
 {
     match (r1, r2) {
@@ -1735,7 +1737,7 @@ pub open spec fn spec_broadcast_rank(r1: Rank, r2: Rank) -> Option<Rank>
         (_, Rank::Any) => Some(Rank::Any),
     }
 }
-// verus/src/ir.rs:L203
+// verus/src/ir.rs:L205
 pub open spec fn spec_broadcast_rank3(r1: Rank, r2: Rank, r3: Rank) -> Option<Rank>
 {
     match spec_broadcast_rank(r1, r2) {
@@ -1743,7 +1745,7 @@ pub open spec fn spec_broadcast_rank3(r1: Rank, r2: Rank, r3: Rank) -> Option<Ra
         None => None,
     }
 }
-// verus/src/ir.rs:L94
+// verus/src/ir.rs:L96
 pub open spec fn spec_const_ok(c: ConstVal) -> bool
 {
     match c {
@@ -1758,7 +1760,7 @@ pub open spec fn spec_const_ok(c: ConstVal) -> bool
 #### `KernelBuilder::safe_div`
 *No summary comment yet — add a 1-sentence `///` doc comment.*
 
-- **Guarantee:** Proved spec · **Source:** `verus/src/ir.rs:L701`
+- **Guarantee:** Proved spec · **Source:** `verus/src/ir.rs:L703`
 - **Tested by:** tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts *(via `build_bb_profile_poisson_normal_add_full`)*, tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback *(via `build_bb_profile_poisson_normal_add_full`)*
 
 <details><summary>View Rust/Verus specification</summary>
@@ -1774,17 +1776,17 @@ pub fn safe_div(&mut self, a: Reg, b: Reg, g: Reg) -> (r: Reg)
 ```
 **Helper specifications used above:**
 ```rust
-// verus/src/ir.rs:L445
+// verus/src/ir.rs:L447
 pub open spec fn has(&self, r: Reg) -> bool
 {
     (r.id as nat) < self.reg_ranks@.len() && self.reg_ranks@[r.id as int] == r.rank
 }
-// verus/src/ir.rs:L441
+// verus/src/ir.rs:L443
 pub open spec fn len(&self) -> nat
 {
     self.reg_ranks@.len()
 }
-// verus/src/ir.rs:L174
+// verus/src/ir.rs:L176
 pub open spec fn spec_ad_safe_expr(e: Expr) -> bool
 {
     match e {
@@ -1793,7 +1795,7 @@ pub open spec fn spec_ad_safe_expr(e: Expr) -> bool
         _ => true,
     }
 }
-// verus/src/ir.rs:L190
+// verus/src/ir.rs:L192
 pub open spec fn spec_broadcast_rank(r1: Rank, r2: Rank) -> Option<Rank>
 {
     match (r1, r2) {
@@ -1807,7 +1809,7 @@ pub open spec fn spec_broadcast_rank(r1: Rank, r2: Rank) -> Option<Rank>
         (_, Rank::Any) => Some(Rank::Any),
     }
 }
-// verus/src/ir.rs:L203
+// verus/src/ir.rs:L205
 pub open spec fn spec_broadcast_rank3(r1: Rank, r2: Rank, r3: Rank) -> Option<Rank>
 {
     match spec_broadcast_rank(r1, r2) {
@@ -1815,7 +1817,7 @@ pub open spec fn spec_broadcast_rank3(r1: Rank, r2: Rank, r3: Rank) -> Option<Ra
         None => None,
     }
 }
-// verus/src/ir.rs:L94
+// verus/src/ir.rs:L96
 pub open spec fn spec_const_ok(c: ConstVal) -> bool
 {
     match c {
@@ -1830,7 +1832,7 @@ pub open spec fn spec_const_ok(c: ConstVal) -> bool
 #### `KernelBuilder::clip`
 *No summary comment yet — add a 1-sentence `///` doc comment.*
 
-- **Guarantee:** Proved spec · **Source:** `verus/src/ir.rs:L725`
+- **Guarantee:** Proved spec · **Source:** `verus/src/ir.rs:L727`
 - **Tested by:** tests/test_rabbit_dropin.py::test_dropin_rabbit_python_imports_zero_tensorflow *(via `centred_barrier`)*, tests/test_verus_jax_codegen.py::test_all_27_verified_kernels_jit_and_ad_edge_cases *(via `expected_norm_dense_log_normal`)*, tests/test_verus_jax_codegen.py::test_all_27_verified_kernels_jit_and_ad_edge_cases *(via `expected_norm_sparse_log_normal`)*, tests/test_verus_jax_codegen.py::test_all_27_verified_kernels_jit_and_ad_edge_cases *(via `rabbit_half_mthetaalpha`)*
 
 <details><summary>View Rust/Verus specification</summary>
@@ -1846,17 +1848,17 @@ pub fn clip(&mut self, x: Reg, lo: Reg, hi: Reg) -> (r: Reg)
 ```
 **Helper specifications used above:**
 ```rust
-// verus/src/ir.rs:L445
+// verus/src/ir.rs:L447
 pub open spec fn has(&self, r: Reg) -> bool
 {
     (r.id as nat) < self.reg_ranks@.len() && self.reg_ranks@[r.id as int] == r.rank
 }
-// verus/src/ir.rs:L441
+// verus/src/ir.rs:L443
 pub open spec fn len(&self) -> nat
 {
     self.reg_ranks@.len()
 }
-// verus/src/ir.rs:L174
+// verus/src/ir.rs:L176
 pub open spec fn spec_ad_safe_expr(e: Expr) -> bool
 {
     match e {
@@ -1865,7 +1867,7 @@ pub open spec fn spec_ad_safe_expr(e: Expr) -> bool
         _ => true,
     }
 }
-// verus/src/ir.rs:L190
+// verus/src/ir.rs:L192
 pub open spec fn spec_broadcast_rank(r1: Rank, r2: Rank) -> Option<Rank>
 {
     match (r1, r2) {
@@ -1879,7 +1881,7 @@ pub open spec fn spec_broadcast_rank(r1: Rank, r2: Rank) -> Option<Rank>
         (_, Rank::Any) => Some(Rank::Any),
     }
 }
-// verus/src/ir.rs:L203
+// verus/src/ir.rs:L205
 pub open spec fn spec_broadcast_rank3(r1: Rank, r2: Rank, r3: Rank) -> Option<Rank>
 {
     match spec_broadcast_rank(r1, r2) {
@@ -1887,7 +1889,7 @@ pub open spec fn spec_broadcast_rank3(r1: Rank, r2: Rank, r3: Rank) -> Option<Ra
         None => None,
     }
 }
-// verus/src/ir.rs:L94
+// verus/src/ir.rs:L96
 pub open spec fn spec_const_ok(c: ConstVal) -> bool
 {
     match c {
@@ -1902,7 +1904,7 @@ pub open spec fn spec_const_ok(c: ConstVal) -> bool
 #### `KernelBuilder::matmul_mv`
 *No summary comment yet — add a 1-sentence `///` doc comment.*
 
-- **Guarantee:** Proved spec · **Source:** `verus/src/ir.rs:L737`
+- **Guarantee:** Proved spec · **Source:** `verus/src/ir.rs:L739`
 - **Tested by:** tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts *(via `build_expected_norm_dense_log_normal`)*, tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback *(via `build_expected_norm_dense_log_normal`)*
 
 <details><summary>View Rust/Verus specification</summary>
@@ -1919,17 +1921,17 @@ pub fn matmul_mv(&mut self, m: Reg, v: Reg) -> (r: Reg)
 ```
 **Helper specifications used above:**
 ```rust
-// verus/src/ir.rs:L445
+// verus/src/ir.rs:L447
 pub open spec fn has(&self, r: Reg) -> bool
 {
     (r.id as nat) < self.reg_ranks@.len() && self.reg_ranks@[r.id as int] == r.rank
 }
-// verus/src/ir.rs:L441
+// verus/src/ir.rs:L443
 pub open spec fn len(&self) -> nat
 {
     self.reg_ranks@.len()
 }
-// verus/src/ir.rs:L174
+// verus/src/ir.rs:L176
 pub open spec fn spec_ad_safe_expr(e: Expr) -> bool
 {
     match e {
@@ -1938,7 +1940,7 @@ pub open spec fn spec_ad_safe_expr(e: Expr) -> bool
         _ => true,
     }
 }
-// verus/src/ir.rs:L190
+// verus/src/ir.rs:L192
 pub open spec fn spec_broadcast_rank(r1: Rank, r2: Rank) -> Option<Rank>
 {
     match (r1, r2) {
@@ -1952,7 +1954,7 @@ pub open spec fn spec_broadcast_rank(r1: Rank, r2: Rank) -> Option<Rank>
         (_, Rank::Any) => Some(Rank::Any),
     }
 }
-// verus/src/ir.rs:L203
+// verus/src/ir.rs:L205
 pub open spec fn spec_broadcast_rank3(r1: Rank, r2: Rank, r3: Rank) -> Option<Rank>
 {
     match spec_broadcast_rank(r1, r2) {
@@ -1960,7 +1962,7 @@ pub open spec fn spec_broadcast_rank3(r1: Rank, r2: Rank, r3: Rank) -> Option<Ra
         None => None,
     }
 }
-// verus/src/ir.rs:L94
+// verus/src/ir.rs:L96
 pub open spec fn spec_const_ok(c: ConstVal) -> bool
 {
     match c {
@@ -1975,7 +1977,7 @@ pub open spec fn spec_const_ok(c: ConstVal) -> bool
 #### `KernelBuilder::einsum_quad`
 *No summary comment yet — add a 1-sentence `///` doc comment.*
 
-- **Guarantee:** Proved spec · **Source:** `verus/src/ir.rs:L747`
+- **Guarantee:** Proved spec · **Source:** `verus/src/ir.rs:L749`
 - **Tested by:** tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts *(via `build_covariance_nll`)*, tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback *(via `build_covariance_nll`)*
 
 <details><summary>View Rust/Verus specification</summary>
@@ -1992,17 +1994,17 @@ pub fn einsum_quad(&mut self, v: Reg, m: Reg) -> (r: Reg)
 ```
 **Helper specifications used above:**
 ```rust
-// verus/src/ir.rs:L445
+// verus/src/ir.rs:L447
 pub open spec fn has(&self, r: Reg) -> bool
 {
     (r.id as nat) < self.reg_ranks@.len() && self.reg_ranks@[r.id as int] == r.rank
 }
-// verus/src/ir.rs:L441
+// verus/src/ir.rs:L443
 pub open spec fn len(&self) -> nat
 {
     self.reg_ranks@.len()
 }
-// verus/src/ir.rs:L174
+// verus/src/ir.rs:L176
 pub open spec fn spec_ad_safe_expr(e: Expr) -> bool
 {
     match e {
@@ -2011,7 +2013,7 @@ pub open spec fn spec_ad_safe_expr(e: Expr) -> bool
         _ => true,
     }
 }
-// verus/src/ir.rs:L190
+// verus/src/ir.rs:L192
 pub open spec fn spec_broadcast_rank(r1: Rank, r2: Rank) -> Option<Rank>
 {
     match (r1, r2) {
@@ -2025,7 +2027,7 @@ pub open spec fn spec_broadcast_rank(r1: Rank, r2: Rank) -> Option<Rank>
         (_, Rank::Any) => Some(Rank::Any),
     }
 }
-// verus/src/ir.rs:L203
+// verus/src/ir.rs:L205
 pub open spec fn spec_broadcast_rank3(r1: Rank, r2: Rank, r3: Rank) -> Option<Rank>
 {
     match spec_broadcast_rank(r1, r2) {
@@ -2033,7 +2035,7 @@ pub open spec fn spec_broadcast_rank3(r1: Rank, r2: Rank, r3: Rank) -> Option<Ra
         None => None,
     }
 }
-// verus/src/ir.rs:L94
+// verus/src/ir.rs:L96
 pub open spec fn spec_const_ok(c: ConstVal) -> bool
 {
     match c {
@@ -2048,7 +2050,7 @@ pub open spec fn spec_const_ok(c: ConstVal) -> bool
 #### `KernelBuilder::sum_all`
 *No summary comment yet — add a 1-sentence `///` doc comment.*
 
-- **Guarantee:** Proved spec · **Source:** `verus/src/ir.rs:L757`
+- **Guarantee:** Proved spec · **Source:** `verus/src/ir.rs:L759`
 - **Tested by:** tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts *(via `build_bb_lbeta_gamma_reduced`)*, tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback *(via `build_bb_lbeta_gamma_reduced`)*
 
 <details><summary>View Rust/Verus specification</summary>
@@ -2063,17 +2065,17 @@ pub fn sum_all(&mut self, a: Reg) -> (r: Reg)
 ```
 **Helper specifications used above:**
 ```rust
-// verus/src/ir.rs:L445
+// verus/src/ir.rs:L447
 pub open spec fn has(&self, r: Reg) -> bool
 {
     (r.id as nat) < self.reg_ranks@.len() && self.reg_ranks@[r.id as int] == r.rank
 }
-// verus/src/ir.rs:L441
+// verus/src/ir.rs:L443
 pub open spec fn len(&self) -> nat
 {
     self.reg_ranks@.len()
 }
-// verus/src/ir.rs:L174
+// verus/src/ir.rs:L176
 pub open spec fn spec_ad_safe_expr(e: Expr) -> bool
 {
     match e {
@@ -2082,7 +2084,7 @@ pub open spec fn spec_ad_safe_expr(e: Expr) -> bool
         _ => true,
     }
 }
-// verus/src/ir.rs:L190
+// verus/src/ir.rs:L192
 pub open spec fn spec_broadcast_rank(r1: Rank, r2: Rank) -> Option<Rank>
 {
     match (r1, r2) {
@@ -2096,7 +2098,7 @@ pub open spec fn spec_broadcast_rank(r1: Rank, r2: Rank) -> Option<Rank>
         (_, Rank::Any) => Some(Rank::Any),
     }
 }
-// verus/src/ir.rs:L203
+// verus/src/ir.rs:L205
 pub open spec fn spec_broadcast_rank3(r1: Rank, r2: Rank, r3: Rank) -> Option<Rank>
 {
     match spec_broadcast_rank(r1, r2) {
@@ -2104,7 +2106,7 @@ pub open spec fn spec_broadcast_rank3(r1: Rank, r2: Rank, r3: Rank) -> Option<Ra
         None => None,
     }
 }
-// verus/src/ir.rs:L94
+// verus/src/ir.rs:L96
 pub open spec fn spec_const_ok(c: ConstVal) -> bool
 {
     match c {
@@ -2119,7 +2121,7 @@ pub open spec fn spec_const_ok(c: ConstVal) -> bool
 #### `KernelBuilder::sum_last_2d`
 *No summary comment yet — add a 1-sentence `///` doc comment.*
 
-- **Guarantee:** Proved spec · **Source:** `verus/src/ir.rs:L764`
+- **Guarantee:** Proved spec · **Source:** `verus/src/ir.rs:L766`
 - **Tested by:** tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts *(via `build_bb_profile_chisq_normal_add_full`)*, tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback *(via `build_bb_profile_chisq_normal_add_full`)*
 
 <details><summary>View Rust/Verus specification</summary>
@@ -2134,17 +2136,17 @@ pub fn sum_last_2d(&mut self, a: Reg) -> (r: Reg)
 ```
 **Helper specifications used above:**
 ```rust
-// verus/src/ir.rs:L445
+// verus/src/ir.rs:L447
 pub open spec fn has(&self, r: Reg) -> bool
 {
     (r.id as nat) < self.reg_ranks@.len() && self.reg_ranks@[r.id as int] == r.rank
 }
-// verus/src/ir.rs:L441
+// verus/src/ir.rs:L443
 pub open spec fn len(&self) -> nat
 {
     self.reg_ranks@.len()
 }
-// verus/src/ir.rs:L174
+// verus/src/ir.rs:L176
 pub open spec fn spec_ad_safe_expr(e: Expr) -> bool
 {
     match e {
@@ -2153,7 +2155,7 @@ pub open spec fn spec_ad_safe_expr(e: Expr) -> bool
         _ => true,
     }
 }
-// verus/src/ir.rs:L190
+// verus/src/ir.rs:L192
 pub open spec fn spec_broadcast_rank(r1: Rank, r2: Rank) -> Option<Rank>
 {
     match (r1, r2) {
@@ -2167,7 +2169,7 @@ pub open spec fn spec_broadcast_rank(r1: Rank, r2: Rank) -> Option<Rank>
         (_, Rank::Any) => Some(Rank::Any),
     }
 }
-// verus/src/ir.rs:L203
+// verus/src/ir.rs:L205
 pub open spec fn spec_broadcast_rank3(r1: Rank, r2: Rank, r3: Rank) -> Option<Rank>
 {
     match spec_broadcast_rank(r1, r2) {
@@ -2175,7 +2177,7 @@ pub open spec fn spec_broadcast_rank3(r1: Rank, r2: Rank, r3: Rank) -> Option<Ra
         None => None,
     }
 }
-// verus/src/ir.rs:L94
+// verus/src/ir.rs:L96
 pub open spec fn spec_const_ok(c: ConstVal) -> bool
 {
     match c {
@@ -2190,7 +2192,7 @@ pub open spec fn spec_const_ok(c: ConstVal) -> bool
 #### `KernelBuilder::concat0`
 *No summary comment yet — add a 1-sentence `///` doc comment.*
 
-- **Guarantee:** Proved spec · **Source:** `verus/src/ir.rs:L771`
+- **Guarantee:** Proved spec · **Source:** `verus/src/ir.rs:L773`
 - **Tested by:** tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts *(via `build_rabbit_half_mthetaalpha`)*, tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback *(via `build_rabbit_half_mthetaalpha`)*
 
 <details><summary>View Rust/Verus specification</summary>
@@ -2207,17 +2209,17 @@ pub fn concat0(&mut self, a: Reg, b: Reg) -> (r: Reg)
 ```
 **Helper specifications used above:**
 ```rust
-// verus/src/ir.rs:L445
+// verus/src/ir.rs:L447
 pub open spec fn has(&self, r: Reg) -> bool
 {
     (r.id as nat) < self.reg_ranks@.len() && self.reg_ranks@[r.id as int] == r.rank
 }
-// verus/src/ir.rs:L441
+// verus/src/ir.rs:L443
 pub open spec fn len(&self) -> nat
 {
     self.reg_ranks@.len()
 }
-// verus/src/ir.rs:L174
+// verus/src/ir.rs:L176
 pub open spec fn spec_ad_safe_expr(e: Expr) -> bool
 {
     match e {
@@ -2226,7 +2228,7 @@ pub open spec fn spec_ad_safe_expr(e: Expr) -> bool
         _ => true,
     }
 }
-// verus/src/ir.rs:L190
+// verus/src/ir.rs:L192
 pub open spec fn spec_broadcast_rank(r1: Rank, r2: Rank) -> Option<Rank>
 {
     match (r1, r2) {
@@ -2240,7 +2242,7 @@ pub open spec fn spec_broadcast_rank(r1: Rank, r2: Rank) -> Option<Rank>
         (_, Rank::Any) => Some(Rank::Any),
     }
 }
-// verus/src/ir.rs:L203
+// verus/src/ir.rs:L205
 pub open spec fn spec_broadcast_rank3(r1: Rank, r2: Rank, r3: Rank) -> Option<Rank>
 {
     match spec_broadcast_rank(r1, r2) {
@@ -2248,7 +2250,7 @@ pub open spec fn spec_broadcast_rank3(r1: Rank, r2: Rank, r3: Rank) -> Option<Ra
         None => None,
     }
 }
-// verus/src/ir.rs:L94
+// verus/src/ir.rs:L96
 pub open spec fn spec_const_ok(c: ConstVal) -> bool
 {
     match c {
@@ -2263,7 +2265,7 @@ pub open spec fn spec_const_ok(c: ConstVal) -> bool
 #### `KernelBuilder::expand_last_1d`
 *No summary comment yet — add a 1-sentence `///` doc comment.*
 
-- **Guarantee:** Proved spec · **Source:** `verus/src/ir.rs:L781`
+- **Guarantee:** Proved spec · **Source:** `verus/src/ir.rs:L783`
 - **Tested by:** tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts *(via `build_bb_profile_chisq_normal_add_full`)*, tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback *(via `build_bb_profile_chisq_normal_add_full`)*
 
 <details><summary>View Rust/Verus specification</summary>
@@ -2278,17 +2280,17 @@ pub fn expand_last_1d(&mut self, a: Reg) -> (r: Reg)
 ```
 **Helper specifications used above:**
 ```rust
-// verus/src/ir.rs:L445
+// verus/src/ir.rs:L447
 pub open spec fn has(&self, r: Reg) -> bool
 {
     (r.id as nat) < self.reg_ranks@.len() && self.reg_ranks@[r.id as int] == r.rank
 }
-// verus/src/ir.rs:L441
+// verus/src/ir.rs:L443
 pub open spec fn len(&self) -> nat
 {
     self.reg_ranks@.len()
 }
-// verus/src/ir.rs:L174
+// verus/src/ir.rs:L176
 pub open spec fn spec_ad_safe_expr(e: Expr) -> bool
 {
     match e {
@@ -2297,7 +2299,7 @@ pub open spec fn spec_ad_safe_expr(e: Expr) -> bool
         _ => true,
     }
 }
-// verus/src/ir.rs:L190
+// verus/src/ir.rs:L192
 pub open spec fn spec_broadcast_rank(r1: Rank, r2: Rank) -> Option<Rank>
 {
     match (r1, r2) {
@@ -2311,7 +2313,7 @@ pub open spec fn spec_broadcast_rank(r1: Rank, r2: Rank) -> Option<Rank>
         (_, Rank::Any) => Some(Rank::Any),
     }
 }
-// verus/src/ir.rs:L203
+// verus/src/ir.rs:L205
 pub open spec fn spec_broadcast_rank3(r1: Rank, r2: Rank, r3: Rank) -> Option<Rank>
 {
     match spec_broadcast_rank(r1, r2) {
@@ -2319,7 +2321,7 @@ pub open spec fn spec_broadcast_rank3(r1: Rank, r2: Rank, r3: Rank) -> Option<Ra
         None => None,
     }
 }
-// verus/src/ir.rs:L94
+// verus/src/ir.rs:L96
 pub open spec fn spec_const_ok(c: ConstVal) -> bool
 {
     match c {
@@ -2334,7 +2336,7 @@ pub open spec fn spec_const_ok(c: ConstVal) -> bool
 #### `KernelBuilder::reshape2d`
 *No summary comment yet — add a 1-sentence `///` doc comment.*
 
-- **Guarantee:** Proved spec · **Source:** `verus/src/ir.rs:L788`
+- **Guarantee:** Proved spec · **Source:** `verus/src/ir.rs:L790`
 - **Tested by:** tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts *(via `build_expected_norm_dense_log_normal`)*, tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback *(via `build_expected_norm_dense_log_normal`)*
 
 <details><summary>View Rust/Verus specification</summary>
@@ -2351,17 +2353,17 @@ pub fn reshape2d(&mut self, x: Reg, nb: Reg, np: Reg) -> (r: Reg)
 ```
 **Helper specifications used above:**
 ```rust
-// verus/src/ir.rs:L445
+// verus/src/ir.rs:L447
 pub open spec fn has(&self, r: Reg) -> bool
 {
     (r.id as nat) < self.reg_ranks@.len() && self.reg_ranks@[r.id as int] == r.rank
 }
-// verus/src/ir.rs:L441
+// verus/src/ir.rs:L443
 pub open spec fn len(&self) -> nat
 {
     self.reg_ranks@.len()
 }
-// verus/src/ir.rs:L174
+// verus/src/ir.rs:L176
 pub open spec fn spec_ad_safe_expr(e: Expr) -> bool
 {
     match e {
@@ -2370,7 +2372,7 @@ pub open spec fn spec_ad_safe_expr(e: Expr) -> bool
         _ => true,
     }
 }
-// verus/src/ir.rs:L190
+// verus/src/ir.rs:L192
 pub open spec fn spec_broadcast_rank(r1: Rank, r2: Rank) -> Option<Rank>
 {
     match (r1, r2) {
@@ -2384,7 +2386,7 @@ pub open spec fn spec_broadcast_rank(r1: Rank, r2: Rank) -> Option<Rank>
         (_, Rank::Any) => Some(Rank::Any),
     }
 }
-// verus/src/ir.rs:L203
+// verus/src/ir.rs:L205
 pub open spec fn spec_broadcast_rank3(r1: Rank, r2: Rank, r3: Rank) -> Option<Rank>
 {
     match spec_broadcast_rank(r1, r2) {
@@ -2392,7 +2394,7 @@ pub open spec fn spec_broadcast_rank3(r1: Rank, r2: Rank, r3: Rank) -> Option<Ra
         None => None,
     }
 }
-// verus/src/ir.rs:L94
+// verus/src/ir.rs:L96
 pub open spec fn spec_const_ok(c: ConstVal) -> bool
 {
     match c {
@@ -2407,7 +2409,7 @@ pub open spec fn spec_const_ok(c: ConstVal) -> bool
 #### `KernelBuilder::slice_head_2d`
 *No summary comment yet — add a 1-sentence `///` doc comment.*
 
-- **Guarantee:** Proved spec · **Source:** `verus/src/ir.rs:L798`
+- **Guarantee:** Proved spec · **Source:** `verus/src/ir.rs:L800`
 - **Tested by:** tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts *(via `build_expected_norm_dense_log_normal`)*, tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback *(via `build_expected_norm_dense_log_normal`)*
 
 <details><summary>View Rust/Verus specification</summary>
@@ -2424,17 +2426,17 @@ pub fn slice_head_2d(&mut self, x: Reg, nb: Reg) -> (r: Reg)
 ```
 **Helper specifications used above:**
 ```rust
-// verus/src/ir.rs:L445
+// verus/src/ir.rs:L447
 pub open spec fn has(&self, r: Reg) -> bool
 {
     (r.id as nat) < self.reg_ranks@.len() && self.reg_ranks@[r.id as int] == r.rank
 }
-// verus/src/ir.rs:L441
+// verus/src/ir.rs:L443
 pub open spec fn len(&self) -> nat
 {
     self.reg_ranks@.len()
 }
-// verus/src/ir.rs:L174
+// verus/src/ir.rs:L176
 pub open spec fn spec_ad_safe_expr(e: Expr) -> bool
 {
     match e {
@@ -2443,7 +2445,7 @@ pub open spec fn spec_ad_safe_expr(e: Expr) -> bool
         _ => true,
     }
 }
-// verus/src/ir.rs:L190
+// verus/src/ir.rs:L192
 pub open spec fn spec_broadcast_rank(r1: Rank, r2: Rank) -> Option<Rank>
 {
     match (r1, r2) {
@@ -2457,7 +2459,7 @@ pub open spec fn spec_broadcast_rank(r1: Rank, r2: Rank) -> Option<Rank>
         (_, Rank::Any) => Some(Rank::Any),
     }
 }
-// verus/src/ir.rs:L203
+// verus/src/ir.rs:L205
 pub open spec fn spec_broadcast_rank3(r1: Rank, r2: Rank, r3: Rank) -> Option<Rank>
 {
     match spec_broadcast_rank(r1, r2) {
@@ -2465,7 +2467,7 @@ pub open spec fn spec_broadcast_rank3(r1: Rank, r2: Rank, r3: Rank) -> Option<Ra
         None => None,
     }
 }
-// verus/src/ir.rs:L94
+// verus/src/ir.rs:L96
 pub open spec fn spec_const_ok(c: ConstVal) -> bool
 {
     match c {
@@ -2480,7 +2482,7 @@ pub open spec fn spec_const_ok(c: ConstVal) -> bool
 #### `KernelBuilder::gather1d`
 *No summary comment yet — add a 1-sentence `///` doc comment.*
 
-- **Guarantee:** Proved spec · **Source:** `verus/src/ir.rs:L808`
+- **Guarantee:** Proved spec · **Source:** `verus/src/ir.rs:L810`
 - **Tested by:** tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts *(via `build_expected_norm_sparse_log_normal`)*, tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback *(via `build_expected_norm_sparse_log_normal`)*
 
 <details><summary>View Rust/Verus specification</summary>
@@ -2497,17 +2499,17 @@ pub fn gather1d(&mut self, v: Reg, idx: Reg) -> (r: Reg)
 ```
 **Helper specifications used above:**
 ```rust
-// verus/src/ir.rs:L445
+// verus/src/ir.rs:L447
 pub open spec fn has(&self, r: Reg) -> bool
 {
     (r.id as nat) < self.reg_ranks@.len() && self.reg_ranks@[r.id as int] == r.rank
 }
-// verus/src/ir.rs:L441
+// verus/src/ir.rs:L443
 pub open spec fn len(&self) -> nat
 {
     self.reg_ranks@.len()
 }
-// verus/src/ir.rs:L174
+// verus/src/ir.rs:L176
 pub open spec fn spec_ad_safe_expr(e: Expr) -> bool
 {
     match e {
@@ -2516,7 +2518,7 @@ pub open spec fn spec_ad_safe_expr(e: Expr) -> bool
         _ => true,
     }
 }
-// verus/src/ir.rs:L190
+// verus/src/ir.rs:L192
 pub open spec fn spec_broadcast_rank(r1: Rank, r2: Rank) -> Option<Rank>
 {
     match (r1, r2) {
@@ -2530,7 +2532,7 @@ pub open spec fn spec_broadcast_rank(r1: Rank, r2: Rank) -> Option<Rank>
         (_, Rank::Any) => Some(Rank::Any),
     }
 }
-// verus/src/ir.rs:L203
+// verus/src/ir.rs:L205
 pub open spec fn spec_broadcast_rank3(r1: Rank, r2: Rank, r3: Rank) -> Option<Rank>
 {
     match spec_broadcast_rank(r1, r2) {
@@ -2538,7 +2540,7 @@ pub open spec fn spec_broadcast_rank3(r1: Rank, r2: Rank, r3: Rank) -> Option<Ra
         None => None,
     }
 }
-// verus/src/ir.rs:L94
+// verus/src/ir.rs:L96
 pub open spec fn spec_const_ok(c: ConstVal) -> bool
 {
     match c {
@@ -2553,7 +2555,7 @@ pub open spec fn spec_const_ok(c: ConstVal) -> bool
 #### `KernelBuilder::scatter_add1d`
 *No summary comment yet — add a 1-sentence `///` doc comment.*
 
-- **Guarantee:** Proved spec · **Source:** `verus/src/ir.rs:L818`
+- **Guarantee:** Proved spec · **Source:** `verus/src/ir.rs:L820`
 - **Tested by:** tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts *(via `build_expected_norm_sparse_log_normal`)*, tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback *(via `build_expected_norm_sparse_log_normal`)*
 
 <details><summary>View Rust/Verus specification</summary>
@@ -2570,17 +2572,17 @@ pub fn scatter_add1d(&mut self, len_r: Reg, idx: Reg, vals: Reg) -> (r: Reg)
 ```
 **Helper specifications used above:**
 ```rust
-// verus/src/ir.rs:L445
+// verus/src/ir.rs:L447
 pub open spec fn has(&self, r: Reg) -> bool
 {
     (r.id as nat) < self.reg_ranks@.len() && self.reg_ranks@[r.id as int] == r.rank
 }
-// verus/src/ir.rs:L441
+// verus/src/ir.rs:L443
 pub open spec fn len(&self) -> nat
 {
     self.reg_ranks@.len()
 }
-// verus/src/ir.rs:L174
+// verus/src/ir.rs:L176
 pub open spec fn spec_ad_safe_expr(e: Expr) -> bool
 {
     match e {
@@ -2589,7 +2591,7 @@ pub open spec fn spec_ad_safe_expr(e: Expr) -> bool
         _ => true,
     }
 }
-// verus/src/ir.rs:L190
+// verus/src/ir.rs:L192
 pub open spec fn spec_broadcast_rank(r1: Rank, r2: Rank) -> Option<Rank>
 {
     match (r1, r2) {
@@ -2603,7 +2605,7 @@ pub open spec fn spec_broadcast_rank(r1: Rank, r2: Rank) -> Option<Rank>
         (_, Rank::Any) => Some(Rank::Any),
     }
 }
-// verus/src/ir.rs:L203
+// verus/src/ir.rs:L205
 pub open spec fn spec_broadcast_rank3(r1: Rank, r2: Rank, r3: Rank) -> Option<Rank>
 {
     match spec_broadcast_rank(r1, r2) {
@@ -2611,7 +2613,7 @@ pub open spec fn spec_broadcast_rank3(r1: Rank, r2: Rank, r3: Rank) -> Option<Ra
         None => None,
     }
 }
-// verus/src/ir.rs:L94
+// verus/src/ir.rs:L96
 pub open spec fn spec_const_ok(c: ConstVal) -> bool
 {
     match c {
@@ -2626,7 +2628,7 @@ pub open spec fn spec_const_ok(c: ConstVal) -> bool
 #### `KernelBuilder::scatter_add2d`
 *No summary comment yet — add a 1-sentence `///` doc comment.*
 
-- **Guarantee:** Proved spec · **Source:** `verus/src/ir.rs:L828`
+- **Guarantee:** Proved spec · **Source:** `verus/src/ir.rs:L830`
 - **Tested by:** tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts *(via `build_expected_norm_sparse_log_normal`)*, tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback *(via `build_expected_norm_sparse_log_normal`)*
 
 <details><summary>View Rust/Verus specification</summary>
@@ -2644,17 +2646,17 @@ pub fn scatter_add2d(&mut self, rows: Reg, cols: Reg, ri: Reg, ci: Reg, vals: Re
 ```
 **Helper specifications used above:**
 ```rust
-// verus/src/ir.rs:L445
+// verus/src/ir.rs:L447
 pub open spec fn has(&self, r: Reg) -> bool
 {
     (r.id as nat) < self.reg_ranks@.len() && self.reg_ranks@[r.id as int] == r.rank
 }
-// verus/src/ir.rs:L441
+// verus/src/ir.rs:L443
 pub open spec fn len(&self) -> nat
 {
     self.reg_ranks@.len()
 }
-// verus/src/ir.rs:L174
+// verus/src/ir.rs:L176
 pub open spec fn spec_ad_safe_expr(e: Expr) -> bool
 {
     match e {
@@ -2663,7 +2665,7 @@ pub open spec fn spec_ad_safe_expr(e: Expr) -> bool
         _ => true,
     }
 }
-// verus/src/ir.rs:L190
+// verus/src/ir.rs:L192
 pub open spec fn spec_broadcast_rank(r1: Rank, r2: Rank) -> Option<Rank>
 {
     match (r1, r2) {
@@ -2677,7 +2679,7 @@ pub open spec fn spec_broadcast_rank(r1: Rank, r2: Rank) -> Option<Rank>
         (_, Rank::Any) => Some(Rank::Any),
     }
 }
-// verus/src/ir.rs:L203
+// verus/src/ir.rs:L205
 pub open spec fn spec_broadcast_rank3(r1: Rank, r2: Rank, r3: Rank) -> Option<Rank>
 {
     match spec_broadcast_rank(r1, r2) {
@@ -2685,7 +2687,7 @@ pub open spec fn spec_broadcast_rank3(r1: Rank, r2: Rank, r3: Rank) -> Option<Ra
         None => None,
     }
 }
-// verus/src/ir.rs:L94
+// verus/src/ir.rs:L96
 pub open spec fn spec_const_ok(c: ConstVal) -> bool
 {
     match c {
@@ -2700,7 +2702,7 @@ pub open spec fn spec_const_ok(c: ConstVal) -> bool
 #### `KernelBuilder::finish`
 *No summary comment yet — add a 1-sentence `///` doc comment.*
 
-- **Guarantee:** Proved spec · **Source:** `verus/src/ir.rs:L839`
+- **Guarantee:** Proved spec · **Source:** `verus/src/ir.rs:L841`
 - **Tested by:** tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts *(via `build_bb_lbeta_gamma_reduced`)*, tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback *(via `build_bb_lbeta_gamma_reduced`)*
 
 <details><summary>View Rust/Verus specification</summary>
@@ -2721,17 +2723,17 @@ pub fn finish(self, ret: Reg, expected_rank: Rank) -> (k: Kernel)
 ```
 **Helper specifications used above:**
 ```rust
-// verus/src/ir.rs:L445
+// verus/src/ir.rs:L447
 pub open spec fn has(&self, r: Reg) -> bool
 {
     (r.id as nat) < self.reg_ranks@.len() && self.reg_ranks@[r.id as int] == r.rank
 }
-// verus/src/ir.rs:L441
+// verus/src/ir.rs:L443
 pub open spec fn len(&self) -> nat
 {
     self.reg_ranks@.len()
 }
-// verus/src/ir.rs:L174
+// verus/src/ir.rs:L176
 pub open spec fn spec_ad_safe_expr(e: Expr) -> bool
 {
     match e {
@@ -2740,12 +2742,12 @@ pub open spec fn spec_ad_safe_expr(e: Expr) -> bool
         _ => true,
     }
 }
-// verus/src/ir.rs:L182
+// verus/src/ir.rs:L184
 pub open spec fn spec_ad_safe_kernel(k: Kernel) -> bool
 {
     forall|i: int| 0 <= i < k.stmts@.len() ==> spec_ad_safe_expr((#[trigger] k.stmts@[i]).rhs)
 }
-// verus/src/ir.rs:L190
+// verus/src/ir.rs:L192
 pub open spec fn spec_broadcast_rank(r1: Rank, r2: Rank) -> Option<Rank>
 {
     match (r1, r2) {
@@ -2759,7 +2761,7 @@ pub open spec fn spec_broadcast_rank(r1: Rank, r2: Rank) -> Option<Rank>
         (_, Rank::Any) => Some(Rank::Any),
     }
 }
-// verus/src/ir.rs:L203
+// verus/src/ir.rs:L205
 pub open spec fn spec_broadcast_rank3(r1: Rank, r2: Rank, r3: Rank) -> Option<Rank>
 {
     match spec_broadcast_rank(r1, r2) {

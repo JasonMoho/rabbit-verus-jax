@@ -114,7 +114,7 @@ pub fn partition_columns(
 ```
 **Helper specifications used above:**
 ```rust
-// verus/src/ir.rs:L441
+// verus/src/ir.rs:L443
 pub open spec fn len(&self) -> nat
 {
     self.reg_ranks@.len()

@@ -1,3 +1,5 @@
+//! Machine-checked rank, AD-safety, Taylor non-negativity, and Barlow-Beeston KKT proofs.
+
 use vstd::prelude::*;
 
 verus! {

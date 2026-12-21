@@ -33,12 +33,12 @@ pub fn build_all_verified_kernels() -> (ks: Vec<Kernel>)
 ```
 **Helper specifications used above:**
 ```rust
-// verus/src/ir.rs:L441
+// verus/src/ir.rs:L443
 pub open spec fn len(&self) -> nat
 {
     self.reg_ranks@.len()
 }
-// verus/src/ir.rs:L174
+// verus/src/ir.rs:L176
 pub open spec fn spec_ad_safe_expr(e: Expr) -> bool
 {
     match e {
@@ -47,12 +47,12 @@ pub open spec fn spec_ad_safe_expr(e: Expr) -> bool
         _ => true,
     }
 }
-// verus/src/ir.rs:L182
+// verus/src/ir.rs:L184
 pub open spec fn spec_ad_safe_kernel(k: Kernel) -> bool
 {
     forall|i: int| 0 <= i < k.stmts@.len() ==> spec_ad_safe_expr((#[trigger] k.stmts@[i]).rhs)
 }
-// verus/src/ir.rs:L94
+// verus/src/ir.rs:L96
 pub open spec fn spec_const_ok(c: ConstVal) -> bool
 {
     match c {
@@ -60,7 +60,7 @@ pub open spec fn spec_const_ok(c: ConstVal) -> bool
         _ => true,
     }
 }
-// verus/src/ir.rs:L101
+// verus/src/ir.rs:L103
 pub open spec fn spec_expr_scoped(e: Expr, bound: nat) -> bool
 {
     match e {
@@ -177,12 +177,12 @@ pub fn build_rabbit_half_mthetaalpha() -> (k: Kernel)
 ```
 **Helper specifications used above:**
 ```rust
-// verus/src/ir.rs:L441
+// verus/src/ir.rs:L443
 pub open spec fn len(&self) -> nat
 {
     self.reg_ranks@.len()
 }
-// verus/src/ir.rs:L174
+// verus/src/ir.rs:L176
 pub open spec fn spec_ad_safe_expr(e: Expr) -> bool
 {
     match e {
@@ -191,12 +191,12 @@ pub open spec fn spec_ad_safe_expr(e: Expr) -> bool
         _ => true,
     }
 }
-// verus/src/ir.rs:L182
+// verus/src/ir.rs:L184
 pub open spec fn spec_ad_safe_kernel(k: Kernel) -> bool
 {
     forall|i: int| 0 <= i < k.stmts@.len() ==> spec_ad_safe_expr((#[trigger] k.stmts@[i]).rhs)
 }
-// verus/src/ir.rs:L94
+// verus/src/ir.rs:L96
 pub open spec fn spec_const_ok(c: ConstVal) -> bool
 {
     match c {
@@ -204,7 +204,7 @@ pub open spec fn spec_const_ok(c: ConstVal) -> bool
         _ => true,
     }
 }
-// verus/src/ir.rs:L101
+// verus/src/ir.rs:L103
 pub open spec fn spec_expr_scoped(e: Expr, bound: nat) -> bool
 {
     match e {
@@ -263,7 +263,7 @@ pub open spec fn spec_expr_scoped(e: Expr, bound: nat) -> bool
         },
     }
 }
-// verus/src/ir.rs:L159
+// verus/src/ir.rs:L161
 pub open spec fn spec_well_scoped_kernel(k: Kernel) -> bool
 {
     k.param_ranks@.len() == k.n_params as nat
@@ -298,12 +298,12 @@ pub fn build_expected_norm_dense_log_normal() -> (k: Kernel)
 ```
 **Helper specifications used above:**
 ```rust
-// verus/src/ir.rs:L441
+// verus/src/ir.rs:L443
 pub open spec fn len(&self) -> nat
 {
     self.reg_ranks@.len()
 }
-// verus/src/ir.rs:L174
+// verus/src/ir.rs:L176
 pub open spec fn spec_ad_safe_expr(e: Expr) -> bool
 {
     match e {
@@ -312,12 +312,12 @@ pub open spec fn spec_ad_safe_expr(e: Expr) -> bool
         _ => true,
     }
 }
-// verus/src/ir.rs:L182
+// verus/src/ir.rs:L184
 pub open spec fn spec_ad_safe_kernel(k: Kernel) -> bool
 {
     forall|i: int| 0 <= i < k.stmts@.len() ==> spec_ad_safe_expr((#[trigger] k.stmts@[i]).rhs)
 }
-// verus/src/ir.rs:L94
+// verus/src/ir.rs:L96
 pub open spec fn spec_const_ok(c: ConstVal) -> bool
 {
     match c {
@@ -325,7 +325,7 @@ pub open spec fn spec_const_ok(c: ConstVal) -> bool
         _ => true,
     }
 }
-// verus/src/ir.rs:L101
+// verus/src/ir.rs:L103
 pub open spec fn spec_expr_scoped(e: Expr, bound: nat) -> bool
 {
     match e {
@@ -384,7 +384,7 @@ pub open spec fn spec_expr_scoped(e: Expr, bound: nat) -> bool
         },
     }
 }
-// verus/src/ir.rs:L159
+// verus/src/ir.rs:L161
 pub open spec fn spec_well_scoped_kernel(k: Kernel) -> bool
 {
     k.param_ranks@.len() == k.n_params as nat
@@ -419,12 +419,12 @@ pub fn build_expected_norm_dense_normal() -> (k: Kernel)
 ```
 **Helper specifications used above:**
 ```rust
-// verus/src/ir.rs:L441
+// verus/src/ir.rs:L443
 pub open spec fn len(&self) -> nat
 {
     self.reg_ranks@.len()
 }
-// verus/src/ir.rs:L174
+// verus/src/ir.rs:L176
 pub open spec fn spec_ad_safe_expr(e: Expr) -> bool
 {
     match e {
@@ -433,12 +433,12 @@ pub open spec fn spec_ad_safe_expr(e: Expr) -> bool
         _ => true,
     }
 }
-// verus/src/ir.rs:L182
+// verus/src/ir.rs:L184
 pub open spec fn spec_ad_safe_kernel(k: Kernel) -> bool
 {
     forall|i: int| 0 <= i < k.stmts@.len() ==> spec_ad_safe_expr((#[trigger] k.stmts@[i]).rhs)
 }
-// verus/src/ir.rs:L94
+// verus/src/ir.rs:L96
 pub open spec fn spec_const_ok(c: ConstVal) -> bool
 {
     match c {
@@ -446,7 +446,7 @@ pub open spec fn spec_const_ok(c: ConstVal) -> bool
         _ => true,
     }
 }
-// verus/src/ir.rs:L101
+// verus/src/ir.rs:L103
 pub open spec fn spec_expr_scoped(e: Expr, bound: nat) -> bool
 {
     match e {
@@ -505,7 +505,7 @@ pub open spec fn spec_expr_scoped(e: Expr, bound: nat) -> bool
         },
     }
 }
-// verus/src/ir.rs:L159
+// verus/src/ir.rs:L161
 pub open spec fn spec_well_scoped_kernel(k: Kernel) -> bool
 {
     k.param_ranks@.len() == k.n_params as nat
@@ -540,12 +540,12 @@ pub fn build_expected_norm_sparse_log_normal() -> (k: Kernel)
 ```
 **Helper specifications used above:**
 ```rust
-// verus/src/ir.rs:L441
+// verus/src/ir.rs:L443
 pub open spec fn len(&self) -> nat
 {
     self.reg_ranks@.len()
 }
-// verus/src/ir.rs:L174
+// verus/src/ir.rs:L176
 pub open spec fn spec_ad_safe_expr(e: Expr) -> bool
 {
     match e {
@@ -554,12 +554,12 @@ pub open spec fn spec_ad_safe_expr(e: Expr) -> bool
         _ => true,
     }
 }
-// verus/src/ir.rs:L182
+// verus/src/ir.rs:L184
 pub open spec fn spec_ad_safe_kernel(k: Kernel) -> bool
 {
     forall|i: int| 0 <= i < k.stmts@.len() ==> spec_ad_safe_expr((#[trigger] k.stmts@[i]).rhs)
 }
-// verus/src/ir.rs:L94
+// verus/src/ir.rs:L96
 pub open spec fn spec_const_ok(c: ConstVal) -> bool
 {
     match c {
@@ -567,7 +567,7 @@ pub open spec fn spec_const_ok(c: ConstVal) -> bool
         _ => true,
     }
 }
-// verus/src/ir.rs:L101
+// verus/src/ir.rs:L103
 pub open spec fn spec_expr_scoped(e: Expr, bound: nat) -> bool
 {
     match e {
@@ -626,7 +626,7 @@ pub open spec fn spec_expr_scoped(e: Expr, bound: nat) -> bool
         },
     }
 }
-// verus/src/ir.rs:L159
+// verus/src/ir.rs:L161
 pub open spec fn spec_well_scoped_kernel(k: Kernel) -> bool
 {
     k.param_ranks@.len() == k.n_params as nat
@@ -661,12 +661,12 @@ pub fn build_expected_norm_sparse_normal() -> (k: Kernel)
 ```
 **Helper specifications used above:**
 ```rust
-// verus/src/ir.rs:L441
+// verus/src/ir.rs:L443
 pub open spec fn len(&self) -> nat
 {
     self.reg_ranks@.len()
 }
-// verus/src/ir.rs:L174
+// verus/src/ir.rs:L176
 pub open spec fn spec_ad_safe_expr(e: Expr) -> bool
 {
     match e {
@@ -675,12 +675,12 @@ pub open spec fn spec_ad_safe_expr(e: Expr) -> bool
         _ => true,
     }
 }
-// verus/src/ir.rs:L182
+// verus/src/ir.rs:L184
 pub open spec fn spec_ad_safe_kernel(k: Kernel) -> bool
 {
     forall|i: int| 0 <= i < k.stmts@.len() ==> spec_ad_safe_expr((#[trigger] k.stmts@[i]).rhs)
 }
-// verus/src/ir.rs:L94
+// verus/src/ir.rs:L96
 pub open spec fn spec_const_ok(c: ConstVal) -> bool
 {
     match c {
@@ -688,7 +688,7 @@ pub open spec fn spec_const_ok(c: ConstVal) -> bool
         _ => true,
     }
 }
-// verus/src/ir.rs:L101
+// verus/src/ir.rs:L103
 pub open spec fn spec_expr_scoped(e: Expr, bound: nat) -> bool
 {
     match e {
@@ -747,7 +747,7 @@ pub open spec fn spec_expr_scoped(e: Expr, bound: nat) -> bool
         },
     }
 }
-// verus/src/ir.rs:L159
+// verus/src/ir.rs:L161
 pub open spec fn spec_well_scoped_kernel(k: Kernel) -> bool
 {
     k.param_ranks@.len() == k.n_params as nat
@@ -782,12 +782,12 @@ pub fn build_poisson_saturated_nll() -> (k: Kernel)
 ```
 **Helper specifications used above:**
 ```rust
-// verus/src/ir.rs:L441
+// verus/src/ir.rs:L443
 pub open spec fn len(&self) -> nat
 {
     self.reg_ranks@.len()
 }
-// verus/src/ir.rs:L174
+// verus/src/ir.rs:L176
 pub open spec fn spec_ad_safe_expr(e: Expr) -> bool
 {
     match e {
@@ -796,12 +796,12 @@ pub open spec fn spec_ad_safe_expr(e: Expr) -> bool
         _ => true,
     }
 }
-// verus/src/ir.rs:L182
+// verus/src/ir.rs:L184
 pub open spec fn spec_ad_safe_kernel(k: Kernel) -> bool
 {
     forall|i: int| 0 <= i < k.stmts@.len() ==> spec_ad_safe_expr((#[trigger] k.stmts@[i]).rhs)
 }
-// verus/src/ir.rs:L94
+// verus/src/ir.rs:L96
 pub open spec fn spec_const_ok(c: ConstVal) -> bool
 {
     match c {
@@ -809,7 +809,7 @@ pub open spec fn spec_const_ok(c: ConstVal) -> bool
         _ => true,
     }
 }
-// verus/src/ir.rs:L101
+// verus/src/ir.rs:L103
 pub open spec fn spec_expr_scoped(e: Expr, bound: nat) -> bool
 {
     match e {
@@ -868,7 +868,7 @@ pub open spec fn spec_expr_scoped(e: Expr, bound: nat) -> bool
         },
     }
 }
-// verus/src/ir.rs:L159
+// verus/src/ir.rs:L161
 pub open spec fn spec_well_scoped_kernel(k: Kernel) -> bool
 {
     k.param_ranks@.len() == k.n_params as nat
@@ -903,12 +903,12 @@ pub fn build_chisq_nll() -> (k: Kernel)
 ```
 **Helper specifications used above:**
 ```rust
-// verus/src/ir.rs:L441
+// verus/src/ir.rs:L443
 pub open spec fn len(&self) -> nat
 {
     self.reg_ranks@.len()
 }
-// verus/src/ir.rs:L174
+// verus/src/ir.rs:L176
 pub open spec fn spec_ad_safe_expr(e: Expr) -> bool
 {
     match e {
@@ -917,12 +917,12 @@ pub open spec fn spec_ad_safe_expr(e: Expr) -> bool
         _ => true,
     }
 }
-// verus/src/ir.rs:L182
+// verus/src/ir.rs:L184
 pub open spec fn spec_ad_safe_kernel(k: Kernel) -> bool
 {
     forall|i: int| 0 <= i < k.stmts@.len() ==> spec_ad_safe_expr((#[trigger] k.stmts@[i]).rhs)
 }
-// verus/src/ir.rs:L94
+// verus/src/ir.rs:L96
 pub open spec fn spec_const_ok(c: ConstVal) -> bool
 {
     match c {
@@ -930,7 +930,7 @@ pub open spec fn spec_const_ok(c: ConstVal) -> bool
         _ => true,
     }
 }
-// verus/src/ir.rs:L101
+// verus/src/ir.rs:L103
 pub open spec fn spec_expr_scoped(e: Expr, bound: nat) -> bool
 {
     match e {
@@ -989,7 +989,7 @@ pub open spec fn spec_expr_scoped(e: Expr, bound: nat) -> bool
         },
     }
 }
-// verus/src/ir.rs:L159
+// verus/src/ir.rs:L161
 pub open spec fn spec_well_scoped_kernel(k: Kernel) -> bool
 {
     k.param_ranks@.len() == k.n_params as nat
@@ -1024,12 +1024,12 @@ pub fn build_covariance_nll() -> (k: Kernel)
 ```
 **Helper specifications used above:**
 ```rust
-// verus/src/ir.rs:L441
+// verus/src/ir.rs:L443
 pub open spec fn len(&self) -> nat
 {
     self.reg_ranks@.len()
 }
-// verus/src/ir.rs:L174
+// verus/src/ir.rs:L176
 pub open spec fn spec_ad_safe_expr(e: Expr) -> bool
 {
     match e {
@@ -1038,12 +1038,12 @@ pub open spec fn spec_ad_safe_expr(e: Expr) -> bool
         _ => true,
     }
 }
-// verus/src/ir.rs:L182
+// verus/src/ir.rs:L184
 pub open spec fn spec_ad_safe_kernel(k: Kernel) -> bool
 {
     forall|i: int| 0 <= i < k.stmts@.len() ==> spec_ad_safe_expr((#[trigger] k.stmts@[i]).rhs)
 }
-// verus/src/ir.rs:L94
+// verus/src/ir.rs:L96
 pub open spec fn spec_const_ok(c: ConstVal) -> bool
 {
     match c {
@@ -1051,7 +1051,7 @@ pub open spec fn spec_const_ok(c: ConstVal) -> bool
         _ => true,
     }
 }
-// verus/src/ir.rs:L101
+// verus/src/ir.rs:L103
 pub open spec fn spec_expr_scoped(e: Expr, bound: nat) -> bool
 {
     match e {
@@ -1110,7 +1110,7 @@ pub open spec fn spec_expr_scoped(e: Expr, bound: nat) -> bool
         },
     }
 }
-// verus/src/ir.rs:L159
+// verus/src/ir.rs:L161
 pub open spec fn spec_well_scoped_kernel(k: Kernel) -> bool
 {
     k.param_ranks@.len() == k.n_params as nat
@@ -1145,12 +1145,12 @@ pub fn build_gaussian_constraint_nll() -> (k: Kernel)
 ```
 **Helper specifications used above:**
 ```rust
-// verus/src/ir.rs:L441
+// verus/src/ir.rs:L443
 pub open spec fn len(&self) -> nat
 {
     self.reg_ranks@.len()
 }
-// verus/src/ir.rs:L174
+// verus/src/ir.rs:L176
 pub open spec fn spec_ad_safe_expr(e: Expr) -> bool
 {
     match e {
@@ -1159,12 +1159,12 @@ pub open spec fn spec_ad_safe_expr(e: Expr) -> bool
         _ => true,
     }
 }
-// verus/src/ir.rs:L182
+// verus/src/ir.rs:L184
 pub open spec fn spec_ad_safe_kernel(k: Kernel) -> bool
 {
     forall|i: int| 0 <= i < k.stmts@.len() ==> spec_ad_safe_expr((#[trigger] k.stmts@[i]).rhs)
 }
-// verus/src/ir.rs:L94
+// verus/src/ir.rs:L96
 pub open spec fn spec_const_ok(c: ConstVal) -> bool
 {
     match c {
@@ -1172,7 +1172,7 @@ pub open spec fn spec_const_ok(c: ConstVal) -> bool
         _ => true,
     }
 }
-// verus/src/ir.rs:L101
+// verus/src/ir.rs:L103
 pub open spec fn spec_expr_scoped(e: Expr, bound: nat) -> bool
 {
     match e {
@@ -1231,7 +1231,7 @@ pub open spec fn spec_expr_scoped(e: Expr, bound: nat) -> bool
         },
     }
 }
-// verus/src/ir.rs:L159
+// verus/src/ir.rs:L161
 pub open spec fn spec_well_scoped_kernel(k: Kernel) -> bool
 {
     k.param_ranks@.len() == k.n_params as nat
@@ -1266,12 +1266,12 @@ pub fn build_gaussian_constraint_full_offset() -> (k: Kernel)
 ```
 **Helper specifications used above:**
 ```rust
-// verus/src/ir.rs:L441
+// verus/src/ir.rs:L443
 pub open spec fn len(&self) -> nat
 {
     self.reg_ranks@.len()
 }
-// verus/src/ir.rs:L174
+// verus/src/ir.rs:L176
 pub open spec fn spec_ad_safe_expr(e: Expr) -> bool
 {
     match e {
@@ -1280,12 +1280,12 @@ pub open spec fn spec_ad_safe_expr(e: Expr) -> bool
         _ => true,
     }
 }
-// verus/src/ir.rs:L182
+// verus/src/ir.rs:L184
 pub open spec fn spec_ad_safe_kernel(k: Kernel) -> bool
 {
     forall|i: int| 0 <= i < k.stmts@.len() ==> spec_ad_safe_expr((#[trigger] k.stmts@[i]).rhs)
 }
-// verus/src/ir.rs:L94
+// verus/src/ir.rs:L96
 pub open spec fn spec_const_ok(c: ConstVal) -> bool
 {
     match c {
@@ -1293,7 +1293,7 @@ pub open spec fn spec_const_ok(c: ConstVal) -> bool
         _ => true,
     }
 }
-// verus/src/ir.rs:L101
+// verus/src/ir.rs:L103
 pub open spec fn spec_expr_scoped(e: Expr, bound: nat) -> bool
 {
     match e {
@@ -1352,7 +1352,7 @@ pub open spec fn spec_expr_scoped(e: Expr, bound: nat) -> bool
         },
     }
 }
-// verus/src/ir.rs:L159
+// verus/src/ir.rs:L161
 pub open spec fn spec_well_scoped_kernel(k: Kernel) -> bool
 {
     k.param_ranks@.len() == k.n_params as nat
@@ -1386,12 +1386,12 @@ pub fn build_solve_quad_eq() -> (k: Kernel)
 ```
 **Helper specifications used above:**
 ```rust
-// verus/src/ir.rs:L441
+// verus/src/ir.rs:L443
 pub open spec fn len(&self) -> nat
 {
     self.reg_ranks@.len()
 }
-// verus/src/ir.rs:L174
+// verus/src/ir.rs:L176
 pub open spec fn spec_ad_safe_expr(e: Expr) -> bool
 {
     match e {
@@ -1400,12 +1400,12 @@ pub open spec fn spec_ad_safe_expr(e: Expr) -> bool
         _ => true,
     }
 }
-// verus/src/ir.rs:L182
+// verus/src/ir.rs:L184
 pub open spec fn spec_ad_safe_kernel(k: Kernel) -> bool
 {
     forall|i: int| 0 <= i < k.stmts@.len() ==> spec_ad_safe_expr((#[trigger] k.stmts@[i]).rhs)
 }
-// verus/src/ir.rs:L94
+// verus/src/ir.rs:L96
 pub open spec fn spec_const_ok(c: ConstVal) -> bool
 {
     match c {
@@ -1413,7 +1413,7 @@ pub open spec fn spec_const_ok(c: ConstVal) -> bool
         _ => true,
     }
 }
-// verus/src/ir.rs:L101
+// verus/src/ir.rs:L103
 pub open spec fn spec_expr_scoped(e: Expr, bound: nat) -> bool
 {
     match e {
@@ -1472,7 +1472,7 @@ pub open spec fn spec_expr_scoped(e: Expr, bound: nat) -> bool
         },
     }
 }
-// verus/src/ir.rs:L159
+// verus/src/ir.rs:L161
 pub open spec fn spec_well_scoped_kernel(k: Kernel) -> bool
 {
     k.param_ranks@.len() == k.n_params as nat
@@ -1507,12 +1507,12 @@ pub fn build_gamma_full_beta() -> (k: Kernel)
 ```
 **Helper specifications used above:**
 ```rust
-// verus/src/ir.rs:L441
+// verus/src/ir.rs:L443
 pub open spec fn len(&self) -> nat
 {
     self.reg_ranks@.len()
 }
-// verus/src/ir.rs:L174
+// verus/src/ir.rs:L176
 pub open spec fn spec_ad_safe_expr(e: Expr) -> bool
 {
     match e {
@@ -1521,12 +1521,12 @@ pub open spec fn spec_ad_safe_expr(e: Expr) -> bool
         _ => true,
     }
 }
-// verus/src/ir.rs:L182
+// verus/src/ir.rs:L184
 pub open spec fn spec_ad_safe_kernel(k: Kernel) -> bool
 {
     forall|i: int| 0 <= i < k.stmts@.len() ==> spec_ad_safe_expr((#[trigger] k.stmts@[i]).rhs)
 }
-// verus/src/ir.rs:L94
+// verus/src/ir.rs:L96
 pub open spec fn spec_const_ok(c: ConstVal) -> bool
 {
     match c {
@@ -1534,7 +1534,7 @@ pub open spec fn spec_const_ok(c: ConstVal) -> bool
         _ => true,
     }
 }
-// verus/src/ir.rs:L101
+// verus/src/ir.rs:L103
 pub open spec fn spec_expr_scoped(e: Expr, bound: nat) -> bool
 {
     match e {
@@ -1593,7 +1593,7 @@ pub open spec fn spec_expr_scoped(e: Expr, bound: nat) -> bool
         },
     }
 }
-// verus/src/ir.rs:L159
+// verus/src/ir.rs:L161
 pub open spec fn spec_well_scoped_kernel(k: Kernel) -> bool
 {
     k.param_ranks@.len() == k.n_params as nat
@@ -1628,12 +1628,12 @@ pub fn build_bb_profile_poisson_gamma_lite() -> (k: Kernel)
 ```
 **Helper specifications used above:**
 ```rust
-// verus/src/ir.rs:L441
+// verus/src/ir.rs:L443
 pub open spec fn len(&self) -> nat
 {
     self.reg_ranks@.len()
 }
-// verus/src/ir.rs:L174
+// verus/src/ir.rs:L176
 pub open spec fn spec_ad_safe_expr(e: Expr) -> bool
 {
     match e {
@@ -1642,12 +1642,12 @@ pub open spec fn spec_ad_safe_expr(e: Expr) -> bool
         _ => true,
     }
 }
-// verus/src/ir.rs:L182
+// verus/src/ir.rs:L184
 pub open spec fn spec_ad_safe_kernel(k: Kernel) -> bool
 {
     forall|i: int| 0 <= i < k.stmts@.len() ==> spec_ad_safe_expr((#[trigger] k.stmts@[i]).rhs)
 }
-// verus/src/ir.rs:L94
+// verus/src/ir.rs:L96
 pub open spec fn spec_const_ok(c: ConstVal) -> bool
 {
     match c {
@@ -1655,7 +1655,7 @@ pub open spec fn spec_const_ok(c: ConstVal) -> bool
         _ => true,
     }
 }
-// verus/src/ir.rs:L101
+// verus/src/ir.rs:L103
 pub open spec fn spec_expr_scoped(e: Expr, bound: nat) -> bool
 {
     match e {
@@ -1714,7 +1714,7 @@ pub open spec fn spec_expr_scoped(e: Expr, bound: nat) -> bool
         },
     }
 }
-// verus/src/ir.rs:L159
+// verus/src/ir.rs:L161
 pub open spec fn spec_well_scoped_kernel(k: Kernel) -> bool
 {
     k.param_ranks@.len() == k.n_params as nat
@@ -1749,12 +1749,12 @@ pub fn build_bb_profile_poisson_normal_mult_lite() -> (k: Kernel)
 ```
 **Helper specifications used above:**
 ```rust
-// verus/src/ir.rs:L441
+// verus/src/ir.rs:L443
 pub open spec fn len(&self) -> nat
 {
     self.reg_ranks@.len()
 }
-// verus/src/ir.rs:L174
+// verus/src/ir.rs:L176
 pub open spec fn spec_ad_safe_expr(e: Expr) -> bool
 {
     match e {
@@ -1763,12 +1763,12 @@ pub open spec fn spec_ad_safe_expr(e: Expr) -> bool
         _ => true,
     }
 }
-// verus/src/ir.rs:L182
+// verus/src/ir.rs:L184
 pub open spec fn spec_ad_safe_kernel(k: Kernel) -> bool
 {
     forall|i: int| 0 <= i < k.stmts@.len() ==> spec_ad_safe_expr((#[trigger] k.stmts@[i]).rhs)
 }
-// verus/src/ir.rs:L94
+// verus/src/ir.rs:L96
 pub open spec fn spec_const_ok(c: ConstVal) -> bool
 {
     match c {
@@ -1776,7 +1776,7 @@ pub open spec fn spec_const_ok(c: ConstVal) -> bool
         _ => true,
     }
 }
-// verus/src/ir.rs:L101
+// verus/src/ir.rs:L103
 pub open spec fn spec_expr_scoped(e: Expr, bound: nat) -> bool
 {
     match e {
@@ -1835,7 +1835,7 @@ pub open spec fn spec_expr_scoped(e: Expr, bound: nat) -> bool
         },
     }
 }
-// verus/src/ir.rs:L159
+// verus/src/ir.rs:L161
 pub open spec fn spec_well_scoped_kernel(k: Kernel) -> bool
 {
     k.param_ranks@.len() == k.n_params as nat
@@ -1870,12 +1870,12 @@ pub fn build_bb_profile_poisson_normal_mult_full() -> (k: Kernel)
 ```
 **Helper specifications used above:**
 ```rust
-// verus/src/ir.rs:L441
+// verus/src/ir.rs:L443
 pub open spec fn len(&self) -> nat
 {
     self.reg_ranks@.len()
 }
-// verus/src/ir.rs:L174
+// verus/src/ir.rs:L176
 pub open spec fn spec_ad_safe_expr(e: Expr) -> bool
 {
     match e {
@@ -1884,12 +1884,12 @@ pub open spec fn spec_ad_safe_expr(e: Expr) -> bool
         _ => true,
     }
 }
-// verus/src/ir.rs:L182
+// verus/src/ir.rs:L184
 pub open spec fn spec_ad_safe_kernel(k: Kernel) -> bool
 {
     forall|i: int| 0 <= i < k.stmts@.len() ==> spec_ad_safe_expr((#[trigger] k.stmts@[i]).rhs)
 }
-// verus/src/ir.rs:L94
+// verus/src/ir.rs:L96
 pub open spec fn spec_const_ok(c: ConstVal) -> bool
 {
     match c {
@@ -1897,7 +1897,7 @@ pub open spec fn spec_const_ok(c: ConstVal) -> bool
         _ => true,
     }
 }
-// verus/src/ir.rs:L101
+// verus/src/ir.rs:L103
 pub open spec fn spec_expr_scoped(e: Expr, bound: nat) -> bool
 {
     match e {
@@ -1956,7 +1956,7 @@ pub open spec fn spec_expr_scoped(e: Expr, bound: nat) -> bool
         },
     }
 }
-// verus/src/ir.rs:L159
+// verus/src/ir.rs:L161
 pub open spec fn spec_well_scoped_kernel(k: Kernel) -> bool
 {
     k.param_ranks@.len() == k.n_params as nat
@@ -1991,12 +1991,12 @@ pub fn build_bb_profile_poisson_normal_add_lite() -> (k: Kernel)
 ```
 **Helper specifications used above:**
 ```rust
-// verus/src/ir.rs:L441
+// verus/src/ir.rs:L443
 pub open spec fn len(&self) -> nat
 {
     self.reg_ranks@.len()
 }
-// verus/src/ir.rs:L174
+// verus/src/ir.rs:L176
 pub open spec fn spec_ad_safe_expr(e: Expr) -> bool
 {
     match e {
@@ -2005,12 +2005,12 @@ pub open spec fn spec_ad_safe_expr(e: Expr) -> bool
         _ => true,
     }
 }
-// verus/src/ir.rs:L182
+// verus/src/ir.rs:L184
 pub open spec fn spec_ad_safe_kernel(k: Kernel) -> bool
 {
     forall|i: int| 0 <= i < k.stmts@.len() ==> spec_ad_safe_expr((#[trigger] k.stmts@[i]).rhs)
 }
-// verus/src/ir.rs:L94
+// verus/src/ir.rs:L96
 pub open spec fn spec_const_ok(c: ConstVal) -> bool
 {
     match c {
@@ -2018,7 +2018,7 @@ pub open spec fn spec_const_ok(c: ConstVal) -> bool
         _ => true,
     }
 }
-// verus/src/ir.rs:L101
+// verus/src/ir.rs:L103
 pub open spec fn spec_expr_scoped(e: Expr, bound: nat) -> bool
 {
     match e {
@@ -2077,7 +2077,7 @@ pub open spec fn spec_expr_scoped(e: Expr, bound: nat) -> bool
         },
     }
 }
-// verus/src/ir.rs:L159
+// verus/src/ir.rs:L161
 pub open spec fn spec_well_scoped_kernel(k: Kernel) -> bool
 {
     k.param_ranks@.len() == k.n_params as nat
@@ -2112,12 +2112,12 @@ pub fn build_bb_profile_poisson_normal_add_full() -> (k: Kernel)
 ```
 **Helper specifications used above:**
 ```rust
-// verus/src/ir.rs:L441
+// verus/src/ir.rs:L443
 pub open spec fn len(&self) -> nat
 {
     self.reg_ranks@.len()
 }
-// verus/src/ir.rs:L174
+// verus/src/ir.rs:L176
 pub open spec fn spec_ad_safe_expr(e: Expr) -> bool
 {
     match e {
@@ -2126,12 +2126,12 @@ pub open spec fn spec_ad_safe_expr(e: Expr) -> bool
         _ => true,
     }
 }
-// verus/src/ir.rs:L182
+// verus/src/ir.rs:L184
 pub open spec fn spec_ad_safe_kernel(k: Kernel) -> bool
 {
     forall|i: int| 0 <= i < k.stmts@.len() ==> spec_ad_safe_expr((#[trigger] k.stmts@[i]).rhs)
 }
-// verus/src/ir.rs:L94
+// verus/src/ir.rs:L96
 pub open spec fn spec_const_ok(c: ConstVal) -> bool
 {
     match c {
@@ -2139,7 +2139,7 @@ pub open spec fn spec_const_ok(c: ConstVal) -> bool
         _ => true,
     }
 }
-// verus/src/ir.rs:L101
+// verus/src/ir.rs:L103
 pub open spec fn spec_expr_scoped(e: Expr, bound: nat) -> bool
 {
     match e {
@@ -2198,7 +2198,7 @@ pub open spec fn spec_expr_scoped(e: Expr, bound: nat) -> bool
         },
     }
 }
-// verus/src/ir.rs:L159
+// verus/src/ir.rs:L161
 pub open spec fn spec_well_scoped_kernel(k: Kernel) -> bool
 {
     k.param_ranks@.len() == k.n_params as nat
@@ -2233,12 +2233,12 @@ pub fn build_bb_profile_chisq_gamma_lite() -> (k: Kernel)
 ```
 **Helper specifications used above:**
 ```rust
-// verus/src/ir.rs:L441
+// verus/src/ir.rs:L443
 pub open spec fn len(&self) -> nat
 {
     self.reg_ranks@.len()
 }
-// verus/src/ir.rs:L174
+// verus/src/ir.rs:L176
 pub open spec fn spec_ad_safe_expr(e: Expr) -> bool
 {
     match e {
@@ -2247,12 +2247,12 @@ pub open spec fn spec_ad_safe_expr(e: Expr) -> bool
         _ => true,
     }
 }
-// verus/src/ir.rs:L182
+// verus/src/ir.rs:L184
 pub open spec fn spec_ad_safe_kernel(k: Kernel) -> bool
 {
     forall|i: int| 0 <= i < k.stmts@.len() ==> spec_ad_safe_expr((#[trigger] k.stmts@[i]).rhs)
 }
-// verus/src/ir.rs:L94
+// verus/src/ir.rs:L96
 pub open spec fn spec_const_ok(c: ConstVal) -> bool
 {
     match c {
@@ -2260,7 +2260,7 @@ pub open spec fn spec_const_ok(c: ConstVal) -> bool
         _ => true,
     }
 }
-// verus/src/ir.rs:L101
+// verus/src/ir.rs:L103
 pub open spec fn spec_expr_scoped(e: Expr, bound: nat) -> bool
 {
     match e {
@@ -2319,7 +2319,7 @@ pub open spec fn spec_expr_scoped(e: Expr, bound: nat) -> bool
         },
     }
 }
-// verus/src/ir.rs:L159
+// verus/src/ir.rs:L161
 pub open spec fn spec_well_scoped_kernel(k: Kernel) -> bool
 {
     k.param_ranks@.len() == k.n_params as nat
@@ -2354,12 +2354,12 @@ pub fn build_bb_profile_chisq_normal_mult_lite() -> (k: Kernel)
 ```
 **Helper specifications used above:**
 ```rust
-// verus/src/ir.rs:L441
+// verus/src/ir.rs:L443
 pub open spec fn len(&self) -> nat
 {
     self.reg_ranks@.len()
 }
-// verus/src/ir.rs:L174
+// verus/src/ir.rs:L176
 pub open spec fn spec_ad_safe_expr(e: Expr) -> bool
 {
     match e {
@@ -2368,12 +2368,12 @@ pub open spec fn spec_ad_safe_expr(e: Expr) -> bool
         _ => true,
     }
 }
-// verus/src/ir.rs:L182
+// verus/src/ir.rs:L184
 pub open spec fn spec_ad_safe_kernel(k: Kernel) -> bool
 {
     forall|i: int| 0 <= i < k.stmts@.len() ==> spec_ad_safe_expr((#[trigger] k.stmts@[i]).rhs)
 }
-// verus/src/ir.rs:L94
+// verus/src/ir.rs:L96
 pub open spec fn spec_const_ok(c: ConstVal) -> bool
 {
     match c {
@@ -2381,7 +2381,7 @@ pub open spec fn spec_const_ok(c: ConstVal) -> bool
         _ => true,
     }
 }
-// verus/src/ir.rs:L101
+// verus/src/ir.rs:L103
 pub open spec fn spec_expr_scoped(e: Expr, bound: nat) -> bool
 {
     match e {
@@ -2440,7 +2440,7 @@ pub open spec fn spec_expr_scoped(e: Expr, bound: nat) -> bool
         },
     }
 }
-// verus/src/ir.rs:L159
+// verus/src/ir.rs:L161
 pub open spec fn spec_well_scoped_kernel(k: Kernel) -> bool
 {
     k.param_ranks@.len() == k.n_params as nat
@@ -2475,12 +2475,12 @@ pub fn build_bb_profile_chisq_normal_mult_full() -> (k: Kernel)
 ```
 **Helper specifications used above:**
 ```rust
-// verus/src/ir.rs:L441
+// verus/src/ir.rs:L443
 pub open spec fn len(&self) -> nat
 {
     self.reg_ranks@.len()
 }
-// verus/src/ir.rs:L174
+// verus/src/ir.rs:L176
 pub open spec fn spec_ad_safe_expr(e: Expr) -> bool
 {
     match e {
@@ -2489,12 +2489,12 @@ pub open spec fn spec_ad_safe_expr(e: Expr) -> bool
         _ => true,
     }
 }
-// verus/src/ir.rs:L182
+// verus/src/ir.rs:L184
 pub open spec fn spec_ad_safe_kernel(k: Kernel) -> bool
 {
     forall|i: int| 0 <= i < k.stmts@.len() ==> spec_ad_safe_expr((#[trigger] k.stmts@[i]).rhs)
 }
-// verus/src/ir.rs:L94
+// verus/src/ir.rs:L96
 pub open spec fn spec_const_ok(c: ConstVal) -> bool
 {
     match c {
@@ -2502,7 +2502,7 @@ pub open spec fn spec_const_ok(c: ConstVal) -> bool
         _ => true,
     }
 }
-// verus/src/ir.rs:L101
+// verus/src/ir.rs:L103
 pub open spec fn spec_expr_scoped(e: Expr, bound: nat) -> bool
 {
     match e {
@@ -2561,7 +2561,7 @@ pub open spec fn spec_expr_scoped(e: Expr, bound: nat) -> bool
         },
     }
 }
-// verus/src/ir.rs:L159
+// verus/src/ir.rs:L161
 pub open spec fn spec_well_scoped_kernel(k: Kernel) -> bool
 {
     k.param_ranks@.len() == k.n_params as nat
@@ -2596,12 +2596,12 @@ pub fn build_bb_profile_chisq_normal_add_lite() -> (k: Kernel)
 ```
 **Helper specifications used above:**
 ```rust
-// verus/src/ir.rs:L441
+// verus/src/ir.rs:L443
 pub open spec fn len(&self) -> nat
 {
     self.reg_ranks@.len()
 }
-// verus/src/ir.rs:L174
+// verus/src/ir.rs:L176
 pub open spec fn spec_ad_safe_expr(e: Expr) -> bool
 {
     match e {
@@ -2610,12 +2610,12 @@ pub open spec fn spec_ad_safe_expr(e: Expr) -> bool
         _ => true,
     }
 }
-// verus/src/ir.rs:L182
+// verus/src/ir.rs:L184
 pub open spec fn spec_ad_safe_kernel(k: Kernel) -> bool
 {
     forall|i: int| 0 <= i < k.stmts@.len() ==> spec_ad_safe_expr((#[trigger] k.stmts@[i]).rhs)
 }
-// verus/src/ir.rs:L94
+// verus/src/ir.rs:L96
 pub open spec fn spec_const_ok(c: ConstVal) -> bool
 {
     match c {
@@ -2623,7 +2623,7 @@ pub open spec fn spec_const_ok(c: ConstVal) -> bool
         _ => true,
     }
 }
-// verus/src/ir.rs:L101
+// verus/src/ir.rs:L103
 pub open spec fn spec_expr_scoped(e: Expr, bound: nat) -> bool
 {
     match e {
@@ -2682,7 +2682,7 @@ pub open spec fn spec_expr_scoped(e: Expr, bound: nat) -> bool
         },
     }
 }
-// verus/src/ir.rs:L159
+// verus/src/ir.rs:L161
 pub open spec fn spec_well_scoped_kernel(k: Kernel) -> bool
 {
     k.param_ranks@.len() == k.n_params as nat
@@ -2717,12 +2717,12 @@ pub fn build_bb_profile_chisq_normal_add_full() -> (k: Kernel)
 ```
 **Helper specifications used above:**
 ```rust
-// verus/src/ir.rs:L441
+// verus/src/ir.rs:L443
 pub open spec fn len(&self) -> nat
 {
     self.reg_ranks@.len()
 }
-// verus/src/ir.rs:L174
+// verus/src/ir.rs:L176
 pub open spec fn spec_ad_safe_expr(e: Expr) -> bool
 {
     match e {
@@ -2731,12 +2731,12 @@ pub open spec fn spec_ad_safe_expr(e: Expr) -> bool
         _ => true,
     }
 }
-// verus/src/ir.rs:L182
+// verus/src/ir.rs:L184
 pub open spec fn spec_ad_safe_kernel(k: Kernel) -> bool
 {
     forall|i: int| 0 <= i < k.stmts@.len() ==> spec_ad_safe_expr((#[trigger] k.stmts@[i]).rhs)
 }
-// verus/src/ir.rs:L94
+// verus/src/ir.rs:L96
 pub open spec fn spec_const_ok(c: ConstVal) -> bool
 {
     match c {
@@ -2744,7 +2744,7 @@ pub open spec fn spec_const_ok(c: ConstVal) -> bool
         _ => true,
     }
 }
-// verus/src/ir.rs:L101
+// verus/src/ir.rs:L103
 pub open spec fn spec_expr_scoped(e: Expr, bound: nat) -> bool
 {
     match e {
@@ -2803,7 +2803,7 @@ pub open spec fn spec_expr_scoped(e: Expr, bound: nat) -> bool
         },
     }
 }
-// verus/src/ir.rs:L159
+// verus/src/ir.rs:L161
 pub open spec fn spec_well_scoped_kernel(k: Kernel) -> bool
 {
     k.param_ranks@.len() == k.n_params as nat
@@ -2838,12 +2838,12 @@ pub fn build_bb_lbeta_gamma_reduced() -> (k: Kernel)
 ```
 **Helper specifications used above:**
 ```rust
-// verus/src/ir.rs:L441
+// verus/src/ir.rs:L443
 pub open spec fn len(&self) -> nat
 {
     self.reg_ranks@.len()
 }
-// verus/src/ir.rs:L174
+// verus/src/ir.rs:L176
 pub open spec fn spec_ad_safe_expr(e: Expr) -> bool
 {
     match e {
@@ -2852,12 +2852,12 @@ pub open spec fn spec_ad_safe_expr(e: Expr) -> bool
         _ => true,
     }
 }
-// verus/src/ir.rs:L182
+// verus/src/ir.rs:L184
 pub open spec fn spec_ad_safe_kernel(k: Kernel) -> bool
 {
     forall|i: int| 0 <= i < k.stmts@.len() ==> spec_ad_safe_expr((#[trigger] k.stmts@[i]).rhs)
 }
-// verus/src/ir.rs:L94
+// verus/src/ir.rs:L96
 pub open spec fn spec_const_ok(c: ConstVal) -> bool
 {
     match c {
@@ -2865,7 +2865,7 @@ pub open spec fn spec_const_ok(c: ConstVal) -> bool
         _ => true,
     }
 }
-// verus/src/ir.rs:L101
+// verus/src/ir.rs:L103
 pub open spec fn spec_expr_scoped(e: Expr, bound: nat) -> bool
 {
     match e {
@@ -2924,7 +2924,7 @@ pub open spec fn spec_expr_scoped(e: Expr, bound: nat) -> bool
         },
     }
 }
-// verus/src/ir.rs:L159
+// verus/src/ir.rs:L161
 pub open spec fn spec_well_scoped_kernel(k: Kernel) -> bool
 {
     k.param_ranks@.len() == k.n_params as nat
@@ -2959,12 +2959,12 @@ pub fn build_bb_lbeta_normal_mult() -> (k: Kernel)
 ```
 **Helper specifications used above:**
 ```rust
-// verus/src/ir.rs:L441
+// verus/src/ir.rs:L443
 pub open spec fn len(&self) -> nat
 {
     self.reg_ranks@.len()
 }
-// verus/src/ir.rs:L174
+// verus/src/ir.rs:L176
 pub open spec fn spec_ad_safe_expr(e: Expr) -> bool
 {
     match e {
@@ -2973,12 +2973,12 @@ pub open spec fn spec_ad_safe_expr(e: Expr) -> bool
         _ => true,
     }
 }
-// verus/src/ir.rs:L182
+// verus/src/ir.rs:L184
 pub open spec fn spec_ad_safe_kernel(k: Kernel) -> bool
 {
     forall|i: int| 0 <= i < k.stmts@.len() ==> spec_ad_safe_expr((#[trigger] k.stmts@[i]).rhs)
 }
-// verus/src/ir.rs:L94
+// verus/src/ir.rs:L96
 pub open spec fn spec_const_ok(c: ConstVal) -> bool
 {
     match c {
@@ -2986,7 +2986,7 @@ pub open spec fn spec_const_ok(c: ConstVal) -> bool
         _ => true,
     }
 }
-// verus/src/ir.rs:L101
+// verus/src/ir.rs:L103
 pub open spec fn spec_expr_scoped(e: Expr, bound: nat) -> bool
 {
     match e {
@@ -3045,7 +3045,7 @@ pub open spec fn spec_expr_scoped(e: Expr, bound: nat) -> bool
         },
     }
 }
-// verus/src/ir.rs:L159
+// verus/src/ir.rs:L161
 pub open spec fn spec_well_scoped_kernel(k: Kernel) -> bool
 {
     k.param_ranks@.len() == k.n_params as nat
@@ -3080,12 +3080,12 @@ pub fn build_bb_lbeta_normal_add_reduced() -> (k: Kernel)
 ```
 **Helper specifications used above:**
 ```rust
-// verus/src/ir.rs:L441
+// verus/src/ir.rs:L443
 pub open spec fn len(&self) -> nat
 {
     self.reg_ranks@.len()
 }
-// verus/src/ir.rs:L174
+// verus/src/ir.rs:L176
 pub open spec fn spec_ad_safe_expr(e: Expr) -> bool
 {
     match e {
@@ -3094,12 +3094,12 @@ pub open spec fn spec_ad_safe_expr(e: Expr) -> bool
         _ => true,
     }
 }
-// verus/src/ir.rs:L182
+// verus/src/ir.rs:L184
 pub open spec fn spec_ad_safe_kernel(k: Kernel) -> bool
 {
     forall|i: int| 0 <= i < k.stmts@.len() ==> spec_ad_safe_expr((#[trigger] k.stmts@[i]).rhs)
 }
-// verus/src/ir.rs:L94
+// verus/src/ir.rs:L96
 pub open spec fn spec_const_ok(c: ConstVal) -> bool
 {
     match c {
@@ -3107,7 +3107,7 @@ pub open spec fn spec_const_ok(c: ConstVal) -> bool
         _ => true,
     }
 }
-// verus/src/ir.rs:L101
+// verus/src/ir.rs:L103
 pub open spec fn spec_expr_scoped(e: Expr, bound: nat) -> bool
 {
     match e {
@@ -3166,7 +3166,7 @@ pub open spec fn spec_expr_scoped(e: Expr, bound: nat) -> bool
         },
     }
 }
-// verus/src/ir.rs:L159
+// verus/src/ir.rs:L161
 pub open spec fn spec_well_scoped_kernel(k: Kernel) -> bool
 {
     k.param_ranks@.len() == k.n_params as nat
@@ -3201,12 +3201,12 @@ pub fn build_global_impacts_x0() -> (k: Kernel)
 ```
 **Helper specifications used above:**
 ```rust
-// verus/src/ir.rs:L441
+// verus/src/ir.rs:L443
 pub open spec fn len(&self) -> nat
 {
     self.reg_ranks@.len()
 }
-// verus/src/ir.rs:L174
+// verus/src/ir.rs:L176
 pub open spec fn spec_ad_safe_expr(e: Expr) -> bool
 {
     match e {
@@ -3215,12 +3215,12 @@ pub open spec fn spec_ad_safe_expr(e: Expr) -> bool
         _ => true,
     }
 }
-// verus/src/ir.rs:L182
+// verus/src/ir.rs:L184
 pub open spec fn spec_ad_safe_kernel(k: Kernel) -> bool
 {
     forall|i: int| 0 <= i < k.stmts@.len() ==> spec_ad_safe_expr((#[trigger] k.stmts@[i]).rhs)
 }
-// verus/src/ir.rs:L94
+// verus/src/ir.rs:L96
 pub open spec fn spec_const_ok(c: ConstVal) -> bool
 {
     match c {
@@ -3228,7 +3228,7 @@ pub open spec fn spec_const_ok(c: ConstVal) -> bool
         _ => true,
     }
 }
-// verus/src/ir.rs:L101
+// verus/src/ir.rs:L103
 pub open spec fn spec_expr_scoped(e: Expr, bound: nat) -> bool
 {
     match e {
@@ -3287,7 +3287,7 @@ pub open spec fn spec_expr_scoped(e: Expr, bound: nat) -> bool
         },
     }
 }
-// verus/src/ir.rs:L159
+// verus/src/ir.rs:L161
 pub open spec fn spec_well_scoped_kernel(k: Kernel) -> bool
 {
     k.param_ranks@.len() == k.n_params as nat
@@ -3322,12 +3322,12 @@ pub fn build_global_impacts_data_stat_rem() -> (k: Kernel)
 ```
 **Helper specifications used above:**
 ```rust
-// verus/src/ir.rs:L441
+// verus/src/ir.rs:L443
 pub open spec fn len(&self) -> nat
 {
     self.reg_ranks@.len()
 }
-// verus/src/ir.rs:L174
+// verus/src/ir.rs:L176
 pub open spec fn spec_ad_safe_expr(e: Expr) -> bool
 {
     match e {
@@ -3336,12 +3336,12 @@ pub open spec fn spec_ad_safe_expr(e: Expr) -> bool
         _ => true,
     }
 }
-// verus/src/ir.rs:L182
+// verus/src/ir.rs:L184
 pub open spec fn spec_ad_safe_kernel(k: Kernel) -> bool
 {
     forall|i: int| 0 <= i < k.stmts@.len() ==> spec_ad_safe_expr((#[trigger] k.stmts@[i]).rhs)
 }
-// verus/src/ir.rs:L94
+// verus/src/ir.rs:L96
 pub open spec fn spec_const_ok(c: ConstVal) -> bool
 {
     match c {
@@ -3349,7 +3349,7 @@ pub open spec fn spec_const_ok(c: ConstVal) -> bool
         _ => true,
     }
 }
-// verus/src/ir.rs:L101
+// verus/src/ir.rs:L103
 pub open spec fn spec_expr_scoped(e: Expr, bound: nat) -> bool
 {
     match e {
@@ -3408,7 +3408,7 @@ pub open spec fn spec_expr_scoped(e: Expr, bound: nat) -> bool
         },
     }
 }
-// verus/src/ir.rs:L159
+// verus/src/ir.rs:L161
 pub open spec fn spec_well_scoped_kernel(k: Kernel) -> bool
 {
     k.param_ranks@.len() == k.n_params as nat
