@@ -18,11 +18,11 @@
 </details>
 
 <details>
-<summary><strong>Wrappers & CLI (Python scripts, plotting, entrypoints)</strong> — 40 files (14,380 lines)</summary>
+<summary><strong>Wrappers & CLI (Python scripts, plotting, entrypoints)</strong> — 40 files (14,518 lines)</summary>
 
 | File | Lines |
 | :--- | :---: |
-| `tools/verus_audit.py` | 3,065 |
+| `tools/verus_audit.py` | 3,203 |
 | `rabbit_jax/param_models.py` | 2,377 |
 | `rabbit_jax/io_and_aux.py` | 2,260 |
 | `rabbit_jax/mcstat.py` | 1,307 |

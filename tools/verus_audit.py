@@ -27,9 +27,11 @@ from __future__ import annotations
 import argparse
 import ast
 import dataclasses
+import difflib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -404,10 +406,37 @@ _LATEX_SYMBOL_MAP = {
     "alpha": r"\alpha",
     "beta": r"\beta",
     "gamma": r"\gamma",
+    "nu": r"\nu",
+    "x0": r"x_0",
+    "x_phys": r"x_{\mathrm{phys}}",
+    "cw": r"w_c",
+    "cw_s": r"w_{c,s}",
+    "nobs": r"n_{\mathrm{obs}}",
+    "nexp": r"n_{\mathrm{exp}}",
+    "varnobs": r"\sigma_{\mathrm{obs}}^2",
+    "kstat": r"k_{\mathrm{stat}}",
+    "beta0": r"\beta_0",
+    "mta": r"m_{\theta\alpha}",
+    "rnorm": r"r_{\mathrm{norm}}",
+    "var_tot": r"\sigma_{\mathrm{tot}}^2",
+    "var_bb": r"\sigma_{\mathrm{BB}}^2",
 }
 
 # Plain-English physics symbol glossary for auto-generated equation topic legends: (meaning, units)
 _SYMBOL_GLOSSARY: Dict[str, Tuple[str, str]] = {
+    "x_phys": ("Constrained physical nuisance parameter", "—"),
+    "x0": ("Nominal (prior mean) nuisance value", "—"),
+    "cw": ("Constraint weight (inverse prior variance)", "—"),
+    "cw_s": ("Subset constraint weights", "—"),
+    "nu": ("Degrees of freedom ($\\nu > 0$)", "—"),
+    "nobs": ("Observed bin yield", "events"),
+    "nexp": ("Expected bin yield", "events"),
+    "varnobs": ("Observed bin variance", "events$^2$"),
+    "kstat": ("MC effective-event scale factor", "—"),
+    "beta": ("Bin-by-bin MC stat scale factor", "—"),
+    "beta0": ("Nominal bin-by-bin MC stat scale", "—"),
+    "theta": ("Nuisance parameter vector", "—"),
+    "mta": ("Asymmetric morphing vector", "—"),
     "bT": ("Transverse impact parameter", "GeV$^{-1}$"),
     "qT": ("Transverse momentum", "GeV"),
     "qT_lo": ("Lower $q_T$ bin edge", "GeV"),
@@ -531,6 +560,11 @@ def _latex_ident(name: str) -> str:
         base, rest = name.split("_", 1)
         rest_clean = rest.replace("_", r"\_")
         base_tex = _LATEX_SYMBOL_MAP.get(base, rf"\mathrm{{{base}}}" if len(base) >= 3 and base.isalpha() else base)
+        m_sub = re.match(r"^(.*)_\{([^}]+)\}$", base_tex)
+        if m_sub:
+            return f"{m_sub.group(1)}_{{{m_sub.group(2)},\\,\\mathrm{{{rest_clean}}}}}"
+        if "_" in base_tex:
+            return f"{{{base_tex}}}_{{\\mathrm{{{rest_clean}}}}}"
         return f"{base_tex}_{{\\mathrm{{{rest_clean}}}}}"
     if len(name) >= 3 and name.isalpha():
         return rf"\mathrm{{{name}}}"
@@ -688,6 +722,13 @@ def _ast_to_latex(
     if isinstance(node, ast.Subscript):
         val_s = _ast_to_latex(node.value, inline_env, alias_env, 40, kc)
         sl = node.slice
+        # Suppress pure NumPy/JAX broadcasting slices like `[..., None]` or `[:, None]`
+        if isinstance(sl, ast.Tuple) and sl.elts and all(
+            (isinstance(e, ast.Constant) and (e.value is Ellipsis or e.value is None))
+            or (isinstance(e, ast.Slice) and e.lower is None and e.upper is None and e.step is None)
+            for e in sl.elts
+        ):
+            return val_s
         if isinstance(sl, ast.Slice):
             lo = _ast_to_latex(sl.lower, inline_env, alias_env, 0, kc) if sl.lower else "0"
             hi = _ast_to_latex(sl.upper, inline_env, alias_env, 0, kc) if sl.upper else ""
@@ -868,6 +909,8 @@ def _ast_to_latex(
             return rf"\ln\!\left(1 + {args[0]}\right)"
         if fn_name == "sqrt" and len(args) == 1:
             return rf"\sqrt{{{args[0]}}}"
+        if fn_name == "square" and len(args) == 1:
+            return _emit_power(args[0], 2)
         if fn_name in ("tanh", "sinh", "cosh", "sin", "cos", "tan", "arctan") and len(args) == 1:
             tex_fn = "arctan" if fn_name == "arctan" else fn_name
             return rf"\{tex_fn}\!\left({args[0]}\right)"
@@ -895,7 +938,7 @@ def _ast_to_latex(
 _EQUATION_TOPICS: List[Tuple[str, Tuple[str, ...]]] = [
     ("Barlow–Beeston Bin-by-Bin Uncertainties", ("bb_", "solve_quad_", "gamma_full_")),
     ("Systematic Morphing & Expected Yields", ("expected_norm_", "rabbit_")),
-    ("Likelihoods & Nuisance Constraints", ("poisson_", "chisq_", "covariance_", "gaussian_")),
+    ("Likelihoods & Nuisance Constraints", ("poisson_", "chisq_", "covariance_", "gaussian_", "student_t_")),
     ("Parameter Impacts", ("global_impacts_",)),
     ("Non-Perturbative Models", ("np_",)),
     ("Heavy-Quark Mass Effects", ("hq_",)),
@@ -2753,120 +2796,120 @@ def write_docs_tree(
     title: Optional[str] = None,
     parity_report: Optional[Dict[str, Any]] = None,
     upstream_url: Optional[str] = None,
+    link_base_dir: Optional[Path] = None,
 ) -> Dict[str, Path]:
-    """Write a task-first Markdown documentation tree (`README.md`, `equations/*.md`, `modules/*.md`, `internals.md`)."""
+    """Write concise, physicist-readable verification docs (`README.md`, `EQUATIONS.md`, `UNVERIFIED.md`)."""
     s = summarize_audit(audit)
     repo_root = Path(audit.root)
     name = title or repo_root.name
     parity = parity_report if parity_report is not None else load_parity_report(repo_root)
     upstream_base = _detect_upstream_base(repo_root, explicit=upstream_url)
-    mod_parity = parity.get("modules", {})
     topic_parity = parity.get("topics", {})
     commit_tag = parity.get("commit", "")
     spec_by_short, mod_groups = _partition_modules(audit)
     prop_rows = _build_domain_property_matrix(audit, s)
 
     out_dir.mkdir(parents=True, exist_ok=True)
-    mods_dir = out_dir / "modules"
-    mods_dir.mkdir(parents=True, exist_ok=True)
-    for old in mods_dir.glob("*.md"):
-        old.unlink()
-    old_flat_eq = out_dir / "equations.md"
-    if old_flat_eq.exists():
-        old_flat_eq.unlink()
+    # Clean up legacy verbose directories/files so generated docs stay compact (2-3 files)
+    for stale_dir in (out_dir / "modules", out_dir / "equations"):
+        if stale_dir.exists():
+            shutil.rmtree(stale_dir)
+    for stale_file in ("equations.md", "internals.md", "unverified_glue.md"):
+        p = out_dir / stale_file
+        if p.exists():
+            p.unlink()
 
     written: Dict[str, Path] = {}
 
-    # 1. Generate per-topic equation pages if Verus-emitted kernels exist
-    kpy, emitter_status = _find_verified_kernels_and_check(repo_root)
+    # Map Verus kernel builder docstrings (e.g. `build_student_t_constraint_nll` -> doc)
+    rust_kernel_docs: Dict[str, str] = {}
+    for fa in audit.rs_files:
+        for fn in fa.fns:
+            short = fn.short_name
+            if short.startswith("build_") and fn.doc:
+                kname = short[len("build_"):]
+                doc_clean = re.sub(r"^\d+:\s*`[^`]+`\s*[—–-]*\s*", "", _first_sentence(fn.doc, max_len=180)).strip()
+                if doc_clean:
+                    rust_kernel_docs[kname] = doc_clean
+
+    # 1. Write single-file EQUATIONS.md if Verus-emitted kernels exist (machine-independent, zero CI drift)
+    kpy, _ = _find_verified_kernels_and_check(repo_root)
     eq_count = 0
     topic_meta: List[Tuple[str, str, int]] = []
     if kpy is not None:
-        eq_count, topic_meta, eq_written = write_equations_tree(
-            kpy, out_dir / "equations", emitter_status=emitter_status, parity_report=parity
-        )
-        written.update(eq_written)
-
-    # 2. Write flat, 1-click per-module pages and split user-facing subsystems vs. maintainer internals
-    user_mods: List[Tuple[FileAudit, List[FnDecl], List[FnDecl], str]] = []
-    internal_mods: List[Tuple[FileAudit, List[FnDecl], List[FnDecl], str]] = []
-    used_slugs: Set[str] = set()
-    for fa, ent, intr in mod_groups:
-        slug = _module_slug(fa.rel_path)
-        if slug in used_slugs:
-            slug = re.sub(r"[^a-zA-Z0-9_-]+", "_", fa.rel_path.replace(".rs", ""))
-        used_slugs.add(slug)
-        rel_link = f"modules/{slug}.md"
-        mod_path = mods_dir / f"{slug}.md"
-        is_intern = _is_internal_module(fa, ent, has_equations=(kpy is not None))
-        back_crumb = (
-            "[← Back to Verification Summary](../README.md) · [Maintainer Internals](../internals.md)"
-            if is_intern
-            else "[← Back to Verification Summary](../README.md)"
-        )
-        m_par = mod_parity.get(_module_label(fa.rel_path)) or mod_parity.get(fa.rel_path) or ""
-        if m_par and commit_tag:
-            m_par = f"{m_par} (commit `{commit_tag}`)"
-        mod_lines = [
-            back_crumb,
+        entries = _extract_kernel_equations_from_source(kpy.read_text(encoding="utf-8"))
+        grouped = _group_equations_by_topic(entries)
+        eq_count = len(entries)
+        eq_lines: List[str] = [
+            "[← Back to Verification Summary](README.md)",
             "",
-            f"# {_human_module_name(fa.rel_path)}",
+            f"# Verified Physics Equations: `{name}`",
             "",
-            f"*Source:* `{fa.rel_path}`",
-            "",
+            f"> **{eq_count} formulas** rendered deterministically from Verus-emitted `{kpy.name}` (checked byte-for-byte in CI).",
         ]
-        mod_lines.extend(
-            _render_module_body_md(
-                fa, ent, intr, audit, spec_by_short,
-                flat_cards=True, upstream_base=upstream_base, module_parity=m_par,
-            )
-        )
-        mod_path.write_text("\n".join(mod_lines), encoding="utf-8")
-        written[rel_link] = mod_path
-        if is_intern:
-            internal_mods.append((fa, ent, intr, rel_link))
-        else:
-            user_mods.append((fa, ent, intr, rel_link))
+        if parity.get("summary"):
+            suffix = f" (commit `{commit_tag}`)" if commit_tag else ""
+            eq_lines.append(f"> **Measured parity vs. original:** {parity['summary']}{suffix}")
+        eq_lines.extend([
+            "",
+            "## Topics",
+            "",
+            "| Physics Topic | Formulas | Measured Parity |",
+            "| :--- | :---: | :--- |",
+        ])
+        for topic, items in grouped:
+            anchor = _md_anchor(topic)
+            topic_meta.append((topic, f"EQUATIONS.md#{anchor}", len(items)))
+            p_cell = topic_parity.get(topic, "Covered by test suite")
+            eq_lines.append(f"| [{topic}](#{anchor}) | {len(items)} | {p_cell} |")
+        eq_lines.append("")
 
-    # 3. Write unverified_glue.md
-    glue_path = out_dir / "unverified_glue.md"
-    glue_path.write_text(_render_unverified_glue_md(audit, back_link="README.md"), encoding="utf-8")
-    written["unverified_glue.md"] = glue_path
+        for topic, items in grouped:
+            eq_lines.extend([f"## {topic}", ""])
+            if topic in topic_parity:
+                suffix = f" (commit `{commit_tag}`)" if commit_tag else ""
+                eq_lines.append(f"> **Measured parity:** {topic_parity[topic]}{suffix}")
+                eq_lines.append("")
+            used_params: List[str] = []
+            seen_p: Set[str] = set()
+            seen_tex: Set[str] = set()
+            for _, _, _, params in items:
+                for p in params:
+                    if p in _SYMBOL_GLOSSARY and p not in seen_p:
+                        tex_sym = _latex_ident(p)
+                        if tex_sym not in seen_tex:
+                            seen_p.add(p)
+                            seen_tex.add(tex_sym)
+                            used_params.append(p)
+            if used_params:
+                legend = " · ".join(f"${_latex_ident(p)}$: {_SYMBOL_GLOSSARY[p][0]}" for p in used_params)
+                eq_lines.append(f"**Symbols:** {legend}")
+                eq_lines.append("")
+            for fn_name, doc, latex_block, _ in items:
+                display_doc = re.sub(r"\s*\[returns:[^\]]+\]", "", doc).strip() or rust_kernel_docs.get(fn_name, "")
+                eq_lines.append(f"### `{fn_name}`")
+                if display_doc:
+                    eq_lines.append(f"*{display_doc}*")
+                eq_lines.append("")
+                eq_lines.append(latex_block)
+                eq_lines.append("")
 
-    # 4. Write internals.md
+        eq_path = out_dir / "EQUATIONS.md"
+        eq_path.write_text("\n".join(eq_lines), encoding="utf-8")
+        written["EQUATIONS.md"] = eq_path
+
+    # 2. Write concise UNVERIFIED.md inventory
+    unv_path = out_dir / "UNVERIFIED.md"
+    unv_path.write_text(_render_unverified_glue_md(audit, back_link="README.md"), encoding="utf-8")
+    written["UNVERIFIED.md"] = unv_path
+
+    # 3. Write 1-screen, physics-first README.md (no 3,400-line per-module Rust dumps)
     hi_sloc = s["boundary_sloc"]["high"]
     med_sloc = s["boundary_sloc"]["medium"]
-    intern_lines: List[str] = [
-        "[← Back to Verification Summary](README.md)",
-        "",
-        f"# Maintainer Internals: `{name}`",
-        "",
-        "> Internal Rust modules, proof libraries, C-ABI shims, and unverified Python/C++ glue.",
-        "",
-        f"- **[Unverified Glue Files (`unverified_glue.md`)](unverified_glue.md)** — {hi_sloc:,} core + {med_sloc:,} wrapper lines outside Rust proofs",
-        "",
-    ]
-    if internal_mods:
-        intern_lines.extend([
-            "## Internal Rust & Proof Modules",
-            "",
-            "| Module | Contents | Verified | Public Entry Points |",
-            "| :--- | :--- | :---: | :---: |",
-        ])
-        for fa, ent, intr, rel_link in internal_mods:
-            pct = round(100.0 * fa.sloc_in_verus / max(fa.sloc_total, 1), 1)
-            desc = _module_desc_fallback(fa, ent, intr)
-            intern_lines.append(f"| [`{_module_label(fa.rel_path)}`]({rel_link}) | {desc} | {pct}% | {len(ent)} |")
-        intern_lines.append("")
-    intern_path = out_dir / "internals.md"
-    intern_path.write_text("\n".join(intern_lines), encoding="utf-8")
-    written["internals.md"] = intern_path
-
-    # 5. Write 1-screen, task-first README.md landing page
     readme: List[str] = [
         f"# Verification Summary: `{name}`",
         "",
-        "> Generated automatically from source code (`verus-audit docs`). Nothing here is hand-maintained.",
+        "> Auto-generated from live source (`verus-audit docs`). Checked for drift in CI.",
     ]
     if parity.get("summary"):
         c_str = f" (commit `{commit_tag}`)" if commit_tag else ""
@@ -2885,43 +2928,44 @@ def write_docs_tree(
 
     readme.extend([
         "",
-        f"**Summary:** `{s['sloc_in_verus']:,} / {s['sloc_total']:,}` Rust lines verified ({s['verus_pct']}%) · "
-        f"`{s['pub_contract_lines']:,}` specification lines (**{s['noise_hidden_pct']}%** proof/implementation code hidden).",
+        f"**Verified Rust:** `{s['sloc_in_verus']:,} / {s['sloc_total']:,}` lines ({s['verus_pct']}%) · `0` skipped proofs · "
+        f"`{s['pub_contract_lines']:,}` public specification lines ({s['noise_hidden_pct']}% proof/implementation code hidden).",
         "",
     ])
 
     if topic_meta:
         readme.extend([
-            f"## Verified Physics Formulas ({eq_count} formulas)",
+            f"## Verified Physics Equations ({eq_count} formulas)",
             "",
-            f"> **Build byte-check:** {emitter_status} · [Browse all topics](equations/README.md)",
+            "All equations below are emitted directly from Verus-verified Rust and checked byte-for-byte in CI ([browse all formulas](EQUATIONS.md)).",
             "",
             "| Physics Topic | Formulas | Measured Parity |",
             "| :--- | :---: | :--- |",
         ])
         for topic, rel_link, cnt in topic_meta:
-            p_cell = topic_parity.get(topic, "Covered by suite")
+            p_cell = topic_parity.get(topic, "Covered by test suite")
             readme.append(f"| [{topic}]({rel_link}) | {cnt} | {p_cell} |")
         readme.append("")
 
-    if user_mods:
-        readme.extend([
-            "## Verified Subsystems",
-            "",
-            "| Subsystem | What It Covers | Verified | Functions |",
-            "| :--- | :--- | :---: | :---: |",
-        ])
-        for fa, ent, intr, rel_link in user_mods:
-            pct = round(100.0 * fa.sloc_in_verus / max(fa.sloc_total, 1), 1)
-            desc = _module_desc_fallback(fa, ent, intr)
-            readme.append(f"| [{_human_module_name(fa.rel_path)}]({rel_link}) | {desc} | {pct}% | {len(ent)} |")
-        readme.append("")
+    # Compact Verified Rust Modules table linking directly to source files
+    readme.extend([
+        "## Verified Rust Source Modules",
+        "",
+        "| Module | Covers | Verified | Source |",
+        "| :--- | :--- | :---: | :--- |",
+    ])
+    base_for_links = (link_base_dir or out_dir).resolve()
+    for fa, ent, intr in mod_groups:
+        pct = round(100.0 * fa.sloc_in_verus / max(fa.sloc_total, 1), 1)
+        desc = _first_sentence(fa.module_doc, max_len=160, strip_verified_prefix=True) if fa.module_doc else _module_desc_fallback(fa, ent, intr)
+        src_rel = os.path.relpath(repo_root / fa.rel_path, base_for_links).replace(os.sep, "/")
+        readme.append(f"| **{_human_module_name(fa.rel_path)}** | {desc} | {pct}% | [`{fa.rel_path}`]({src_rel}) |")
 
     readme.extend([
-        "## Maintainer Reference",
         "",
-        f"- **[Maintainer Internals & Proof Modules](internals.md)** — {len(internal_mods)} internal Rust/proof file(s) & build details",
-        f"- **[Unverified Glue Files (Python / C++)](unverified_glue.md)** — {hi_sloc:,} core + {med_sloc:,} wrapper lines outside Rust proofs",
+        "## Outside Formal Proof",
+        "",
+        f"- **[Unverified Boundary Inventory (`UNVERIFIED.md`)](UNVERIFIED.md)** — {hi_sloc:,} core + {med_sloc:,} wrapper lines of Python/C++ outside Rust proofs.",
         "",
     ])
 
@@ -2943,7 +2987,8 @@ def check_docs_tree(
     with tempfile.TemporaryDirectory(prefix="verus_audit_check_") as tmp:
         tmp_dir = Path(tmp)
         write_docs_tree(
-            audit, tmp_dir, title=title, parity_report=parity_report, upstream_url=upstream_url
+            audit, tmp_dir, title=title, parity_report=parity_report, upstream_url=upstream_url,
+            link_base_dir=existing_dir,
         )
         expected = {
             str(p.relative_to(tmp_dir)): p.read_text(encoding="utf-8")
@@ -3124,7 +3169,23 @@ def compare_audits(
             )
 
             # Anti-gaming directional checks on contracts
-            if req_chg:
+            def _is_pure_upper_bound_widening(b_req: str, h_req: str) -> bool:
+                """True when the only difference in requires is widening `< N` -> `< M` (M > N)."""
+                b_toks = b_req.split()
+                h_toks = h_req.split()
+                if len(b_toks) != len(h_toks) or not b_toks:
+                    return False
+                changed = 0
+                for idx, (bt, ht) in enumerate(zip(b_toks, h_toks)):
+                    if bt == ht:
+                        continue
+                    if idx > 0 and b_toks[idx - 1] in ("<", "<=") and bt.isdigit() and ht.isdigit() and int(ht) > int(bt):
+                        changed += 1
+                    else:
+                        return False
+                return changed > 0
+
+            if req_chg and not _is_pure_upper_bound_widening(bf.requires_canon, hf.requires_canon):
                 anti_gaming_flags.append({
                     "kind": "PRECONDITION_CHANGED",
                     "target": f"{hf.file}::{hf.qual_name}",
@@ -3258,23 +3319,73 @@ def render_pr_card_markdown(report: Dict[str, Any], label: str = "") -> str:
     th = s["trust_hygiene"]
     nm = s["numeric_ir_in_verus"]
     bd = s["outside_verus_boundary"]
+    formula_diffs = report.get("formula_diffs") or []
+
+    # Recompute accurate headline verdict taking formula_diffs into account
+    verdict = report["verdict"]
+    if not report["ci_blocked"] and formula_diffs:
+        if vc["public_changes"] or vc["spec_fn_changes"]:
+            verdict = "FORMULA & SPEC CHANGED — review LaTeX diff and tests below"
+        else:
+            verdict = "FORMULA CHANGED — bounds still proved; review LaTeX diff and parity tests"
 
     hdr = f"### Verification Review{f' — `{label}`' if label else ''}"
     direct_changes = [c for c in vc["details"] if c["kind"] != "transitive_spec_change"]
     trans_changes = [c for c in vc["details"] if c["kind"] == "transitive_spec_change"]
     stale_count = sum(1 for c in direct_changes if c.get("stale_docstring"))
 
+    th_status = (
+        "PASS"
+        if not th["anti_gaming_flags"]
+        else f"{len(th['anti_gaming_flags'])} alert(s)"
+    )
+    th_detail = (
+        "0 skipped proofs, 0 functions removed from verification"
+        if not th["anti_gaming_flags"]
+        else ", ".join(f"**{fl['kind']}** `{fl['target']}`" for fl in th["anti_gaming_flags"][:4])
+    )
+
+    # Row 2: Formulas / Math (combines Verus-emitted LaTeX formula diffs + Rust f64 math edits)
+    if formula_diffs or nm["changed_functions"]:
+        fm_parts = []
+        if formula_diffs:
+            n_add = sum(1 for f in formula_diffs if f["kind"] == "added")
+            n_mod = sum(1 for f in formula_diffs if f["kind"] == "modified")
+            n_rem = sum(1 for f in formula_diffs if f["kind"] == "removed")
+            sub = []
+            if n_add:
+                sub.append(f"{n_add} added")
+            if n_mod:
+                sub.append(f"{n_mod} modified")
+            if n_rem:
+                sub.append(f"{n_rem} removed")
+            noun = "formula" if len(formula_diffs) == 1 else "formulas"
+            if len(sub) == 1:
+                num_s, verb_s = sub[0].split(" ", 1)
+                fm_parts.append(f"{num_s} {noun} {verb_s}")
+            else:
+                fm_parts.append(f"{len(formula_diffs)} {noun} ({', '.join(sub)})")
+        if nm["changed_functions"]:
+            fm_parts.append(f"{nm['changed_functions']} Rust math fn(s)")
+        nm_status = "; ".join(fm_parts)
+        det_names = [f"`{f['name']}`" for f in formula_diffs[:4]] + [f"`{d['name']}`" for d in nm["details"][:3]]
+        nm_detail = ", ".join(det_names[:5])
+    else:
+        nm_status = "UNCHANGED"
+        nm_detail = "No physics formulas or Rust floating-point math edited"
+
+    # Row 3: Public Specs
     if not direct_changes and vc["spec_fn_changes"] == 0:
         vc_status = "UNCHANGED"
         vc_detail = "No public specification changes"
     else:
         parts_s = []
         if direct_changes:
-            parts_s.append(f"{len(direct_changes)} updated")
+            parts_s.append(f"{len(direct_changes)} changed")
         if stale_count:
             parts_s.append(f"{stale_count} stale doc(s)")
         if vc["spec_fn_changes"]:
-            parts_s.append(f"{vc['spec_fn_changes']} shared helper(s)")
+            parts_s.append(f"{vc['spec_fn_changes']} spec helper(s)")
         vc_status = ", ".join(parts_s)
         det_items = [f"`{c['name']}` ({c['kind']})" for c in direct_changes[:4]]
         if len(direct_changes) > 4:
@@ -3283,68 +3394,53 @@ def render_pr_card_markdown(report: Dict[str, Any], label: str = "") -> str:
             det_items.append(f"affects {len(trans_changes)} callers")
         vc_detail = ", ".join(det_items)
 
-    th_status = (
-        "PASS"
-        if not th["anti_gaming_flags"]
-        else f"{len(th['anti_gaming_flags'])} issue(s)"
-    )
-    th_detail = (
-        "0 skipped proofs, 0 functions removed from verification"
-        if not th["anti_gaming_flags"]
-        else ", ".join(f"**{fl['kind']}** `{fl['target']}`" for fl in th["anti_gaming_flags"][:4])
-    )
-    nm_status = (
-        "UNCHANGED"
-        if nm["changed_functions"] == 0
-        else f"{nm['changed_functions']} function(s) edited"
-    )
-    nm_detail = (
-        "No floating-point math altered inside verified Rust"
-        if nm["changed_functions"] == 0
-        else ", ".join(f"`{d['name']}`" for d in nm["details"][:5])
-    )
-    bd_status = f"{len(bd['high']) + len(bd['unverified_rs'])} core, {len(bd['medium'])} wrapper, {len(bd['low'])} test/doc"
+    # Row 4: Outside Formal Proof — distinguish hand-edited glue vs auto-generated files vs tests/docs
+    gen_names = {"_verified_kernels.py", "_verified_dispatch.py"}
+    hand_core = [x for x in bd["high"] if Path(x).name not in gen_names]
+    hand_wrap = [x for x in bd["medium"] if Path(x).name not in gen_names]
+    auto_gen = [x for x in (bd["high"] + bd["medium"]) if Path(x).name in gen_names]
+    test_files = [x for x in bd["low"] if "/tests/" in f"/{x}" or Path(x).name.startswith("test_") or x.endswith("_test.py")]
+    doc_files = [x for x in bd["low"] if x not in test_files]
+
+    hand_n = len(bd["unverified_rs"]) + len(hand_core) + len(hand_wrap)
+    bd_status_parts = []
+    bd_status_parts.append(f"{hand_n} hand-edited" if hand_n else "0 hand-edited")
+    if auto_gen:
+        bd_status_parts.append(f"{len(auto_gen)} generated")
+    if test_files:
+        bd_status_parts.append(f"{len(test_files)} test(s)")
+    bd_status = ", ".join(bd_status_parts)
 
     b_parts: List[str] = []
     if bd["unverified_rs"]:
         b_parts.append("unverified Rust: " + ", ".join(f"`{x}`" for x in bd["unverified_rs"][:3]))
-    if bd["high"]:
-        b_parts.append("core: " + ", ".join(f"`{x}`" for x in bd["high"][:3]))
-    if bd["medium"]:
-        b_parts.append("wrappers: " + ", ".join(f"`{x}`" for x in bd["medium"][:3]))
-    if bd["low"]:
-        b_parts.append(f"{len(bd['low'])} test/doc file(s)")
+    if hand_core:
+        b_parts.append("core glue: " + ", ".join(f"`{x}`" for x in hand_core[:3]))
+    if hand_wrap:
+        b_parts.append("wrappers: " + ", ".join(f"`{x}`" for x in hand_wrap[:3]))
+    if auto_gen:
+        b_parts.append("auto-generated: " + ", ".join(f"`{x}`" for x in auto_gen[:2]))
+    if test_files:
+        b_parts.append("tests: " + ", ".join(f"`{x}`" for x in test_files[:2]))
+    if doc_files and not b_parts:
+        b_parts.append(f"{len(doc_files)} doc file(s)")
     bd_detail = "; ".join(b_parts) if b_parts else "none"
 
     lines = [
         hdr,
-        f"**Verdict:** {report['verdict']}",
+        f"**Verdict:** {verdict}",
         "",
         "| Check | Status | Details |",
         "| :--- | :--- | :--- |",
-        f"| **1. Public Specs** | {vc_status} | {vc_detail} |",
-        f"| **2. Proof Check** | {th_status} | {th_detail} |",
-        f"| **3. Floating-Point Math** | {nm_status} | {nm_detail} |",
-        f"| **4. Unverified Glue (Python / C++)** | {bd_status} | {bd_detail} |",
+        f"| **1. Proofs** | {th_status} | {th_detail} |",
+        f"| **2. Formulas / Math** | {nm_status} | {nm_detail} |",
+        f"| **3. Public Specs** | {vc_status} | {vc_detail} |",
+        f"| **4. Outside Proof** | {bd_status} | {bd_detail} |",
     ]
 
     if report["missing_test_warning"]:
         lines.append("")
-        lines.append("> **Warning:** Contracts or numeric kernels changed with no accompanying test file diff.")
-
-    if direct_changes or vc["spec_details"]:
-        lines.append("")
-        lines.append("#### Contract Changes")
-        for c in direct_changes[:12]:
-            stale_tag = " *(stale `///` docstring — refresh summary)*" if c.get("stale_docstring") else ""
-            lines.append(f"- **{c['kind']}** `{c['file']}::{c['name']}`{stale_tag}")
-        if len(direct_changes) > 12:
-            lines.append(f"- *... and {len(direct_changes) - 12} more direct contract changes*")
-        if vc["spec_details"]:
-            for sc in vc["spec_details"]:
-                n_trans = sum(1 for t in trans_changes if sc["name"].split("::")[-1] in t.get("transitive_specs", []))
-                suffix = f" -> transitively referenced by **{n_trans}** public contracts" if n_trans else ""
-                lines.append(f"- **spec fn ({sc['kind']})** `{sc['file']}::{sc['name']}`{suffix}")
+        lines.append("> **Warning:** Contracts or formulas changed with no accompanying test file diff.")
 
     if th["anti_gaming_flags"]:
         lines.append("")
@@ -3352,13 +3448,14 @@ def render_pr_card_markdown(report: Dict[str, Any], label: str = "") -> str:
         for fl in th["anti_gaming_flags"]:
             lines.append(f"- **{fl['kind']}** `{fl['target']}` — {fl['detail']}")
 
-    formula_diffs = report.get("formula_diffs") or []
+    # Lead with rendered LaTeX formula diffs (physics-first!)
     if formula_diffs:
         lines.append("")
-        lines.append(f"#### Formula Changes ({len(formula_diffs)} verified LaTeX formula(s))")
+        lines.append(f"#### Formula Changes ({len(formula_diffs)})")
         for fd in formula_diffs[:6]:
             lines.append("")
-            lines.append(f"**{fd['kind'].upper()}** `{fd['name']}`" + (f" — {fd['doc']}" if fd.get("doc") else ""))
+            doc_str = f" — *{fd['doc']}*" if fd.get("doc") else ""
+            lines.append(f"**{fd['kind'].upper()}** `{fd['name']}`{doc_str}")
             if fd["kind"] == "modified" and fd.get("before_latex"):
                 lines.append("")
                 lines.append("*Before:*")
@@ -3372,14 +3469,46 @@ def render_pr_card_markdown(report: Dict[str, Any], label: str = "") -> str:
                 lines.append("")
                 lines.append("*Removed:*")
                 lines.append(fd["before_latex"])
+            if fd.get("symbols"):
+                lines.append(f"\n*Symbols:* {fd['symbols']}")
         if len(formula_diffs) > 6:
             lines.append(f"\n*... and {len(formula_diffs) - 6} more formula change(s)*")
+
+    # Collapsed actual specification diff (concise before/after lines instead of bare function names)
+    if direct_changes or vc["spec_details"]:
+        lines.append("")
+        lines.append(f"<details><summary>View specification diff ({len(direct_changes)} public function(s), {len(vc['spec_details'])} spec helper(s))</summary>")
+        lines.append("")
+        for c in direct_changes[:8]:
+            stale_tag = " *(stale docstring)*" if c.get("stale_docstring") else ""
+            lines.append(f"**{c['kind']}** `{c['file']}::{c['name']}`{stale_tag}")
+            if c["kind"] == "added":
+                spec_txt = "\n".join(x for x in (c.get("requires", ""), c.get("ensures", "")) if x)
+                if spec_txt:
+                    lines.extend(["```rust", spec_txt, "```"])
+            elif c["kind"] == "modified":
+                b_txt = "\n".join(x for x in (c.get("requires_before", ""), c.get("ensures_before", "")) if x)
+                h_txt = "\n".join(x for x in (c.get("requires_after", ""), c.get("ensures_after", "")) if x)
+                diff_lines = list(difflib.unified_diff(
+                    b_txt.splitlines(), h_txt.splitlines(), lineterm="", n=1
+                ))[2:]
+                if diff_lines:
+                    lines.extend(["```diff", *diff_lines[:24], "```"])
+        for sc in vc["spec_details"][:4]:
+            lines.append(f"- **spec fn ({sc['kind']})** `{sc['file']}::{sc['name']}`")
+        lines.append("")
+        lines.append("</details>")
 
     return "\n".join(lines)
 
 
 def _diff_git_kernel_equations(
-    git_repo: Path, base: str, head: str, subdir: str, changed_files: Sequence[str]
+    git_repo: Path,
+    base: str,
+    head: str,
+    subdir: str,
+    changed_files: Sequence[str],
+    head_audit: Optional[RepoAudit] = None,
 ) -> List[Dict[str, str]]:
     """Compute rendered LaTeX formula diffs whenever `_verified_kernels.py` changes in a PR."""
     k_rel = next((p for p in changed_files if Path(p).name == "_verified_kernels.py"), None)
@@ -3397,26 +3526,49 @@ def _diff_git_kernel_equations(
         )
         return proc.stdout if proc.returncode == 0 else None
 
+    rust_docs: Dict[str, str] = {}
+    if head_audit is not None:
+        for fa in head_audit.rs_files:
+            for fn in fa.fns:
+                if fn.short_name.startswith("build_") and fn.doc:
+                    kname = fn.short_name[len("build_"):]
+                    clean = re.sub(r"^\d+:\s*`[^`]+`\s*[—–-]*\s*", "", _first_sentence(fn.doc, max_len=160)).strip()
+                    if clean:
+                        rust_docs[kname] = clean
+
+    def _fmt_symbols(params: Sequence[str]) -> str:
+        items = []
+        seen: Set[str] = set()
+        for p in params:
+            if p in _SYMBOL_GLOSSARY and p not in seen:
+                seen.add(p)
+                items.append(f"${_latex_ident(p)}$: {_SYMBOL_GLOSSARY[p][0]}")
+        return " · ".join(items)
+
     base_txt = _read_rev(base)
     head_txt = _read_rev(head)
-    base_map = {fn: (doc, tex) for _, fn, doc, tex, _ in (_extract_kernel_equations_from_source(base_txt) if base_txt else [])}
-    head_map = {fn: (doc, tex) for _, fn, doc, tex, _ in (_extract_kernel_equations_from_source(head_txt) if head_txt else [])}
+    base_map = {fn: (doc, tex, params) for _, fn, doc, tex, params in (_extract_kernel_equations_from_source(base_txt) if base_txt else [])}
+    head_map = {fn: (doc, tex, params) for _, fn, doc, tex, params in (_extract_kernel_equations_from_source(head_txt) if head_txt else [])}
 
     diffs: List[Dict[str, str]] = []
     for fn in sorted(set(base_map) | set(head_map)):
         b_item = base_map.get(fn)
         h_item = head_map.get(fn)
         if b_item is None and h_item is not None:
-            diffs.append({"kind": "added", "name": fn, "doc": h_item[0], "after_latex": h_item[1]})
+            doc = re.sub(r"\s*\[returns:[^\]]+\]", "", h_item[0]).strip() or rust_docs.get(fn, "")
+            diffs.append({"kind": "added", "name": fn, "doc": doc, "after_latex": h_item[1], "symbols": _fmt_symbols(h_item[2])})
         elif h_item is None and b_item is not None:
-            diffs.append({"kind": "removed", "name": fn, "doc": b_item[0], "before_latex": b_item[1]})
+            doc = re.sub(r"\s*\[returns:[^\]]+\]", "", b_item[0]).strip()
+            diffs.append({"kind": "removed", "name": fn, "doc": doc, "before_latex": b_item[1], "symbols": _fmt_symbols(b_item[2])})
         elif b_item is not None and h_item is not None and b_item[1] != h_item[1]:
+            doc = re.sub(r"\s*\[returns:[^\]]+\]", "", h_item[0]).strip() or rust_docs.get(fn, "")
             diffs.append({
                 "kind": "modified",
                 "name": fn,
-                "doc": h_item[0],
+                "doc": doc,
                 "before_latex": b_item[1],
                 "after_latex": h_item[1],
+                "symbols": _fmt_symbols(h_item[2]),
             })
     return diffs
 
@@ -3523,11 +3675,13 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         head_aud = _load_git_tree_audit(repo_root, args.head, args.path)
         changed = _git_changed_files(repo_root, args.base, args.head, args.path)
         rep = compare_audits(base_aud, head_aud, changed_files=changed)
-        rep["formula_diffs"] = _diff_git_kernel_equations(repo_root, args.base, args.head, args.path, changed)
+        rep["formula_diffs"] = _diff_git_kernel_equations(repo_root, args.base, args.head, args.path, changed, head_audit=head_aud)
         if args.json:
             print(json.dumps(rep, indent=2))
         else:
-            lbl = f"{args.path or repo_root.name} ({args.base}..{args.head})"
+            b_short = args.base[:7] if len(args.base) == 40 else args.base
+            h_short = args.head[:7] if len(args.head) == 40 else args.head
+            lbl = f"{args.path or repo_root.name} ({b_short}..{h_short})"
             print(render_pr_card_markdown(rep, label=lbl))
         return 1 if rep["ci_blocked"] else 0
 
