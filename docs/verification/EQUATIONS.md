@@ -2,7 +2,7 @@
 
 # Verified Physics Equations: `Rabbit (Profile Likelihood Fits)`
 
-> **27 formulas** emitted from Verus-verified Rust (`_verified_kernels.py`) and checked byte-for-byte in CI.
+> **28 formulas** emitted from Verus-verified Rust (`_verified_kernels.py`) and checked byte-for-byte in CI.
 > **Measured parity vs. original:** 18k-bin CMS W-mass fit delta m_W = 1.4e-5 MeV vs TensorFlow 2 (8.5 vs 30.8+ GiB VRAM) (commit `6da9753`)
 
 ## Topics
@@ -11,7 +11,7 @@
 | :--- | :---: | :--- |
 | [Barlow–Beeston Bin-by-Bin Uncertainties](#barlowbeeston-bin-by-bin-uncertainties) | 15 | KKT optimality proved; matches TF2 lite/full fits across 18k bins |
 | [Systematic Morphing & Expected Yields](#systematic-morphing--expected-yields) | 5 | Sparse/dense systematic packing matches dense TF2 table bit-for-bit |
-| [Likelihoods & Nuisance Constraints](#likelihoods--nuisance-constraints) | 5 | Baker-Cousins saturated NLL matches TF2 to 1e-12; delta m_W = 1.4e-5 MeV |
+| [Likelihoods & Nuisance Constraints](#likelihoods--nuisance-constraints) | 6 | Baker-Cousins saturated NLL matches TF2 to 1e-12; delta m_W = 1.4e-5 MeV |
 | [Parameter Impacts](#parameter-impacts) | 2 | Global & nuisance impacts match TF2 on CMS W-mass fits |
 
 ## Barlow–Beeston Bin-by-Bin Uncertainties
@@ -31,7 +31,7 @@ $$
 
 - **Edge-case / AD guards:** when $t_{1} \le 0$, guarded term returns $0$ (AD-safe)
 - **Proved:** AD-safe (finite value and reverse-mode gradient on all inputs); well-scoped IR and valid op arity; scalar or array output; 3 inputs
-- **Source:** [`verus/src/kernels.rs:L450`](../../verus/src/kernels.rs#L450) · tests: `tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts`, `tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback`
+- **Source:** [`verus/src/kernels.rs:L451`](../../verus/src/kernels.rs#L451) · tests: `tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts`, `tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback`
 
 ### `gamma_full_beta`
 
@@ -41,7 +41,7 @@ $$
 
 - **Edge-case / AD guards:** when $\beta_0 = 0$, guarded term returns $1$ (AD-safe)
 - **Proved:** AD-safe (finite value and reverse-mode gradient on all inputs); well-scoped IR and valid op arity; scalar or array output; 3 inputs
-- **Source:** [`verus/src/kernels.rs:L471`](../../verus/src/kernels.rs#L471) · tests: `tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts`, `tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback`
+- **Source:** [`verus/src/kernels.rs:L472`](../../verus/src/kernels.rs#L472) · tests: `tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts`, `tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback`
 
 ### `bb_profile_poisson_gamma_lite`
 
@@ -56,7 +56,7 @@ $$
 
 - **Edge-case / AD guards:** when $t_{3} \le 0$, guarded term returns $0$ (AD-safe)
 - **Proved:** AD-safe (finite value and reverse-mode gradient on all inputs); well-scoped IR and valid op arity; vec1d array output; 6 inputs
-- **Source:** [`verus/src/kernels.rs:L491`](../../verus/src/kernels.rs#L491) · tests: `tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts`, `tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback`
+- **Source:** [`verus/src/kernels.rs:L492`](../../verus/src/kernels.rs#L492) · tests: `tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts`, `tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback`
 
 ### `bb_profile_poisson_normal_mult_lite`
 
@@ -70,7 +70,7 @@ $$
 
 - **Edge-case / AD guards:** when $t_{2} \le 0$, guarded term returns $0$ (AD-safe)
 - **Proved:** AD-safe (finite value and reverse-mode gradient on all inputs); well-scoped IR and valid op arity; vec1d array output; 6 inputs
-- **Source:** [`verus/src/kernels.rs:L530`](../../verus/src/kernels.rs#L530) · tests: `tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts`, `tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback`
+- **Source:** [`verus/src/kernels.rs:L531`](../../verus/src/kernels.rs#L531) · tests: `tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts`, `tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback`
 
 ### `bb_profile_poisson_normal_mult_full`
 
@@ -86,7 +86,7 @@ $$
 
 - **Edge-case / AD guards:** when $t_{4} \le 0$, guarded term returns $0$ (AD-safe); when $n_{\mathrm{obs}} \le 0$, guarded term returns $0$ (AD-safe); when $t_{3} \le 0$, guarded term returns $0$ (AD-safe)
 - **Proved:** AD-safe (finite value and reverse-mode gradient on all inputs); well-scoped IR and valid op arity; mat2d array output; 5 inputs
-- **Source:** [`verus/src/kernels.rs:L570`](../../verus/src/kernels.rs#L570) · tests: `tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts`, `tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback`
+- **Source:** [`verus/src/kernels.rs:L571`](../../verus/src/kernels.rs#L571) · tests: `tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts`, `tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback`
 
 ### `bb_profile_poisson_normal_add_lite`
 
@@ -100,7 +100,7 @@ $$
 
 - **Edge-case / AD guards:** when $t_{2} \le 0$, guarded term returns $0$ (AD-safe); when $\mathrm{varbeta} = 0$, guarded term returns $1$ (AD-safe)
 - **Proved:** AD-safe (finite value and reverse-mode gradient on all inputs); well-scoped IR and valid op arity; vec1d array output; 5 inputs
-- **Source:** [`verus/src/kernels.rs:L616`](../../verus/src/kernels.rs#L616) · tests: `tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts`, `tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback`
+- **Source:** [`verus/src/kernels.rs:L617`](../../verus/src/kernels.rs#L617) · tests: `tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts`, `tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback`
 
 ### `bb_profile_poisson_normal_add_full`
 
@@ -115,7 +115,7 @@ $$
 
 - **Edge-case / AD guards:** when $t_{3} \le 0$, guarded term returns $0$ (AD-safe); when $n_{\mathrm{obs}} \le 0$, guarded term returns $0$ (AD-safe); when $t_{2} \le 0$, guarded term returns $0$ (AD-safe)
 - **Proved:** AD-safe (finite value and reverse-mode gradient on all inputs); well-scoped IR and valid op arity; mat2d array output; 5 inputs
-- **Source:** [`verus/src/kernels.rs:L655`](../../verus/src/kernels.rs#L655) · tests: `tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts`, `tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback`
+- **Source:** [`verus/src/kernels.rs:L656`](../../verus/src/kernels.rs#L656) · tests: `tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts`, `tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback`
 
 ### `bb_profile_chisq_gamma_lite`
 
@@ -130,7 +130,7 @@ $$
 
 - **Edge-case / AD guards:** when $t_{3} \le 0$, guarded term returns $0$ (AD-safe)
 - **Proved:** AD-safe (finite value and reverse-mode gradient on all inputs); well-scoped IR and valid op arity; vec1d array output; 7 inputs
-- **Source:** [`verus/src/kernels.rs:L696`](../../verus/src/kernels.rs#L696) · tests: `tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts`, `tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback`
+- **Source:** [`verus/src/kernels.rs:L697`](../../verus/src/kernels.rs#L697) · tests: `tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts`, `tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback`
 
 ### `bb_profile_chisq_normal_mult_lite`
 
@@ -139,7 +139,7 @@ f(n_{\mathrm{active\_safe}}, n_{\mathrm{zero\_var}}, n_{\mathrm{obs}}, \sigma_{\
 $$
 
 - **Proved:** AD-safe (finite value and reverse-mode gradient on all inputs); well-scoped IR and valid op arity; vec1d array output; 7 inputs
-- **Source:** [`verus/src/kernels.rs:L736`](../../verus/src/kernels.rs#L736) · tests: `tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts`, `tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback`
+- **Source:** [`verus/src/kernels.rs:L737`](../../verus/src/kernels.rs#L737) · tests: `tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts`, `tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback`
 
 ### `bb_profile_chisq_normal_mult_full`
 
@@ -151,7 +151,7 @@ f(\mathrm{norm}_{\mathrm{profile}}, n_{\mathrm{obs}}, \sigma_{\mathrm{obs}}^2, k
 $$
 
 - **Proved:** AD-safe (finite value and reverse-mode gradient on all inputs); well-scoped IR and valid op arity; mat2d array output; 6 inputs
-- **Source:** [`verus/src/kernels.rs:L777`](../../verus/src/kernels.rs#L777) · tests: `tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts`, `tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback`
+- **Source:** [`verus/src/kernels.rs:L778`](../../verus/src/kernels.rs#L778) · tests: `tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts`, `tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback`
 
 ### `bb_profile_chisq_normal_add_lite`
 
@@ -160,7 +160,7 @@ f({n_{\mathrm{exp}}}_{\mathrm{profile}}, n_{\mathrm{obs}}, \sigma_{\mathrm{obs}}
 $$
 
 - **Proved:** AD-safe (finite value and reverse-mode gradient on all inputs); well-scoped IR and valid op arity; vec1d array output; 6 inputs
-- **Source:** [`verus/src/kernels.rs:L824`](../../verus/src/kernels.rs#L824) · tests: `tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts`, `tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback`
+- **Source:** [`verus/src/kernels.rs:L825`](../../verus/src/kernels.rs#L825) · tests: `tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts`, `tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback`
 
 ### `bb_profile_chisq_normal_add_full`
 
@@ -172,7 +172,7 @@ f({n_{\mathrm{exp}}}_{\mathrm{profile}}, n_{\mathrm{obs}}, \sigma_{\mathrm{obs}}
 $$
 
 - **Proved:** AD-safe (finite value and reverse-mode gradient on all inputs); well-scoped IR and valid op arity; mat2d array output; 6 inputs
-- **Source:** [`verus/src/kernels.rs:L857`](../../verus/src/kernels.rs#L857) · tests: `tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts`, `tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback`
+- **Source:** [`verus/src/kernels.rs:L858`](../../verus/src/kernels.rs#L858) · tests: `tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts`, `tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback`
 
 ### `bb_lbeta_gamma_reduced`
 
@@ -182,7 +182,7 @@ $$
 
 - **Edge-case / AD guards:** when $\beta_0 = 0$, guarded term returns $1$ (AD-safe)
 - **Proved:** AD-safe (finite value and reverse-mode gradient on all inputs); well-scoped IR and valid op arity; scalar output; 4 inputs
-- **Source:** [`verus/src/kernels.rs:L899`](../../verus/src/kernels.rs#L899) · tests: `tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts`, `tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback`
+- **Source:** [`verus/src/kernels.rs:L900`](../../verus/src/kernels.rs#L900) · tests: `tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts`, `tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback`
 
 ### `bb_lbeta_normal_mult`
 
@@ -191,7 +191,7 @@ f(\beta, \beta_0, k_{\mathrm{stat}}, \mathrm{betamask}) = \sum \left(\begin{case
 $$
 
 - **Proved:** AD-safe (finite value and reverse-mode gradient on all inputs); well-scoped IR and valid op arity; scalar output; 4 inputs
-- **Source:** [`verus/src/kernels.rs:L930`](../../verus/src/kernels.rs#L930) · tests: `tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts`, `tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback`
+- **Source:** [`verus/src/kernels.rs:L931`](../../verus/src/kernels.rs#L931) · tests: `tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts`, `tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback`
 
 ### `bb_lbeta_normal_add_reduced`
 
@@ -200,7 +200,7 @@ f(\beta, \beta_0) = \sum \left(\frac{1}{2} \cdot \left(\beta - \beta_0\right)^2\
 $$
 
 - **Proved:** AD-safe (finite value and reverse-mode gradient on all inputs); well-scoped IR and valid op arity; scalar output; 2 inputs
-- **Source:** [`verus/src/kernels.rs:L962`](../../verus/src/kernels.rs#L962) · tests: `tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts`, `tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback`
+- **Source:** [`verus/src/kernels.rs:L963`](../../verus/src/kernels.rs#L963) · tests: `tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts`, `tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback`
 
 ## Systematic Morphing & Expected Yields
 
@@ -219,7 +219,7 @@ f(\theta) &= \mathrm{concatenate}\!\left(\left[\theta,\; \theta \cdot \operatorn
 $$
 
 - **Proved:** AD-safe (finite value and reverse-mode gradient on all inputs); well-scoped IR and valid op arity; vec1d array output; 1 inputs
-- **Source:** [`verus/src/kernels.rs:L120`](../../verus/src/kernels.rs#L120) · tests: `tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts`, `tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback`
+- **Source:** [`verus/src/kernels.rs:L121`](../../verus/src/kernels.rs#L121) · tests: `tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts`, `tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback`
 
 ### `expected_norm_dense_log_normal`
 
@@ -228,7 +228,7 @@ f(\mathrm{norm}_{\mathrm{dense}}, \mathrm{logk}_{\mathrm{2d}}, m_{\theta\alpha},
 $$
 
 - **Proved:** AD-safe (finite value and reverse-mode gradient on all inputs); well-scoped IR and valid op arity; mat2d array output; 6 inputs
-- **Source:** [`verus/src/kernels.rs:L159`](../../verus/src/kernels.rs#L159) · tests: `tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts`, `tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback`
+- **Source:** [`verus/src/kernels.rs:L160`](../../verus/src/kernels.rs#L160) · tests: `tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts`, `tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback`
 
 ### `expected_norm_dense_normal`
 
@@ -237,7 +237,7 @@ f(\mathrm{norm}_{\mathrm{dense}}, \mathrm{logk}_{\mathrm{2d}}, m_{\theta\alpha},
 $$
 
 - **Proved:** AD-safe (finite value and reverse-mode gradient on all inputs); well-scoped IR and valid op arity; mat2d array output; 6 inputs
-- **Source:** [`verus/src/kernels.rs:L188`](../../verus/src/kernels.rs#L188) · tests: `tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts`, `tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback`
+- **Source:** [`verus/src/kernels.rs:L189`](../../verus/src/kernels.rs#L189) · tests: `tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts`, `tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback`
 
 ### `expected_norm_sparse_log_normal`
 
@@ -246,7 +246,7 @@ f(\mathrm{norm}_{\mathrm{vals}}, \mathrm{norm}_{\mathrm{rows}}, \mathrm{norm}_{\
 $$
 
 - **Proved:** AD-safe (finite value and reverse-mode gradient on all inputs); well-scoped IR and valid op arity; mat2d array output; 12 inputs
-- **Source:** [`verus/src/kernels.rs:L216`](../../verus/src/kernels.rs#L216) · tests: `tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts`, `tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback`
+- **Source:** [`verus/src/kernels.rs:L217`](../../verus/src/kernels.rs#L217) · tests: `tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts`, `tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback`
 
 ### `expected_norm_sparse_normal`
 
@@ -255,13 +255,13 @@ f(\mathrm{norm}_{\mathrm{vals}}, \mathrm{norm}_{\mathrm{rows}}, \mathrm{norm}_{\
 $$
 
 - **Proved:** AD-safe (finite value and reverse-mode gradient on all inputs); well-scoped IR and valid op arity; mat2d array output; 12 inputs
-- **Source:** [`verus/src/kernels.rs:L258`](../../verus/src/kernels.rs#L258) · tests: `tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts`, `tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback`
+- **Source:** [`verus/src/kernels.rs:L259`](../../verus/src/kernels.rs#L259) · tests: `tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts`, `tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback`
 
 ## Likelihoods & Nuisance Constraints
 
 > **Measured parity:** Baker-Cousins saturated NLL matches TF2 to 1e-12; delta m_W = 1.4e-5 MeV (commit `6da9753`)
 
-**Symbols:** $n_{\mathrm{exp}}$: Expected bin yield · $n_{\mathrm{obs}}$: Observed bin count · $\sigma_{\mathrm{obs}}^2$: Observed bin variance · $x_{\mathrm{phys}}$: Constrained physical nuisance parameter · $x_0$: Nominal (prior mean) nuisance value · $w_c$: Constraint weight (inverse prior variance)
+**Symbols:** $n_{\mathrm{exp}}$: Expected bin yield · $n_{\mathrm{obs}}$: Observed bin count · $\sigma_{\mathrm{obs}}^2$: Observed bin variance · $x_{\mathrm{phys}}$: Constrained physical nuisance parameter · $x_0$: Nominal (prior mean) nuisance value · $w_c$: Constraint weight (inverse prior variance) · $\nu$: Degrees of freedom ($\nu > 0$)
 
 ### `poisson_saturated_nll`
 *Cancellation-free Baker-Cousins NLL / 2.*
@@ -278,7 +278,7 @@ $$
 
 - **Edge-case / AD guards:** when $n_{\mathrm{obs}} \le 0$, guarded term returns $1$ (AD-safe)
 - **Proved:** AD-safe (finite value and reverse-mode gradient on all inputs); well-scoped IR and valid op arity; scalar output; 2 inputs
-- **Source:** [`verus/src/kernels.rs:L303`](../../verus/src/kernels.rs#L303) · tests: `tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts`, `tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback`
+- **Source:** [`verus/src/kernels.rs:L304`](../../verus/src/kernels.rs#L304) · tests: `tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts`, `tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback`
 
 ### `chisq_nll`
 
@@ -287,7 +287,7 @@ f(n_{\mathrm{exp}}, n_{\mathrm{obs}}, \sigma_{\mathrm{obs}}^2) = \frac{1}{2} \cd
 $$
 
 - **Proved:** AD-safe (finite value and reverse-mode gradient on all inputs); well-scoped IR and valid op arity; scalar output; 3 inputs
-- **Source:** [`verus/src/kernels.rs:L347`](../../verus/src/kernels.rs#L347) · tests: `tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts`, `tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback`
+- **Source:** [`verus/src/kernels.rs:L348`](../../verus/src/kernels.rs#L348) · tests: `tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts`, `tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback`
 
 ### `covariance_nll`
 
@@ -296,7 +296,7 @@ f(n_{\mathrm{exp}}, n_{\mathrm{obs}}, \mathrm{data}_{\mathrm{cov\_inv}}) = \frac
 $$
 
 - **Proved:** AD-safe (finite value and reverse-mode gradient on all inputs); well-scoped IR and valid op arity; scalar output; 3 inputs
-- **Source:** [`verus/src/kernels.rs:L372`](../../verus/src/kernels.rs#L372) · tests: `tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts`, `tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback`
+- **Source:** [`verus/src/kernels.rs:L373`](../../verus/src/kernels.rs#L373) · tests: `tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts`, `tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback`
 
 ### `gaussian_constraint_nll`
 
@@ -305,7 +305,7 @@ f(x_{\mathrm{phys}}, x_0, w_c) = \frac{1}{2} \cdot \sum \left(w_c \cdot \left(x_
 $$
 
 - **Proved:** AD-safe (finite value and reverse-mode gradient on all inputs); well-scoped IR and valid op arity; scalar output; 3 inputs
-- **Source:** [`verus/src/kernels.rs:L395`](../../verus/src/kernels.rs#L395) · tests: `tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts`, `tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback`
+- **Source:** [`verus/src/kernels.rs:L396`](../../verus/src/kernels.rs#L396) · tests: `tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts`, `tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback`
 
 ### `gaussian_constraint_full_offset`
 
@@ -315,7 +315,18 @@ $$
 
 - **Edge-case / AD guards:** when $w_c \le 0$, guarded term returns $0$ (AD-safe)
 - **Proved:** AD-safe (finite value and reverse-mode gradient on all inputs); well-scoped IR and valid op arity; scalar output; 1 inputs
-- **Source:** [`verus/src/kernels.rs:L423`](../../verus/src/kernels.rs#L423) · tests: `tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts`, `tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback`
+- **Source:** [`verus/src/kernels.rs:L424`](../../verus/src/kernels.rs#L424) · tests: `tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts`, `tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback`
+
+### `student_t_constraint_nll`
+*heavy-tailed Student-t nuisance constraint penalty.*
+
+$$
+f(x_{\mathrm{phys}}, x_0, w_c, \nu) = \frac{1}{2} \cdot \sum \left(w_c \cdot \left(\nu + 1\right) \cdot \ln\!\left(1 + \frac{\left(x_{\mathrm{phys}} - x_0\right)^2}{\nu}\right)\right)
+$$
+
+- **Edge-case / AD guards:** when $\nu \le 0$, guarded term returns $0$ (AD-safe)
+- **Proved:** AD-safe (finite value and reverse-mode gradient on all inputs); well-scoped IR and valid op arity; scalar output; 4 inputs
+- **Source:** [`verus/src/kernels.rs:L1041`](../../verus/src/kernels.rs#L1041) · tests: `tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts`, `tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback`
 
 ## Parameter Impacts
 
@@ -334,7 +345,7 @@ $$
 
 - **Edge-case / AD guards:** when $t_{1} \le 0$, guarded term returns $0$ (AD-safe)
 - **Proved:** AD-safe (finite value and reverse-mode gradient on all inputs); well-scoped IR and valid op arity; mat2d array output; 2 inputs
-- **Source:** [`verus/src/kernels.rs:L989`](../../verus/src/kernels.rs#L989) · tests: `tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts`, `tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback`
+- **Source:** [`verus/src/kernels.rs:L990`](../../verus/src/kernels.rs#L990) · tests: `tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts`, `tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback`
 
 ### `global_impacts_data_stat_rem`
 
@@ -347,4 +358,4 @@ $$
 
 - **Edge-case / AD guards:** when $t_{1} \le 0$, guarded term returns $0$ (AD-safe)
 - **Proved:** AD-safe (finite value and reverse-mode gradient on all inputs); well-scoped IR and valid op arity; vec1d array output; 4 inputs
-- **Source:** [`verus/src/kernels.rs:L1008`](../../verus/src/kernels.rs#L1008) · tests: `tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts`, `tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback`
+- **Source:** [`verus/src/kernels.rs:L1009`](../../verus/src/kernels.rs#L1009) · tests: `tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts`, `tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback`

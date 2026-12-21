@@ -31,6 +31,7 @@ pub const KID_BB_LBETA_NORMAL_MULT: usize = 23;
 pub const KID_BB_LBETA_NORMAL_ADD_REDUCED: usize = 24;
 pub const KID_GLOBAL_IMPACTS_X0: usize = 25;
 pub const KID_GLOBAL_IMPACTS_DATA_STAT_REM: usize = 26;
+pub const KID_STUDENT_T_CONSTRAINT_NLL: usize = 27;
 
 /// Verified inline helper emitting the NaN-free double-where positive root of
 /// `a * x^2 + bb * x + c = 0`.
@@ -1036,7 +1037,40 @@ pub fn build_global_impacts_data_stat_rem() -> (k: Kernel)
     b.finish(out, Rank::Vec1D)
 }
 
-/// Exact parameter count for each verified kernel ID `0..27`.
+/// 27: `student_t_constraint_nll(x_phys, x0, cw, nu)` — heavy-tailed Student-t nuisance constraint penalty.
+pub fn build_student_t_constraint_nll() -> (k: Kernel)
+    ensures
+        spec_well_scoped_kernel(k),
+        spec_ad_safe_kernel(k),
+        k.name_id == KID_STUDENT_T_CONSTRAINT_NLL,
+        k.n_params == 4,
+        k.ret_rank == Rank::Scalar,
+{
+    let mut b = KernelBuilder::new(
+        KID_STUDENT_T_CONSTRAINT_NLL,
+        vec![Rank::Vec1D, Rank::Vec1D, Rank::Vec1D, Rank::Vec1D],
+    );
+    let x_phys = b.param(0);
+    let x0 = b.param(1);
+    let cw = b.param(2);
+    let nu = b.param(3);
+    let c0 = b.c(ConstVal::Int(0));
+    let c1 = b.c(ConstVal::Int(1));
+    let c_half = b.c(ConstVal::Rat(1, 2));
+    let nu_pos = b.gt(nu, c0);
+    let dx = b.sub(x_phys, x0);
+    let dx2 = b.sq(dx);
+    let ratio = b.safe_div(dx2, nu, nu_pos);
+    let log_term = b.safe_log1p(ratio, nu_pos);
+    let nu_plus_1 = b.add(nu, c1);
+    let w_nu = b.mul(cw, nu_plus_1);
+    let terms = b.mul(w_nu, log_term);
+    let s = b.sum_all(terms);
+    let out = b.mul(c_half, s);
+    b.finish(out, Rank::Scalar)
+}
+
+/// Exact parameter count for each verified kernel ID `0..28`.
 pub open spec fn spec_kernel_n_params(name_id: usize) -> usize {
     if name_id == KID_RABBIT_HALF_MTHETAALPHA { 1 }
     else if name_id == KID_EXPECTED_NORM_DENSE_LOG_NORMAL { 6 }
@@ -1065,19 +1099,20 @@ pub open spec fn spec_kernel_n_params(name_id: usize) -> usize {
     else if name_id == KID_BB_LBETA_NORMAL_ADD_REDUCED { 2 }
     else if name_id == KID_GLOBAL_IMPACTS_X0 { 2 }
     else if name_id == KID_GLOBAL_IMPACTS_DATA_STAT_REM { 4 }
+    else if name_id == KID_STUDENT_T_CONSTRAINT_NLL { 4 }
     else { 0 }
 }
 
-/// Collect all 27 Verus-verified Rabbit kernels in canonical order.
+/// Collect all 28 Verus-verified Rabbit kernels in canonical order.
 pub fn build_all_verified_kernels() -> (ks: Vec<Kernel>)
     ensures
-        ks@.len() == 27,
+        ks@.len() == 28,
         forall|i: int| 0 <= i < ks@.len() ==> {
             let k = #[trigger] ks@[i];
             spec_well_scoped_kernel(k)
                 && spec_ad_safe_kernel(k)
                 && k.name_id == (i as usize)
-                && k.name_id < 27
+                && k.name_id < 28
                 && k.n_params == spec_kernel_n_params(k.name_id)
         },
 {
@@ -1109,6 +1144,7 @@ pub fn build_all_verified_kernels() -> (ks: Vec<Kernel>)
     ks.push(build_bb_lbeta_normal_add_reduced());
     ks.push(build_global_impacts_x0());
     ks.push(build_global_impacts_data_stat_rem());
+    ks.push(build_student_t_constraint_nll());
     ks
 }
 

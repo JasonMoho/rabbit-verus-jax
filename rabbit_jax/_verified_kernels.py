@@ -1,7 +1,7 @@
 """AUTO-GENERATED FROM VERUS-VERIFIED IR — DO NOT EDIT BY HAND.
 
 Generated deterministically by `verus_jax` (`emit_rabbit_jax`).
-All 27 core Rabbit statistical, morphing, Barlow-Beeston, constraint,
+All 28 core Rabbit statistical, morphing, Barlow-Beeston, constraint,
 and impact kernels below are verified in Verus (well-scoped SSA,
 static rank soundness, AD/NaN-safety guards, C^2 hinge, Baker-Cousins
 Taylor non-negativity, and Barlow-Beeston KKT/Asimov theorems) and
@@ -497,6 +497,23 @@ def global_impacts_data_stat_rem(var_tot, cov_t, cw, var_bb):
     return _v11
 
 
+def student_t_constraint_nll(x_phys, x0, cw, nu):
+    _v4 = 0.0
+    _v5 = 1.0
+    _v6 = (1.0 / 2.0)
+    _v7 = (nu > _v4)
+    _v8 = (x_phys - x0)
+    _v9 = jnp.square(_v8)
+    _v10 = (_v9 / jnp.where(_v7, nu, 1.0))
+    _v11 = jnp.log1p(jnp.where(_v7, _v10, 0.0))
+    _v12 = (nu + _v5)
+    _v13 = (cw * _v12)
+    _v14 = (_v13 * _v11)
+    _v15 = jnp.sum(_v14)
+    _v16 = (_v6 * _v15)
+    return _v16
+
+
 __all__ = [
     "rabbit_half_mthetaalpha",
     "expected_norm_dense_log_normal",
@@ -525,4 +542,5 @@ __all__ = [
     "bb_lbeta_normal_add_reduced",
     "global_impacts_x0",
     "global_impacts_data_stat_rem",
+    "student_t_constraint_nll",
 ]

@@ -4,7 +4,7 @@
 //!
 //! 100% inside `verus!{}`: 0 `admit`, 0 `assume`, 0 `external_body`, 0 `assume_specification`.
 //! Verus statically proves:
-//!   - Every kernel ID `0..27` maps to a total signature matching `spec_kernel_n_params`.
+//!   - Every kernel ID `0..28` maps to a total signature matching `spec_kernel_n_params`.
 //!   - `Expr::Exp(_)` is statically unreachable on AD-safe kernels (`spec_ad_safe_expr`).
 //!   - `emit_module` is total and panic-free on all well-scoped, AD-safe kernels.
 
@@ -72,7 +72,7 @@ fn push_i64(out: &mut Vec<u8>, val: i64) {
 
 fn kernel_signature(name_id: usize) -> (sig: (&'static str, Vec<&'static str>))
     requires
-        name_id < 27,
+        name_id < 28,
     ensures
         sig.1@.len() == spec_kernel_n_params(name_id),
 {
@@ -178,13 +178,18 @@ fn kernel_signature(name_id: usize) -> (sig: (&'static str, Vec<&'static str>))
         ("bb_lbeta_normal_add_reduced", vec!["beta", "b0"])
     } else if name_id == KID_GLOBAL_IMPACTS_X0 {
         ("global_impacts_x0", vec!["cov_t_systs", "cw_s"])
-    } else {
-        proof {
-            assert(name_id == KID_GLOBAL_IMPACTS_DATA_STAT_REM);
-        }
+    } else if name_id == KID_GLOBAL_IMPACTS_DATA_STAT_REM {
         (
             "global_impacts_data_stat_rem",
             vec!["var_tot", "cov_t", "cw", "var_bb"],
+        )
+    } else {
+        proof {
+            assert(name_id == KID_STUDENT_T_CONSTRAINT_NLL);
+        }
+        (
+            "student_t_constraint_nll",
+            vec!["x_phys", "x0", "cw", "nu"],
         )
     }
 }
@@ -344,21 +349,21 @@ fn emit_expr(out: &mut Vec<u8>, e: Expr, p: &Vec<&'static str>)
     }
 }
 
-/// Verified panic-free JAX module emitter for all Verus-verified kernels.
+/// Verified panic-free JAX module emitter for all 28 Verus-verified Rabbit kernels.
 pub fn emit_module(kernels: &Vec<Kernel>) -> (out: Vec<u8>)
     requires
         forall|i: int| 0 <= i < kernels@.len() ==> {
             let k = #[trigger] kernels@[i];
             spec_well_scoped_kernel(k)
                 && spec_ad_safe_kernel(k)
-                && k.name_id < 27
+                && k.name_id < 28
                 && k.n_params == spec_kernel_n_params(k.name_id)
         },
 {
     let mut out: Vec<u8> = Vec::new();
     push_str(&mut out, "\"\"\"AUTO-GENERATED FROM VERUS-VERIFIED IR — DO NOT EDIT BY HAND.\n\n");
     push_str(&mut out, "Generated deterministically by `verus_jax` (`emit_rabbit_jax`).\n");
-    push_str(&mut out, "All 27 core Rabbit statistical, morphing, Barlow-Beeston, constraint,\n");
+    push_str(&mut out, "All 28 core Rabbit statistical, morphing, Barlow-Beeston, constraint,\n");
     push_str(&mut out, "and impact kernels below are verified in Verus (well-scoped SSA,\n");
     push_str(&mut out, "static rank soundness, AD/NaN-safety guards, C^2 hinge, Baker-Cousins\n");
     push_str(&mut out, "Taylor non-negativity, and Barlow-Beeston KKT/Asimov theorems) and\n");
@@ -380,7 +385,7 @@ pub fn emit_module(kernels: &Vec<Kernel>) -> (out: Vec<u8>)
                 let k = #[trigger] kernels@[i];
                 spec_well_scoped_kernel(k)
                     && spec_ad_safe_kernel(k)
-                    && k.name_id < 27
+                    && k.name_id < 28
                     && k.n_params == spec_kernel_n_params(k.name_id)
             },
         decreases nk - ki,

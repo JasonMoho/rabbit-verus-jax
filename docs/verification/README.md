@@ -16,7 +16,7 @@
 | Floating-point rounding & GPU compilers | **TESTED ONLY** | Not proved by Verus; checked by differential parity tests against the original code |
 | Python, C++, and CLI glue | **TESTED ONLY** | Outside Rust proofs ([5 core + 40 wrapper files](UNVERIFIED.md)); checked by unit & analysis tests |
 
-## Verified Physics Equations (27 formulas)
+## Verified Physics Equations (28 formulas)
 
 All equations below are emitted directly from Verus-verified Rust and checked byte-for-byte in CI ([browse all formulas](EQUATIONS.md)).
 
@@ -24,7 +24,7 @@ All equations below are emitted directly from Verus-verified Rust and checked by
 | :--- | :---: | :--- |
 | [Barlow–Beeston Bin-by-Bin Uncertainties](EQUATIONS.md#barlowbeeston-bin-by-bin-uncertainties) | 15 | KKT optimality proved; matches TF2 lite/full fits across 18k bins |
 | [Systematic Morphing & Expected Yields](EQUATIONS.md#systematic-morphing--expected-yields) | 5 | Sparse/dense systematic packing matches dense TF2 table bit-for-bit |
-| [Likelihoods & Nuisance Constraints](EQUATIONS.md#likelihoods--nuisance-constraints) | 5 | Baker-Cousins saturated NLL matches TF2 to 1e-12; delta m_W = 1.4e-5 MeV |
+| [Likelihoods & Nuisance Constraints](EQUATIONS.md#likelihoods--nuisance-constraints) | 6 | Baker-Cousins saturated NLL matches TF2 to 1e-12; delta m_W = 1.4e-5 MeV |
 | [Parameter Impacts](EQUATIONS.md#parameter-impacts) | 2 | Global & nuisance impacts match TF2 on CMS W-mass fits |
 
 ## Verified Rust Source Modules
@@ -34,7 +34,7 @@ All equations below are emitted directly from Verus-verified Rust and checked by
 | **Dispatch** | Verus-verified Typed CLI / Fit-Plan Dispatch State Machine (Zero Silent Fallbacks). | [`verus/src/dispatch.rs`](../../verus/src/dispatch.rs) |
 | **JAX Code Generator (Internal)** | Verus-verified 1-to-1 AST pretty-printer from the Verus-verified | [`verus/src/emit_jax.rs`](../../verus/src/emit_jax.rs) |
 | **Formula IR (Internal)** | Typed expression IR for verified Rabbit likelihood, morphing, and Barlow-Beeston kernels. | [`verus/src/ir.rs`](../../verus/src/ir.rs) |
-| **Kernels** | Includes `build_all_verified_kernels`, `build_rabbit_half_mthetaalpha`, `build_expected_norm_dense_log_normal`, +25 more | [`verus/src/kernels.rs`](../../verus/src/kernels.rs) |
+| **Kernels** | Includes `build_all_verified_kernels`, `build_rabbit_half_mthetaalpha`, `build_expected_norm_dense_log_normal`, +26 more | [`verus/src/kernels.rs`](../../verus/src/kernels.rs) |
 | **C-ABI Entry Shims (Internal)** | C-ABI shared library entrypoint (`librabbit_verus`) exposing Verus-verified | [`verus/src/lib.rs`](../../verus/src/lib.rs) |
 | **Main** | Includes `run_verified_runtime_checks` | [`verus/src/main.rs`](../../verus/src/main.rs) |
 | **Preprocess** | Verus-verified Native Host Preprocessing, Packing & Validation Kernels. | [`verus/src/preprocess.rs`](../../verus/src/preprocess.rs) |
