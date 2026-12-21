@@ -1,0 +1,41 @@
+name: Physics / Feature Extension
+description: Request a new physics model, systematic, or verified feature (for agent-assisted PR + verus-audit review)
+title: "[Extension] "
+labels: ["extension"]
+body:
+  - type: dropdown
+    id: framework
+    attributes:
+      label: Target framework
+      options:
+        - scetlib
+        - rabbit
+        - narf
+        - egm_tnp
+        - RecoilCalibration
+        - guinea-pig
+    validations:
+      required: true
+  - type: textarea
+    id: spec
+    attributes:
+      label: Physics formula or desired behavior (plain English / LaTeX)
+      description: Write the exact equation, edge-case behavior (e.g. bT=0, lam_inf=0, empty bins), or CLI flag semantics.
+    validations:
+      required: true
+  - type: textarea
+    id: reference
+    attributes:
+      label: Upstream reference & target parity
+      description: Link to legacy C++/Python file and line, paper equation, or downstream analysis command + required agreement tolerance.
+  - type: checkboxes
+    id: gates
+    attributes:
+      label: Required verification gates before merge
+      options:
+        - label: Verus proofs pass with 0 errors and 0 proof bypasses
+          required: true
+        - label: IR corner-case & AD-NaN fuzzer passes (`tools/ir_ad_fuzzer.py`)
+        - label: Boundary ABI & golden traces pass (`tools/boundary_guard.py all`)
+        - label: "`docs/verification/` regenerated with zero drift (`verus-audit docs --check`)"
+          required: true

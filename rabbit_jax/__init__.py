@@ -15,29 +15,23 @@ Provides:
 from __future__ import annotations
 
 import os
+from pathlib import Path
 
-os.environ.setdefault("JAX_USE_SIMPLIFIED_JAXPR_CONSTANTS", "1")
 os.environ.setdefault("XLA_PYTHON_CLIENT_PREALLOCATE", "false")
-if "xla_gpu_autotune_level" not in os.environ.get("XLA_FLAGS", ""):
-    _cur_xla = os.environ.get("XLA_FLAGS", "").strip()
-    os.environ["XLA_FLAGS"] = (f"{_cur_xla} --xla_gpu_autotune_level=0").strip()
 
-from ._verified_dispatch import (
-    CovMode,
-    DebiasCovMode,
-    DebiasMode,
-    FitDispatchPlan,
-    FitDispatchRequest,
-    GlobalImpactsOutcome,
-    SnapshotRestoreMode,
-    build_fit_dispatch_plan,
-    choose_fold_chunk_size,
-    choose_fold_chunk_size_safe,
-    choose_global_impacts_chunk_size,
-    choose_global_impacts_chunk_size_safe,
-    choose_hessian_batch_size,
-    choose_hessian_batch_size_safe,
-)
+import jax
+
+jax.config.update("jax_enable_x64", True)
+if not os.environ.get("VERIFIED_HEP_DISABLE_XLA_CACHE"):
+    _xla_cache = os.environ.get("JAX_COMPILATION_CACHE_DIR") or str(Path.home() / ".cache" / "verified_hep_xla")
+    try:
+        Path(_xla_cache).mkdir(parents=True, exist_ok=True)
+        jax.config.update("jax_compilation_cache_dir", _xla_cache)
+        jax.config.update("jax_persistent_cache_min_entry_size_bytes", -1)
+        jax.config.update("jax_persistent_cache_min_compile_time_secs", 0.0)
+    except Exception:
+        pass
+
 from .bbstat import (
     VALID_BIN_BY_BIN_STAT_TYPES,
     JaxBinByBinStat,
@@ -176,20 +170,6 @@ __all__ = [
     "CompositeParamModel",
     "load_model",
     "load_models",
-    "CovMode",
-    "DebiasMode",
-    "DebiasCovMode",
-    "GlobalImpactsOutcome",
-    "SnapshotRestoreMode",
-    "FitDispatchRequest",
-    "FitDispatchPlan",
-    "build_fit_dispatch_plan",
-    "choose_fold_chunk_size",
-    "choose_fold_chunk_size_safe",
-    "choose_hessian_batch_size",
-    "choose_hessian_batch_size_safe",
-    "choose_global_impacts_chunk_size",
-    "choose_global_impacts_chunk_size_safe",
     "JaxBinByBinStat",
     "VALID_BIN_BY_BIN_STAT_TYPES",
     "solve_quad_eq",
