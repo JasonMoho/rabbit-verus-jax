@@ -1,0 +1,10 @@
+{
+  "commit": "6da9753",
+  "summary": "18k-bin CMS W-mass fit delta m_W = 1.4e-5 MeV vs TensorFlow 2 (8.5 vs 30.8+ GiB VRAM)",
+  "topics": {
+    "Systematic Morphing & Expected Yields": "Sparse/dense systematic packing matches dense TF2 table bit-for-bit",
+    "Likelihoods & Nuisance Constraints": "Baker-Cousins saturated NLL matches TF2 to 1e-12; delta m_W = 1.4e-5 MeV",
+    "Barlow\u2013Beeston Bin-by-Bin Uncertainties": "KKT optimality proved; matches TF2 lite/full fits across 18k bins",
+    "Parameter Impacts": "Global & nuisance impacts match TF2 on CMS W-mass fits"
+  }
+}
