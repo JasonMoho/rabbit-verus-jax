@@ -1689,7 +1689,7 @@ pub open spec fn spec_const_ok(c: ConstVal) -> bool
 *No summary comment yet — add a 1-sentence `///` doc comment.*
 
 - **Guarantee:** Proved spec · **Source:** `verus/src/ir.rs:L695`
-- **Tested by:** *covered by downstream integration tests (no direct unit test match)*
+- **Tested by:** tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts *(via `build_student_t_constraint_nll`)*, tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback *(via `build_student_t_constraint_nll`)*
 
 <details><summary>View Rust/Verus specification</summary>
 

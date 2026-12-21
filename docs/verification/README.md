@@ -8,19 +8,19 @@
 
 | Property | Status | Evidence |
 | :--- | :--- | :--- |
-| Array and slice bounds | **PROVED** | 4,985 of 5,218 Rust lines (95.5%) verified; 0 skipped proofs |
-| 64-bit integer overflow | **PROVED** | All indexing and layout integer math checked by Verus (94 public functions) |
+| Array and slice bounds | **PROVED** | 5,024 of 5,257 Rust lines (95.6%) verified; 0 skipped proofs |
+| 64-bit integer overflow | **PROVED** | All indexing and layout integer math checked by Verus (95 public functions) |
 | No unsafe memory code in verified core | **PROVED** | 0 unsafe blocks in verified Rust (14 in thin C wrappers) |
 | Generated Python/JAX formulas match verified code | **PROVED** | Verified code generator + byte-for-byte build check (see `verus-audit equations`) |
 | Sparse/dense layout equivalence | **PROVED** | 38 machine-checked helper proofs verified with 0 errors |
 | Floating-point rounding & GPU compilers | **TESTED ONLY** | Not proved by Verus; checked by differential tests against the original code |
-| Python, C++, and CLI glue | **TESTED ONLY** | 6,097 core + 14,380 wrapper lines outside Rust proofs; checked by unit & analysis tests |
+| Python, C++, and CLI glue | **TESTED ONLY** | 6,097 core + 14,396 wrapper lines outside Rust proofs; checked by unit & analysis tests |
 
-**Summary:** `4,985 / 5,218` Rust lines verified (95.5%) · `1,302` specification lines (**75.0%** proof/implementation code hidden).
+**Summary:** `5,024 / 5,257` Rust lines verified (95.6%) · `1,309` specification lines (**75.1%** proof/implementation code hidden).
 
-## Verified Physics Formulas (27 formulas)
+## Verified Physics Formulas (28 formulas)
 
-> **Build byte-check:** not checked locally (build the Verus emitter to run `--check`) · [Browse all topics](equations/README.md)
+> **Build byte-check:** PASS (`emit_rabbit_jax --check` matched `_verified_kernels.py` byte-for-byte) · [Browse all topics](equations/README.md)
 
 | Physics Topic | Formulas | Measured Parity |
 | :--- | :---: | :--- |
@@ -28,6 +28,7 @@
 | [Systematic Morphing & Expected Yields](equations/systematic_morphing_expected_yields.md) | 5 | Sparse/dense systematic packing matches dense TF2 table bit-for-bit |
 | [Likelihoods & Nuisance Constraints](equations/likelihoods_nuisance_constraints.md) | 5 | Baker-Cousins saturated NLL matches TF2 to 1e-12; delta m_W = 1.4e-5 MeV |
 | [Parameter Impacts](equations/parameter_impacts.md) | 2 | Global & nuisance impacts match TF2 on CMS W-mass fits |
+| [Other Verified Formulas](equations/other_verified_formulas.md) | 1 | Covered by suite |
 
 ## Verified Subsystems
 
@@ -40,4 +41,4 @@
 ## Maintainer Reference
 
 - **[Maintainer Internals & Proof Modules](internals.md)** — 7 internal Rust/proof file(s) & build details
-- **[Unverified Glue Files (Python / C++)](unverified_glue.md)** — 6,097 core + 14,380 wrapper lines outside Rust proofs
+- **[Unverified Glue Files (Python / C++)](unverified_glue.md)** — 6,097 core + 14,396 wrapper lines outside Rust proofs

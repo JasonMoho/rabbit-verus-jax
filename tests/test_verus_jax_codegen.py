@@ -3,7 +3,7 @@
 Verifies:
   1. `rabbit_jax/_verified_kernels.py` matches the compiled Verus emitter
      (`verus/build/emit_rabbit_jax --check`) byte-for-byte when built.
-  2. All 27 Verus-generated kernels run under `jax.jit` with finite FP64
+  2. All 28 Verus-generated kernels run under `jax.jit` with finite FP64
      values and gradients across critical edge cases (`nobs == 0`,
      `nexp == nobs`, `disc == 0`, `beta0 == 0`, empty sparse `logk`,
      `|u| < 1e-4` Taylor switch, `betamask == True`, negative data-stat
@@ -34,7 +34,7 @@ from rabbit_jax import _verified_kernels as vk  # noqa: E402
 def test_verified_kernels_match_verus_emitter_byte_for_byte() -> None:
     gen_py = REPO_ROOT / "rabbit_jax" / "_verified_kernels.py"
     assert gen_py.is_file()
-    assert len(vk.__all__) == 27
+    assert len(vk.__all__) == 28
     bin_path = REPO_ROOT / "verus" / "build" / "emit_rabbit_jax"
     if not bin_path.is_file():
         pytest.skip("verus/build/emit_rabbit_jax not built yet (run `bash verus/build.sh`)")
@@ -89,6 +89,18 @@ def test_all_27_verified_kernels_jit_and_ad_edge_cases() -> None:
     x0 = jnp.array([1.0, 0.0, -0.5], dtype=jnp.float64)
     assert np.isclose(vk.gaussian_constraint_nll(x0, x0, cw), 0.0)
     assert np.isfinite(vk.gaussian_constraint_full_offset(cw))
+    nu = jnp.array([0.0, 5.0, 1e6], dtype=jnp.float64)
+    x_st = jnp.array([1.0, 1.5, 0.5], dtype=jnp.float64)
+    st_val, st_grad = jax.value_and_grad(vk.student_t_constraint_nll)(x_st, x0, cw, nu)
+    assert np.isfinite(st_val) and st_val > 0.0 and np.all(np.isfinite(st_grad))
+    assert np.isclose(vk.student_t_constraint_nll(x0, x0, cw, nu), 0.0)
+    # High-nu Student-t converges to the Gaussian constraint penalty
+    nu_large = jnp.array([1e8, 1e8, 1e8], dtype=jnp.float64)
+    assert np.isclose(
+        vk.student_t_constraint_nll(x_st, x0, cw, nu_large),
+        vk.gaussian_constraint_nll(x_st, x0, cw),
+        rtol=1e-6,
+    )
 
     a = jnp.array([1.0, 2.0], dtype=jnp.float64)
     b = jnp.array([-2.0, -4.0], dtype=jnp.float64)

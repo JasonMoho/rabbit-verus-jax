@@ -6,17 +6,17 @@
 
 > Verus-verified 1-to-1 AST pretty-printer from the Verus-verified
 
-**Status:** `425 / 428` Rust lines verified (99.3%) · `2` public function(s) · `0` skipped proofs.
+**Status:** `430 / 433` Rust lines verified (99.3%) · `2` public function(s) · `0` skipped proofs.
 
 | Function | What It Does | Guarantee |
 | :--- | :--- | :--- |
-| [`emit_module`](#emit_module) | Panic-free JAX module emitter for all Verus-verified kernels. | Bounds & overflow safe |
+| [`emit_module`](#emit_module) | Panic-free JAX module emitter for all 28 Verus-verified Rabbit kernels. | Bounds & overflow safe |
 | [`emit_dispatch_module`](#emit_dispatch_module) | Deterministic emitter for `_verified_dispatch.py`. | Bounds & overflow safe |
 
 ### `emit_module`
-Verified panic-free JAX module emitter for all Verus-verified kernels.
+Verified panic-free JAX module emitter for all 28 Verus-verified Rabbit kernels.
 
-- **Guarantee:** Bounds & overflow safe · **Source:** `verus/src/emit_jax.rs:L348` · **Called from:** `CLI `main()` (`verus/src/main.rs`)`
+- **Guarantee:** Bounds & overflow safe · **Source:** `verus/src/emit_jax.rs:L353` · **Called from:** `CLI `main()` (`verus/src/main.rs`)`
 - **Tested by:** tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts *(via `main`)*, tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback *(via `main`)*
 
 <details><summary>View Rust/Verus specification</summary>
@@ -28,7 +28,7 @@ pub fn emit_module(kernels: &Vec<Kernel>) -> (out: Vec<u8>)
             let k = #[trigger] kernels@[i];
             spec_well_scoped_kernel(k)
                 && spec_ad_safe_kernel(k)
-                && k.name_id < 27
+                && k.name_id < 28
                 && k.n_params == spec_kernel_n_params(k.name_id)
         },
 ```
@@ -120,7 +120,7 @@ pub open spec fn spec_expr_scoped(e: Expr, bound: nat) -> bool
         },
     }
 }
-// verus/src/kernels.rs:L1040
+// verus/src/kernels.rs:L1074
 pub open spec fn spec_kernel_n_params(name_id: usize) -> usize
 {
     if name_id == KID_RABBIT_HALF_MTHETAALPHA { 1 }
@@ -150,6 +150,7 @@ pub open spec fn spec_kernel_n_params(name_id: usize) -> usize
     else if name_id == KID_BB_LBETA_NORMAL_ADD_REDUCED { 2 }
     else if name_id == KID_GLOBAL_IMPACTS_X0 { 2 }
     else if name_id == KID_GLOBAL_IMPACTS_DATA_STAT_REM { 4 }
+    else if name_id == KID_STUDENT_T_CONSTRAINT_NLL { 4 }
     else { 0 }
 }
 // ... +1 more helper specs
@@ -159,7 +160,7 @@ pub open spec fn spec_kernel_n_params(name_id: usize) -> usize
 ### `emit_dispatch_module`
 Verified deterministic emitter for `_verified_dispatch.py`.
 
-- **Guarantee:** Bounds & overflow safe · **Source:** `verus/src/emit_jax.rs:L452` · **Called from:** `CLI `main()` (`verus/src/main.rs`)`
+- **Guarantee:** Bounds & overflow safe · **Source:** `verus/src/emit_jax.rs:L457` · **Called from:** `CLI `main()` (`verus/src/main.rs`)`
 - **Tested by:** tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts *(via `main`)*, tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback *(via `main`)*
 
 <details><summary>View Rust/Verus specification</summary>

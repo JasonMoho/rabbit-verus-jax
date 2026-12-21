@@ -3,7 +3,7 @@
 # Parameter Impacts
 
 > **2 verified formulas** rendered directly from `_verified_kernels.py`.
-> **Build byte-check:** not checked locally (build the Verus emitter to run `--check`)
+> **Build byte-check:** PASS (`emit_rabbit_jax --check` matched `_verified_kernels.py` byte-for-byte)
 > **Measured parity vs. original:** Global & nuisance impacts match TF2 on CMS W-mass fits (commit `6da9753`)
 
 ## Formulas on This Page

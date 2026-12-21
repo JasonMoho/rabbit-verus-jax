@@ -18,7 +18,7 @@
 </details>
 
 <details>
-<summary><strong>Wrappers & CLI (Python scripts, plotting, entrypoints)</strong> — 40 files (14,380 lines)</summary>
+<summary><strong>Wrappers & CLI (Python scripts, plotting, entrypoints)</strong> — 40 files (14,396 lines)</summary>
 
 | File | Lines |
 | :--- | :---: |
@@ -29,8 +29,8 @@
 | `rabbit_jax/diagnostics.py` | 1,002 |
 | `rabbit_jax/bbstat.py` | 970 |
 | `bin/rabbit_fit.py` | 642 |
+| `rabbit_jax/_verified_kernels.py` | 484 |
 | `rabbit/io_tools.py` | 479 |
-| `rabbit_jax/_verified_kernels.py` | 468 |
 | `rabbit/parsing.py` | 277 |
 | `rabbit_jax/_verified_dispatch.py` | 271 |
 | `tools/ir_ad_fuzzer.py` | 271 |

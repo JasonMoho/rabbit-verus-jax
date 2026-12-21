@@ -3,7 +3,7 @@
 # Barlow–Beeston Bin-by-Bin Uncertainties
 
 > **15 verified formulas** rendered directly from `_verified_kernels.py`.
-> **Build byte-check:** not checked locally (build the Verus emitter to run `--check`)
+> **Build byte-check:** PASS (`emit_rabbit_jax --check` matched `_verified_kernels.py` byte-for-byte)
 > **Measured parity vs. original:** KKT optimality proved; matches TF2 lite/full fits across 18k bins (commit `6da9753`)
 
 ## Symbols Used on This Page

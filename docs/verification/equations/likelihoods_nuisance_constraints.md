@@ -3,7 +3,7 @@
 # Likelihoods & Nuisance Constraints
 
 > **5 verified formulas** rendered directly from `_verified_kernels.py`.
-> **Build byte-check:** not checked locally (build the Verus emitter to run `--check`)
+> **Build byte-check:** PASS (`emit_rabbit_jax --check` matched `_verified_kernels.py` byte-for-byte)
 > **Measured parity vs. original:** Baker-Cousins saturated NLL matches TF2 to 1e-12; delta m_W = 1.4e-5 MeV (commit `6da9753`)
 
 ## Symbols Used on This Page
