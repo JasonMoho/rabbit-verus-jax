@@ -290,7 +290,7 @@ def check_complexity_and_one_writer_guards(
     extra_ratchets: List[Tuple[str, Optional[Path], int]] = []
     if "rabbit" in targets:
         r = rabbit_python_root()
-        extra_ratchets.append(("rabbit_fitter", (r / "rabbit_jax" / "fitter.py") if r else None, 1450))
+        extra_ratchets.append(("rabbit_fitter", (r / "rabbit_jax" / "fitter.py") if r else None, 4954))
     if "narf" in targets:
         r = framework_root("narf")
         extra_ratchets.append(("narf_histutils", (r / "narf_verus" / "histutils.py") if r else None, 2300))

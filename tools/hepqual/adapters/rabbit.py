@@ -119,7 +119,11 @@ class _RabbitProdSystem:
             binByBinStatType="gamma",
             jitCompile=bool(cfg.get("jit", True)),
         )
-        self.fitter = JaxFitter(self.indata, self.param_model, opts, use_verus_guards=False)
+        import inspect
+        fitter_kw: Dict[str, Any] = {}
+        if "use_verus_guards" in inspect.signature(JaxFitter.__init__).parameters:
+            fitter_kw["use_verus_guards"] = False
+        self.fitter = JaxFitter(self.indata, self.param_model, opts, **fitter_kw)
         self.n_params = int(self.fitter.npar)
 
     def observe(self, query: Any) -> Observation:
