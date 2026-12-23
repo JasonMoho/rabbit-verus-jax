@@ -14,7 +14,7 @@
 | Generated Python/JAX formulas match verified IR | **PROVED** | Verified IR builders + byte-for-byte codegen check in CI ([all equations](EQUATIONS.md)) |
 | Sparse/dense layout & indexing equivalence | **PROVED** | Machine-checked Verus equivalence lemmas verified with 0 errors |
 | Floating-point rounding & GPU compilers | **TESTED ONLY** | Not proved by Verus; checked by differential parity tests against the original code |
-| Python, C++, and CLI glue | **TESTED ONLY** | Outside Rust proofs ([5 core + 52 wrapper files](UNVERIFIED.md)); checked by unit & analysis tests |
+| Python, C++, and CLI glue | **TESTED ONLY** | Outside Rust proofs ([5 core + 55 wrapper files](UNVERIFIED.md)); checked by unit & analysis tests |
 
 ## Verified Physics Equations (27 formulas)
 
@@ -44,4 +44,4 @@ All equations below are emitted directly from Verus-verified Rust and checked by
 
 ## Outside Formal Proof
 
-- **[Unverified Boundary Inventory (`UNVERIFIED.md`)](UNVERIFIED.md)** — 5 core glue and 52 wrapper/CLI files outside Rust proofs.
+- **[Unverified Boundary Inventory (`UNVERIFIED.md`)](UNVERIFIED.md)** — 5 core glue and 55 wrapper/CLI files outside Rust proofs.
