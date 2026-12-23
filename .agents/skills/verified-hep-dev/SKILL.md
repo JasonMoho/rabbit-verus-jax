@@ -5,65 +5,54 @@ description: Standard development, verification, optimization, and GitHub PR wor
 
 # Verified HEP Development & Review Workflow
 
-This repository follows a 3-layer architecture:
+This repository follows a 3-layer architecture configured declaratively by `hepqual.toml`:
 1. **Verified Plans (Verus Rust, `verus/src/`):** proves discrete invariants (bounds, overflow, binary framing, memory budgets, slot/thread plans, well-scoped formula IR).
 2. **Transactional State & Explicit Precision:** mutable cache/device updates are all-or-nothing (or fail closed); precision settings (`x64`, `jax_default_matmul_precision="highest"`) are explicit and frozen.
-3. **Universal Qualification & Optimization (`hepqual`):** checks floating-point physics (`run`, `delta`), deterministic work (`bench --mode structural`), dedicated-hardware speed (`bench --mode measured` + `compare`), architectural guards (`guard`), and PR review integrity (`review`).
+3. **Universal Harness (`hepqual`):** single CLI for repo inspection (`status`, `explain`), all PR gates (`check`), dedicated-hardware One-Factor benchmarks (`bench` + `compare`), and GitHub PR aggregation (`review`).
 
 ---
 
-## 1. Classify Your Change First
+## 1. Classify Your Change (3 Tiers = 3 Layers)
 
 | Tier | Examples | Where You Edit | Never Touch |
 | :--- | :--- | :--- | :--- |
-| **0 — Pure Python** | CLI flags, plotting, diagnostics, composing existing models/systematics | Python wrapper / CLI + unit tests | `verus/src/`, `_verified_kernels.py` |
-| **1 — Physics Formula** | New NP term, morphing hinge, analytic PDF, constraint, AD edge-case guard | Verus IR builder (`verus/src/`) → regenerate via `verus/build.sh` | Hand-editing `_verified_kernels.py` directly |
-| **2 — Verified Plan** | Allocator, sharding, cache decoder, sparse layout, memory budget | Verus Rust (`verus/src/`) + proofs + runtime store | Adding `assume` / `admit` / `external_body` |
-| **P — Performance** | Vectorization, batching, caching, GPU residency, thread scaling | Execution/sharding layer (or verified planner) | `hepqual/policies/*.json`, tolerances, or oracles in the same PR |
+| **1 — Wrapper / CLI (Python only)** | CLI flags, plotting, diagnostics, composing existing systematics | Python wrapper / CLI + unit tests | `verus/src/`, `_verified_kernels.py` |
+| **2 — Physics Formula (Verus IR)** | New NP term, morphing hinge, analytic PDF, constraint, AD edge-case guard | Verus IR builder (`verus/src/`) → regenerate via `build_cmd` in `hepqual.toml` | Hand-editing `_verified_kernels.py` directly |
+| **3 — Systems & Performance** | Allocator, sharding, cache decoder, sparse layout, GPU residency, thread scaling | Verus plans (`verus/src/`) and/or execution/sharding layer | `hepqual/policies/*.json`, `hepqual.toml` ratchets, tolerances, or oracles in the same PR |
 
 ---
 
 ## 2. Hard Non-Negotiable Rules
 
-1. **Never weaken acceptance criteria:** Do not loosen `rtol`/`atol`, raise ceilings in `hepqual/policies/*.json`, add `pytest.mark.skip`/`xfail`, delete tests, or insert `assume`/`admit`/`external_body` in verified Rust. CI (`hepqual review`) hard-blocks all of these.
-2. **Never hand-edit generated files:** `_verified_kernels.py`, `_verified_dispatch.py`, and `docs/verification/**` are generated. Always edit the source builder and re-run the generator (`verus/build.sh` and `verus_audit.py docs`).
+1. **Never weaken acceptance criteria:** Do not loosen `rtol`/`atol`, raise ceilings in `hepqual/policies/*.json` or ratchets in `hepqual.toml`, add `pytest.mark.skip`/`xfail`, delete tests, or insert `assume`/`admit`/`external_body` in verified Rust. CI (`hepqual review` running from trusted `BASE_SHA`) hard-blocks all of these.
+2. **Never hand-edit generated files:** `_verified_kernels.py`, `_verified_dispatch.py`, and `docs/verification/**` are generated. Always edit the source builder and regenerate via `build_cmd` / `python -m hepqual docs --write`.
 3. **Never claim a speedup without a One-Factor dedicated-hardware receipt:** Structural CI (`bench --mode structural`) proves *less work*, not wall-clock time. Wall-clock speedup claims require `HEPQUAL_DEDICATED=1 python -m hepqual bench ... --mode measured` bound to a passing `qualification_sha256`, compared via `hepqual compare` with at most one factor changed.
-4. **Never hide missing hardware or missing artifacts:** Unavailable GPU targets or missing native libraries must fail closed with `MISSING_EVIDENCE`, never `PASS`.
-5. **Keep physics changes auditable:** When adding or changing a formula, verify (a) recovery of the previous model when the new parameter is disabled (if applicable), (b) finite derivatives across boundary/zero inputs, and (c) numerical parity against an independent reference. If you must update a reference alongside an intentional physics change, state the physical justification explicitly in the PR.
+4. **Never hide missing hardware or missing artifacts:** Unavailable GPU targets, crashed delta runs, or missing native libraries must fail closed (`MISSING_EVIDENCE` / `ERROR` / `BLOCKED`), never `PASS`.
+5. **Keep physics changes auditable:** When adding or changing a formula, verify (a) recovery of the previous model when the new parameter is disabled, (b) finite derivatives across boundary/zero inputs, and (c) numerical parity against an independent reference.
 
 ---
 
-## 3. Required Local Gate Loop Before Opening a PR
+## 3. The 4 Everyday `hepqual` Commands
 
-Run from the repository root (prefix with `PYTHONPATH=tools` in standalone framework repositories where `hepqual` lives under `tools/hepqual/`):
+Run from the repository root (if `hepqual` is vendored under `tools/hepqual/` rather than pip-installed, prefix with `PYTHONPATH=tools`):
 
 ```bash
-# 0. Inspect current repo state (proof coverage, native builds, budgets, docs)
+# 1. Inspect repo health or look up any formula / Verus symbol
 python -m hepqual status
+python -m hepqual explain <query>
 
-# 1. If Rust / Verus IR changed: verify proofs & regenerate emitted kernels/binaries
-bash verus/build.sh --check          # (or framework's verus/build.sh)
+# 2. Run the complete PR gate loop (guard + AD fuzzer + run + structural bench + delta + docs --check + 3-row PR card)
+python -m hepqual check --base main --build
 
-# 2. Architectural, translation, and precision guards
-python -m hepqual guard
+# 3. Dedicated-hardware wall-clock benchmarking (Lane 2, One-Factor Rule)
+HEPQUAL_DEDICATED=1 python -m hepqual bench <fw> --mode measured --target v100 --receipt /tmp/prof.json
+python -m hepqual compare /tmp/base_prof.json /tmp/cand_prof.json
 
-# 3. Physics qualification (parity, multi-scale Taylor R1/R2, fault rollback, XLA memory)
-python -m hepqual run <framework> --tier pr --target cpu
-
-# 4. Deterministic structural performance budgets (zero clock flakiness)
-python -m hepqual bench <framework> --tier pr --mode structural
-
-# 5. Base-vs-head numerical shift on aligned seed (101)
-python -m hepqual delta <framework> --base main --head WORKTREE
-
-# 6. Refresh zero-drift verification docs if specs/formulas/files changed
-python tools/verus_audit.py docs <framework_dir> --out <docs_dir> --check
-
-# 7. Preview the exact 3-row GitHub PR Review Card locally
-python -m hepqual review --base main --head WORKTREE
+# 4. Regenerate zero-drift verification docs when specs/formulas/files change
+python -m hepqual docs --write
 ```
 
-*(Need to inspect a formula or symbol first? Run `python tools/verus_audit.py explain <framework_dir> <query>`.)*
+*(Lower-level plumbing subcommands `guard`, `run`, `delta`, `review`, and `verify` remain available for targeted debugging.)*
 
 ---
 

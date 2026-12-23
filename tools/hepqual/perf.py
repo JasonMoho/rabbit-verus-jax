@@ -12,7 +12,7 @@ import numpy as np
 
 from .contracts import CheckResult, FrameworkSpec, MissingArtifactError, PerfContract, PerformanceProfile, Target
 from .hardware import detect_hardware_fingerprint, target_matches_runtime
-from .paths import framework_root, repo_root
+from .paths import framework_config, framework_root, repo_root
 from .receipts import FRAMEWORK_DIRS, _canonical_json, _git_out, combine_verdicts
 
 
@@ -22,7 +22,15 @@ def policies_dir() -> Path:
 
 def load_perf_contract(framework: str, policy_path: Optional[Path] = None) -> PerfContract:
     """Load the owner-protected `PerfContract` policy JSON for `framework`."""
-    p = policy_path or (policies_dir() / f"{framework}.json")
+    p = policy_path
+    if p is None:
+        cfg = framework_config(framework)
+        if cfg is not None:
+            cand = cfg.policy_path(repo_root())
+            if cand is not None and cand.is_file():
+                p = cand
+    if p is None:
+        p = policies_dir() / f"{framework}.json"
     if not p.is_file():
         return PerfContract(
             workload=f"{framework}.default.v1",

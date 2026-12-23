@@ -1,0 +1,17 @@
+# Declarative repository manifest for `hepqual` (qualification, verification, docs, and CI).
+schema = 1
+
+[frameworks.rabbit]
+path = "."
+title = "Rabbit (Profile Likelihood Fits)"
+build_cmd = "bash verus_jax/build.sh --check"
+docs_dir = "docs/verification"
+parity_file = "docs/verification/parity.json"
+policy = "tools/hepqual/policies/rabbit.json"
+jax_init = "rabbit_jax/__init__.py"
+kernels_file = "rabbit_jax/_verified_kernels.py"
+ad_fuzz = true
+native_glob = ""
+
+[frameworks.rabbit.ratchets]
+"rabbit_jax/fitter.py" = 4954

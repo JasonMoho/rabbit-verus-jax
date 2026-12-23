@@ -27,18 +27,18 @@ import sys
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Set, Tuple
 
-from .paths import MONOREPO_SUBDIRS, detect_standalone_framework, repo_root
+from .audit import run_pr_check as _run_verus_pr_check
+from .config import _parse_toml_fallback
+from .paths import MONOREPO_SUBDIRS, detect_standalone_framework, framework_subdirs, repo_root
 from .receipts import verify_receipt
-
-_SUBDIR_TO_FW: Dict[str, str] = {v.rstrip("/"): k for k, v in MONOREPO_SUBDIRS.items()}
 
 _PROTECTED_PATTERNS = (
     "hepqual/",
+    "hepqual.toml",
     "tools/hepqual/",
     "perf/",
     "tools/boundary_guard.py",
     "tools/verus_audit.py",
-    "tools/pr_review.py",
     "tools/ir_ad_fuzzer.py",
     ".github/workflows/",
     ".github/CODEOWNERS",
@@ -128,9 +128,10 @@ def _affected_frameworks(repo: Path, changed_files: Sequence[str]) -> List[str]:
     standalone_fw = detect_standalone_framework(repo)
     if standalone_fw is not None:
         return [standalone_fw] if changed_files else []
+    subdir_to_fw = {v.rstrip("/"): k for k, v in framework_subdirs(repo).items() if v not in ("", ".")}
     found: Set[str] = set()
     for f in changed_files:
-        for prefix, fw in _SUBDIR_TO_FW.items():
+        for prefix, fw in subdir_to_fw.items():
             if f == prefix or f.startswith(prefix + "/"):
                 found.add(fw)
         if (f.startswith("hepqual/adapters/") or f.startswith("tools/hepqual/adapters/")) and f.endswith(".py"):
@@ -243,6 +244,32 @@ def detect_weakened_checks(
             hval = (hp.get("max_regression") or {}).get(k)
             if hval is None or float(hval) > float(bval):
                 findings.append({"severity": "BLOCKED", "kind": "policy_regression_cap_raised", "target": f"{rel}:{k}", "detail": f"Relaxed max_regression '{k}' {bval} -> {hval}"})
+
+    # Manifest ratchet/build_cmd weakening (`hepqual.toml`)
+    if "hepqual.toml" in changed_files:
+        b_toml = _git_show_file(repo, base, "hepqual.toml")
+        h_toml = _git_show_file(repo, head, "hepqual.toml")
+        if b_toml and h_toml:
+            try:
+                bt = _parse_toml_fallback(b_toml).get("frameworks") or {}
+                ht = _parse_toml_fallback(h_toml).get("frameworks") or {}
+                for fw_name, bcfg in bt.items():
+                    if not isinstance(bcfg, dict):
+                        continue
+                    hcfg = ht.get(fw_name)
+                    if not isinstance(hcfg, dict):
+                        findings.append({"severity": "BLOCKED", "kind": "manifest_framework_removed", "target": f"hepqual.toml:{fw_name}", "detail": f"Removed framework '{fw_name}' from hepqual.toml"})
+                        continue
+                    if bcfg.get("build_cmd") and not hcfg.get("build_cmd"):
+                        findings.append({"severity": "BLOCKED", "kind": "manifest_build_removed", "target": f"hepqual.toml:{fw_name}", "detail": f"Removed build_cmd for '{fw_name}'"})
+                    for rpath, blim in (bcfg.get("ratchets") or {}).items():
+                        hlim = (hcfg.get("ratchets") or {}).get(rpath)
+                        if hlim is None:
+                            findings.append({"severity": "BLOCKED", "kind": "manifest_ratchet_removed", "target": f"hepqual.toml:{fw_name}:{rpath}", "detail": f"Removed line-count ratchet on '{rpath}' (was {blim})"})
+                        elif int(hlim) > int(blim):
+                            findings.append({"severity": "BLOCKED", "kind": "manifest_ratchet_raised", "target": f"hepqual.toml:{fw_name}:{rpath}", "detail": f"Raised line-count ratchet on '{rpath}' {blim} -> {hlim}"})
+            except Exception:
+                pass
 
     # Tolerance relaxation, added skips/xfails, or deleted tests
     tol_re = re.compile(r"\b(rtol|atol|grad_rtol|hvp_rtol)\s*=\s*([0-9eE.+_-]+)")
@@ -448,35 +475,32 @@ def build_review_manifest(
 
     ev = load_and_validate_evidence(evidence_dir, expected_head_sha=head_sha)
 
-    va_script = repo / "tools" / "verus_audit.py"
-    if va_script.is_file():
-        for fw in frameworks:
-            if fw in ev["verus_audit"]:
-                continue
-            if standalone_fw is not None:
+    fw_subdirs = framework_subdirs(repo)
+    for fw in frameworks:
+        if fw in ev["verus_audit"]:
+            continue
+        if standalone_fw is not None:
+            subdir = ""
+        else:
+            subdir = fw_subdirs.get(fw, MONOREPO_SUBDIRS.get(fw, ""))
+            if subdir in ("", "."):
                 subdir = ""
             else:
-                subdir = MONOREPO_SUBDIRS.get(fw, "")
-                if not subdir or not (repo / subdir).is_dir():
+                if not (repo / subdir).is_dir():
                     continue
                 if not any(f.startswith(subdir.rstrip("/") + "/") for f in changed_files):
                     continue
-            cmd = [sys.executable, str(va_script), "pr-check", base, head, str(repo), "--json"]
-            if subdir:
-                cmd.extend(["--path", subdir])
-            proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
-            if proc.stdout.strip().startswith("{"):
-                try:
-                    ev["verus_audit"][fw] = json.loads(proc.stdout)
-                except Exception:
-                    pass
+        try:
+            ev["verus_audit"][fw] = _run_verus_pr_check(base, head, repo, subdir=subdir)
+        except Exception as exc:
+            ev["integrity_errors"].append({"file": f"verus_audit:{fw}", "kind": "AUDIT_ERROR", "detail": str(exc)})
 
     primary_type, all_types, skip_comment = classify_pr(changed_files, ev["verus_audit"])
     weakened = detect_weakened_checks(repo, base, head, changed_files, ev["verus_audit"])
 
     findings: List[Dict[str, Any]] = []
     for err in ev["integrity_errors"]:
-        findings.append({"severity": "BLOCKED", **err})
+        findings.append({"severity": "BLOCKED", "target": err.get("target") or err.get("file", ""), **err})
     findings.extend(weakened)
 
     # Check live Verus build outcomes (Hole #6: failed build must BLOCK, never pass silently!)
@@ -537,6 +561,14 @@ def build_review_manifest(
                 bad = [c for c in rec.get("checks", []) if c.get("verdict") == "FAIL"]
                 detail = "; ".join(_humanize_check_failure(bucket, c) for c in bad[:3]) or f"{bucket} failed"
                 findings.append({"severity": "BLOCKED", "kind": f"{bucket}_fail", "target": fw, "detail": detail})
+            elif v == "ERROR":
+                sev = "BLOCKED" if (bucket == "delta" and (fw == "scetlib" or primary_type == "M")) else "NEEDS_EVIDENCE"
+                findings.append({
+                    "severity": sev,
+                    "kind": f"{bucket}_error",
+                    "target": fw,
+                    "detail": str(rec.get("detail", f"{bucket} errored before completing")),
+                })
             elif v in ("MISSING_EVIDENCE", "INCONCLUSIVE"):
                 findings.append({"severity": "NEEDS_EVIDENCE", "kind": f"{bucket}_{v.lower()}", "target": fw, "detail": f"{bucket} returned {v}"})
 
@@ -692,9 +724,11 @@ def render_compact_card(
     # Show weakened-check / integrity blockers directly (never duplicate qualification_fail already shown in Row 1)
     non_qual_blockers = [b for b in blockers if b["kind"] != "qualification_fail"]
     for b in non_qual_blockers[:5]:
-        lines.append(f"- **🔴 {b['kind']}** (`{b['target']}`): {b['detail']}")
+        tgt = b.get("target") or b.get("file", "")
+        lines.append(f"- **🔴 {b['kind']}** (`{tgt}`): {b['detail']}")
     for a in review_alerts[:3]:
-        lines.append(f"- **⚠ {a['kind']}** (`{a['target']}`): {a['detail']}")
+        tgt = a.get("target") or a.get("file", "")
+        lines.append(f"- **⚠ {a['kind']}** (`{tgt}`): {a['detail']}")
     if non_qual_blockers or review_alerts:
         lines.append("")
 

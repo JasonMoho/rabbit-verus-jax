@@ -11,7 +11,9 @@ from typing import Any, Dict, List, Optional, Sequence
 import numpy as np
 
 from .adapters import load_adapters
+from .audit import audit_directory, check_docs_tree, explain_symbol, format_explain_text, load_parity_report, write_docs_tree
 from .bench import run_measured_bench
+from .check import run_unified_check
 from .compare import compare_profiles
 from .contracts import CheckResult, FrameworkSpec, MissingArtifactError, Target
 from .delta import capture_scenario_snapshot, compare_snapshots, run_git_delta
@@ -19,7 +21,7 @@ from .fuzz import run_fault_injection, run_trajectory_fuzz
 from .guards import run_all_guards
 from .hardware import detect_hardware_fingerprint, qualify_full_executables, target_matches_runtime
 from .numerics import check_derivative_identities, multi_scale_taylor_check
-from .paths import repo_root
+from .paths import active_manifest, detect_standalone_framework, framework_config, framework_root, repo_root
 from .perf import run_structural_perf
 from .receipts import _git_out, build_receipt, combine_verdicts, save_receipt, verify_receipt
 from .review import build_review_manifest, render_compact_card
@@ -188,8 +190,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     p_run.add_argument("--sign-key", type=Path, default=None)
     p_run.add_argument("--json", action="store_true")
 
-    p_guard = sub.add_parser("guard", help="Run anti-creep architectural and emit_jax translation guards")
+    p_guard = sub.add_parser("guard", help="Run anti-creep architectural, emit_jax translation, and optional AD-NaN guards")
     p_guard.add_argument("--framework", default="all", help="Framework scope or 'all'")
+    p_guard.add_argument("--ad-fuzz", action="store_true", help="Also probe all emitted JAX kernels & AD-singularity corners")
     p_guard.add_argument("--json", action="store_true")
 
     p_ver = sub.add_parser("verify", help="Verify canonical sha256 digest of a saved receipt")
@@ -243,10 +246,36 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     p_st.add_argument("--framework", default="all", help="Framework name or 'all'")
     p_st.add_argument("--json", action="store_true")
 
+    p_chk = sub.add_parser("check", help="Run the unified PR gate loop (build/guard/run/bench/delta/docs/review) in one command")
+    p_chk.add_argument("framework", nargs="?", default="auto", help="Framework name, 'all', or 'auto' (touched frameworks)")
+    p_chk.add_argument("--base", default="HEAD", help="Base git revision (e.g. main or HEAD~1)")
+    p_chk.add_argument("--head", default="WORKTREE", help="Head git revision or WORKTREE")
+    p_chk.add_argument("--target", default="cpu", help="Named target hardware: cpu, v100, h200, gpu")
+    p_chk.add_argument("--tier", choices=["pr", "nightly", "release"], default="pr")
+    p_chk.add_argument("--seeds", type=int, default=2)
+    p_chk.add_argument("--steps", type=int, default=6)
+    p_chk.add_argument("--out-dir", type=Path, default=None, help="Directory to keep generated receipts")
+    p_chk.add_argument("--build", action="store_true", help="Also run framework Verus build_cmd from hepqual.toml")
+    p_chk.add_argument("--skip-delta", action="store_true", help="Skip base-vs-head numerical delta check")
+    p_chk.add_argument("--skip-docs", action="store_true", help="Skip verification docs drift check")
+    p_chk.add_argument("--no-ad-fuzz", action="store_true", help="Skip 200-kernel AD-NaN corner fuzzer")
+    p_chk.add_argument("--require-evidence", action="store_true", help="Fail closed if any required CI receipt is missing")
+    p_chk.add_argument("--json", action="store_true")
+
+    p_exp = sub.add_parser("explain", help="Terminal lookup for any physics formula, model, or verified Rust symbol")
+    p_exp.add_argument("query", type=str, help="Substring of kernel name, model name, or Rust symbol (e.g. tanh2)")
+    p_exp.add_argument("--framework", default="all", help="Optional framework scope (default: auto/all)")
+    p_exp.add_argument("--json", action="store_true")
+
+    p_docs = sub.add_parser("docs", help="Check or regenerate zero-drift task-first verification docs")
+    p_docs.add_argument("framework", nargs="?", default="all", help="Framework name or 'all'")
+    p_docs.add_argument("--check", action="store_true", help="Verify docs match live source byte-for-byte")
+    p_docs.add_argument("--write", action="store_true", help="Regenerate docs in place from hepqual.toml")
+
     args = ap.parse_args(argv)
 
     if args.cmd == "guard":
-        res = run_all_guards(framework=args.framework)
+        res = run_all_guards(framework=args.framework, include_ad_fuzz=bool(args.ad_fuzz))
         verdict = combine_verdicts(res)
         if args.json:
             print(json.dumps({"verdict": verdict, "checks": [c.to_dict() for c in res]}, indent=2))
@@ -255,6 +284,106 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             for c in res:
                 print(f"  [{c.verdict}] {c.name}: {c.detail}")
         return 0 if verdict == "PASS" else 1
+
+    if args.cmd == "check":
+        target = _resolve_target(args.target)
+        seeds = tuple(101 * (i + 1) for i in range(max(1, int(args.seeds))))
+        res = run_unified_check(
+            framework=args.framework,
+            base=args.base,
+            head=args.head,
+            target=target,
+            tier=args.tier,
+            seeds=seeds,
+            n_steps=int(args.steps),
+            out_dir=args.out_dir,
+            run_build=bool(args.build),
+            skip_delta=bool(args.skip_delta),
+            skip_docs=bool(args.skip_docs),
+            include_ad_fuzz=not bool(args.no_ad_fuzz),
+            require_evidence=bool(args.require_evidence),
+        )
+        if args.json:
+            print(json.dumps(res["manifest"], indent=2))
+        else:
+            print(f"=== hepqual check ({', '.join(res['frameworks'])}) ===")
+            for fw, steps in res["step_verdicts"].items():
+                summary_s = ", ".join(f"{k}={v}" for k, v in steps.items())
+                print(f"  [{fw}] {summary_s}")
+            if res["markdown"]:
+                print()
+                print(res["markdown"])
+        return 1 if res["manifest"]["ci_blocked"] else 0
+
+    if args.cmd == "explain":
+        root = repo_root()
+        standalone = detect_standalone_framework(root)
+        m = active_manifest(root)
+        if args.framework != "all":
+            fws = [args.framework]
+        elif standalone is not None:
+            fws = [standalone]
+        elif m is not None:
+            fws = list(m.frameworks.keys())
+        else:
+            fws = ["scetlib", "rabbit", "narf", "guinea-pig", "egm_tnp", "recoil"]
+        all_matches: List[Dict[str, Any]] = []
+        blocks: List[str] = []
+        for fw in fws:
+            fdir = framework_root(fw, root=root)
+            if fdir is None:
+                continue
+            ms = explain_symbol(fdir, args.query)
+            if ms:
+                for item in ms:
+                    item["framework"] = fw
+                all_matches.extend(ms)
+                blocks.append(format_explain_text(ms, args.query, fdir))
+        if args.json:
+            print(json.dumps({"query": args.query, "matches": all_matches}, indent=2))
+            return 0 if all_matches else 1
+        if not all_matches:
+            print(f"No formula or verified symbol matching '{args.query}'.")
+            return 1
+        print("\n".join(blocks))
+        return 0
+
+    if args.cmd == "docs":
+        root = repo_root()
+        standalone = detect_standalone_framework(root)
+        m = active_manifest(root)
+        if args.framework != "all":
+            fws = [args.framework]
+        elif standalone is not None:
+            fws = [standalone]
+        elif m is not None:
+            fws = list(m.frameworks.keys())
+        else:
+            print("ERROR: `hepqual docs` requires `hepqual.toml` or an explicit framework.", file=sys.stderr)
+            return 2
+        check_mode = bool(args.check) or not bool(args.write)
+        any_fail = False
+        for fw in fws:
+            cfg = framework_config(fw, root=root)
+            fdir = framework_root(fw, root=root)
+            if fdir is None or cfg is None:
+                continue
+            aud = audit_directory(fdir, collect_witnesses=True)
+            parity = load_parity_report(fdir, explicit_path=cfg.parity_path(root))
+            out_dir = cfg.docs_path(root)
+            if check_mode:
+                drifts = check_docs_tree(aud, out_dir, title=cfg.title, parity_report=parity)
+                if drifts:
+                    any_fail = True
+                    print(f"DRIFT [{fw}] in {out_dir} ({len(drifts)} file(s)):", file=sys.stderr)
+                    for d in drifts[:10]:
+                        print(f"  {d}", file=sys.stderr)
+                else:
+                    print(f"PASS [{fw}]: {out_dir.relative_to(root)} matches live source byte-for-byte.")
+            else:
+                written = write_docs_tree(aud, out_dir, title=cfg.title, parity_report=parity)
+                print(f"WROTE [{fw}]: {out_dir.relative_to(root)}/ ({len(written)} files)")
+        return 1 if any_fail else 0
 
     if args.cmd == "verify":
         ok = verify_receipt(args.receipt_path)
@@ -335,15 +464,26 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 out_p.write_text(json.dumps(snap, indent=2, sort_keys=True) + "\n", encoding="utf-8")
                 results[name] = snap
                 continue
-            rep = run_git_delta(
-                adapters[name],
-                target,
-                base_rev=args.base,
-                head_rev=args.head,
-                seed=int(args.seed),
-                n_steps=int(args.steps),
-                size=args.size,
-            )
+            try:
+                rep = run_git_delta(
+                    adapters[name],
+                    target,
+                    base_rev=args.base,
+                    head_rev=args.head,
+                    seed=int(args.seed),
+                    n_steps=int(args.steps),
+                    size=args.size,
+                )
+            except Exception as exc:
+                rep = {
+                    "schema": 1,
+                    "kind": "delta",
+                    "framework": name,
+                    "verdict": "ERROR",
+                    "detail": f"hepqual delta failed: {exc}",
+                    "identical": False,
+                    "max_rel_shift": None,
+                }
             results[name] = rep
             if args.receipt is not None:
                 out_p = args.receipt if len(names) == 1 else args.receipt.with_name(f"{args.receipt.stem}_{name}{args.receipt.suffix}")

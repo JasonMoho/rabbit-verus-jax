@@ -15,10 +15,10 @@
 
 | Boundary | What Can Go Wrong | How It Is Checked | Files |
 | :--- | :--- | :--- | :---: |
-| **Model Dispatch, FP Execution & AD** | Wrong model selected, floating-point rounding/TF32 loss, or NaN gradients | `hepqual run` (FP64 reference parity, Taylor `R1`/`R2`, Hessian symmetry) + `ir_ad_fuzzer.py` | 7 |
+| **Model Dispatch, FP Execution & AD** | Wrong model selected, floating-point rounding/TF32 loss, or NaN gradients | `hepqual check` (`run` FP64 parity, Taylor `R1`/`R2`, Hessian symmetry, and AD-NaN corner fuzzing) | 7 |
 | **Cache, I/O & Serialization** | Binary ABI drift, stale cache reuse, or malformed HDF5/TFLite output | `boundary_guard.py` (C++17 ABI & sentinels) + round-trip / schema tests | 4 |
 | **FFI & Native Library Bridge** | C-ABI signature mismatch, missing shared library, or unhandled error code | Fail-closed `MissingArtifactError` / error-code tests + `boundary_guard.py` | 1 |
-| **CLI, Diagnostics & Wrappers** | Wrong CLI default, mislabeled plot/table output, or broken packaging | Unit tests, CLI regression tests, and PR review | 51 |
+| **CLI, Diagnostics & Wrappers** | Wrong CLI default, mislabeled plot/table output, or broken packaging | Unit tests, CLI regression tests, and PR review | 58 |
 
 ## Generated & Byte-Checked Files (Not Hand-Edited Glue)
 
@@ -78,11 +78,19 @@
 - `rabbit_jax/mcstat.py`
 - `tools/hepqual/__init__.py`
 - `tools/hepqual/__main__.py`
+- `tools/hepqual/ad_fuzz.py`
 - `tools/hepqual/adapters/__init__.py`
 - `tools/hepqual/adapters/rabbit.py`
+- `tools/hepqual/audit/__init__.py`
+- `tools/hepqual/audit/diff.py`
+- `tools/hepqual/audit/docs_gen.py`
+- `tools/hepqual/audit/latex_math.py`
+- `tools/hepqual/audit/rust_parse.py`
 - `tools/hepqual/bench.py`
+- `tools/hepqual/check.py`
 - `tools/hepqual/cli.py`
 - `tools/hepqual/compare.py`
+- `tools/hepqual/config.py`
 - `tools/hepqual/contracts.py`
 - `tools/hepqual/delta.py`
 - `tools/hepqual/fuzz.py`
@@ -95,7 +103,6 @@
 - `tools/hepqual/review.py`
 - `tools/hepqual/status.py`
 - `tools/ir_ad_fuzzer.py`
-- `tools/pr_review.py`
 - `tools/verus_audit.py`
 
 </details>

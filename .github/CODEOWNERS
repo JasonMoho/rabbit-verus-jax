@@ -1,7 +1,9 @@
-# Protected acceptance criteria, policies, agent workflow, and CI gates.
+# Protected acceptance criteria, specifications, and verification gates.
+/hepqual.toml @JasonMoho
 /tools/hepqual/ @JasonMoho
 /tools/verus_audit.py @JasonMoho
-/tools/pr_review.py @JasonMoho
 /.agents/ @JasonMoho
 /.github/workflows/ @JasonMoho
+/.github/CODEOWNERS @JasonMoho
 /verus/src/ @JasonMoho
+/verus_jax/src/ @JasonMoho

@@ -3,37 +3,37 @@
 from __future__ import annotations
 
 import json
-import subprocess
-import sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from .adapters import load_adapters
+from .audit import audit_directory, summarize_audit
 from .guards import check_waivers
-from .paths import MONOREPO_SUBDIRS, detect_standalone_framework, framework_root, repo_root
+from .paths import active_manifest, detect_standalone_framework, framework_config, framework_root, repo_root
 from .perf import load_perf_contract
 
 
-def _verus_audit_summary(repo: Path, fw_dir: Path) -> Optional[Dict[str, Any]]:
-    va = repo / "tools" / "verus_audit.py"
-    if not va.is_file():
+def _verus_audit_summary(fw_dir: Path) -> Optional[Dict[str, Any]]:
+    try:
+        aud = audit_directory(fw_dir, collect_witnesses=False)
+        return summarize_audit(aud)
+    except Exception:
         return None
-    proc = subprocess.run(
-        [sys.executable, str(va), "audit", str(fw_dir), "--json"],
-        capture_output=True,
-        text=True,
-        timeout=30,
-        check=False,
-    )
-    if proc.returncode in (0, 1) and proc.stdout.strip().startswith("{"):
-        try:
-            return json.loads(proc.stdout)
-        except Exception:
-            return None
-    return None
 
 
-def _native_status(fw: str, fw_dir: Path) -> str:
+def _native_status(fw: str, fw_dir: Path, native_glob: Optional[str] = None) -> str:
+    if native_glob == "":
+        return "pure JAX + Verus-emitted kernels"
+    if native_glob:
+        for pat in [p.strip() for p in native_glob.split(",") if p.strip()]:
+            if "/" in pat:
+                if (fw_dir / pat).is_file():
+                    return f"built ({pat})"
+            else:
+                hits = list(fw_dir.rglob(pat))
+                if hits:
+                    return f"built ({hits[0].name})"
+        return "not built (run verus build)"
     if fw == "rabbit":
         return "pure JAX + Verus-emitted kernels"
     if fw == "guinea-pig":
@@ -45,24 +45,34 @@ def _native_status(fw: str, fw_dir: Path) -> str:
 def collect_repo_status(framework: str = "all") -> Dict[str, Any]:
     """Collect a concise, read-only health & assurance summary of the current repository."""
     root = repo_root()
+    manifest = active_manifest(root)
     standalone = detect_standalone_framework(root)
     adapters = load_adapters()
     if standalone is not None:
         names = [standalone] if framework in ("all", standalone) else [framework]
+    elif manifest is not None and framework == "all":
+        names = list(manifest.frameworks.keys())
     else:
         names = list(adapters.keys()) if framework == "all" else [framework]
 
     waiver_chk = check_waivers()
     rows: List[Dict[str, Any]] = []
     for fw in names:
-        fw_dir = framework_root(fw)
+        fw_dir = framework_root(fw, root=root)
         if fw_dir is None:
             continue
-        aud = _verus_audit_summary(root, fw_dir)
+        cfg = framework_config(fw, root=root)
+        aud = _verus_audit_summary(fw_dir)
         pol = load_perf_contract(fw)
         slug = "guinea_pig" if fw == "guinea-pig" else fw
-        docs_dir = (root / "docs" / "verification") if standalone else (root / "docs" / "verification" / slug)
-        parity_file = docs_dir / "parity.json"
+        if cfg is not None:
+            docs_dir = cfg.docs_path(root)
+            parity_file = cfg.parity_path(root) or (docs_dir / "parity.json")
+            native_glob: Optional[str] = cfg.native_glob
+        else:
+            docs_dir = (root / "docs" / "verification") if standalone else (root / "docs" / "verification" / slug)
+            parity_file = docs_dir / "parity.json"
+            native_glob = None
         parity_summary = ""
         if parity_file.is_file():
             try:
@@ -80,7 +90,7 @@ def collect_repo_status(framework: str = "all") -> Dict[str, Any]:
             "verus_pct": float(aud.get("verus_pct", 0.0)) if aud else None,
             "proof_escapes": proof_bypasses,
             "unsafe_in_verus": int(esc_counts.get("unsafe_in_verus", 0)) if aud else 0,
-            "native_artifact": _native_status(fw, fw_dir),
+            "native_artifact": _native_status(fw, fw_dir, native_glob),
             "policy_workload": pol.workload,
             "policy_structural_max": dict(pol.structural_max),
             "docs_guide": str((docs_dir / "README.md").relative_to(root)) if (docs_dir / "README.md").is_file() else "",
@@ -92,14 +102,16 @@ def collect_repo_status(framework: str = "all") -> Dict[str, Any]:
         "schema": 1,
         "repo": str(root.name),
         "mode": f"standalone:{standalone}" if standalone else "monorepo",
+        "manifest": str(manifest.source_file.name) if manifest and manifest.source_file else "",
         "waivers": waiver_chk.to_dict(),
         "frameworks": rows,
     }
 
 
 def render_status_text(status: Dict[str, Any]) -> str:
+    manifest_note = f" · {status['manifest']}" if status.get("manifest") else ""
     lines: List[str] = [
-        f"=== hepqual status ({status['repo']} · {status['mode']}) ===",
+        f"=== hepqual status ({status['repo']} · {status['mode']}{manifest_note}) ===",
         f"Waivers: [{status['waivers']['verdict']}] {status['waivers']['detail']}",
         "",
     ]
@@ -121,7 +133,7 @@ def render_status_text(status: Dict[str, Any]) -> str:
             lines.append(f"  Read first:   {r['docs_guide']}  ·  {r['trust_guide']}")
     lines.extend([
         "",
-        "Inspect a formula:  python tools/verus_audit.py explain <dir> <name>",
-        "Run live checks:    python -m hepqual run <fw> --target cpu  &&  python -m hepqual bench <fw> --mode structural",
+        "Inspect a formula:  python -m hepqual explain <name>",
+        "Run all PR gates:   python -m hepqual check",
     ])
     return "\n".join(lines)

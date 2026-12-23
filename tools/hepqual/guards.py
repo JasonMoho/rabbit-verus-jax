@@ -1,4 +1,4 @@
-"""Automated anti-creep architectural guards and independent `emit_jax` AST translation validator."""
+"""Automated anti-creep architectural guards, `emit_jax` AST translation validator, and optional AD-NaN fuzzer."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from .contracts import CheckResult
-from .paths import framework_root, rabbit_python_root, repo_root
+from .paths import active_manifest, framework_config, framework_root, rabbit_python_root, repo_root
 
 ROOT = repo_root()
 
@@ -85,18 +85,13 @@ def _call_name(node: ast.Call) -> str:
 
 
 def canonical_kernel_graph_digest(fn_node: ast.FunctionDef) -> Tuple[str, List[str]]:
-    """Independently parse a restricted Verus-emitted JAX kernel into a canonical op-graph digest.
-
-    Rejects disallowed Python constructs (loops, side-effecting calls, global mutations,
-    dynamic exec/eval, non-pure attribute writes) so the emitted file is verified to stay
-    within the restricted pure-SSA translation subset.
-    """
+    """Independently parse a restricted Verus-emitted JAX kernel into a canonical op-graph digest."""
     violations: List[str] = []
     tokens: List[str] = [f"fn:{fn_node.name}({','.join(a.arg for a in fn_node.args.args)})"]
 
     for stmt in fn_node.body:
         if isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Constant) and isinstance(stmt.value.value, str):
-            continue  # docstring
+            continue
         if isinstance(stmt, (ast.Assign, ast.AnnAssign, ast.Return)):
             for sub in ast.walk(stmt):
                 if isinstance(sub, (ast.Assign, ast.AnnAssign, ast.Return)):
@@ -121,9 +116,7 @@ def canonical_kernel_graph_digest(fn_node: ast.FunctionDef) -> Tuple[str, List[s
     return digest, violations
 
 
-def check_emit_jax_translation(
-    kernel_files: Sequence[Path],
-) -> CheckResult:
+def check_emit_jax_translation(kernel_files: Sequence[Path]) -> CheckResult:
     """Validate emitted JAX kernel files against the restricted pure-SSA grammar + op-swap self-test."""
     total_fns = 0
     violations: List[str] = []
@@ -177,25 +170,71 @@ def check_emit_jax_translation(
     )
 
 
+def check_ir_ad_fuzzer(kernel_files: Sequence[Path]) -> CheckResult:
+    """Probe forward values and 1st-order JAX autodiff gradients across all emitted kernels and singularity corners."""
+    if not kernel_files:
+        return CheckResult("ir_ad_fuzzer", "PASS", "No emitted JAX kernels in scope")
+    from .ad_fuzz import fuzz_kernels_file
+
+    total_k = 0
+    total_corners = 0
+    failures: List[Dict[str, str]] = []
+    for kpy in kernel_files:
+        rep = fuzz_kernels_file(kpy)
+        total_k += int(rep["total_kernels"])
+        total_corners += int(rep["corner_checks"])
+        failures.extend(rep["failures"])
+    if failures:
+        first = failures[0]
+        return CheckResult(
+            "ir_ad_fuzzer",
+            "FAIL",
+            f"{len(failures)} AD/value failure(s); first: {first['kernel']} [{first['scenario']}] ({first['stage']}): {first['error']}",
+            {"total_kernels": total_k, "corner_checks": total_corners, "failures": failures[:10]},
+        )
+    return CheckResult(
+        "ir_ad_fuzzer",
+        "PASS",
+        f"All {total_k} emitted kernels and {total_corners} AD-singularity corners finite",
+        {"total_kernels": total_k, "corner_checks": total_corners},
+    )
+
+
+def _target_frameworks(framework: str) -> Tuple[str, ...]:
+    root = repo_root()
+    m = active_manifest(root)
+    if framework != "all":
+        return (framework,)
+    if m is not None:
+        return tuple(m.frameworks.keys())
+    return ("scetlib", "rabbit", "narf", "guinea-pig", "egm_tnp", "recoil")
+
+
 def check_jax_precision_guards(framework: str = "all") -> CheckResult:
     """Verify every JAX framework sets `jax_enable_x64=True` and `jax_default_matmul_precision='highest'`."""
+    root = repo_root()
     jax_pkgs: List[Tuple[str, Path]] = []
-    targets = ("scetlib", "rabbit", "egm_tnp", "recoil") if framework == "all" else (framework,)
-    for fw in targets:
+    for fw in _target_frameworks(framework):
+        cfg = framework_config(fw, root=root)
+        if cfg is not None:
+            init_p = cfg.jax_init_path(root)
+            if init_p is not None:
+                jax_pkgs.append((fw, init_p))
+            continue
         if fw == "scetlib":
-            r = framework_root("scetlib")
+            r = framework_root("scetlib", root=root)
             if r is not None:
                 jax_pkgs.append(("scetlib", r / "scetlib_jax" / "__init__.py"))
         elif fw == "rabbit":
-            r = rabbit_python_root()
+            r = rabbit_python_root(root=root)
             if r is not None:
                 jax_pkgs.append(("rabbit", r / "rabbit_jax" / "__init__.py"))
         elif fw == "egm_tnp":
-            r = framework_root("egm_tnp")
+            r = framework_root("egm_tnp", root=root)
             if r is not None:
                 jax_pkgs.append(("egm_tnp", r / "tnp_jax" / "__init__.py"))
         elif fw == "recoil":
-            r = framework_root("recoil")
+            r = framework_root("recoil", root=root)
             if r is not None:
                 jax_pkgs.append(("recoil", r / "recoil_cal" / "__init__.py"))
 
@@ -228,83 +267,81 @@ def check_jax_precision_guards(framework: str = "all") -> CheckResult:
 def check_complexity_and_one_writer_guards(
     *,
     framework: str = "all",
-    sharding_max_lines: int = 2250,
-    cache_reader_max_lines: int = 3900,
+    sharding_max_lines: Optional[int] = None,
+    cache_reader_max_lines: Optional[int] = None,
     max_update_mode_branches: int = 2,
 ) -> CheckResult:
-    """AST & line-count ratchet guarding against orchestration creep and duplicate state writers across all 6 frameworks."""
+    """AST & line-count ratchet guarding against orchestration creep and duplicate state writers."""
+    root = repo_root()
     violations: List[str] = []
     metrics: Dict[str, Any] = {}
-    targets = (
-        ("scetlib", "rabbit", "narf", "guinea-pig", "egm_tnp", "recoil")
-        if framework == "all"
-        else (framework,)
-    )
+    targets = _target_frameworks(framework)
 
+    # 1. SCETlib structural one-writer AST invariants
     if "scetlib" in targets:
-        sr = framework_root("scetlib")
+        sr = framework_root("scetlib", root=root)
         if sr is not None:
             sh_path = sr / "scetlib_jax" / "_sharding.py"
             cr_path = sr / "scetlib_jax" / "cache_reader.py"
-            sh_src = sh_path.read_text(encoding="utf-8")
-            cr_src = cr_path.read_text(encoding="utf-8")
-            sh_lines = sh_src.count("\n") + 1
-            cr_lines = cr_src.count("\n") + 1
-            if sh_lines > sharding_max_lines:
-                violations.append(f"_sharding.py grew to {sh_lines} lines (ratchet limit: {sharding_max_lines})")
-            if cr_lines > cache_reader_max_lines:
-                violations.append(f"cache_reader.py grew to {cr_lines} lines (ratchet limit: {cache_reader_max_lines})")
+            if sh_path.is_file() and cr_path.is_file():
+                sh_src = sh_path.read_text(encoding="utf-8")
+                cr_src = cr_path.read_text(encoding="utf-8")
+                sh_tree = ast.parse(sh_src, filename=str(sh_path))
+                update_mode_checks = 0
+                for node in sh_tree.body:
+                    if isinstance(node, ast.FunctionDef) and node.name == "update_sharded_muf_cells":
+                        for sub in ast.walk(node):
+                            if isinstance(sub, ast.Compare) and isinstance(sub.left, ast.Attribute):
+                                if isinstance(sub.left.value, ast.Name) and sub.left.value.id == "plan" and sub.left.attr == "mode":
+                                    update_mode_checks += 1
+                if update_mode_checks > max_update_mode_branches:
+                    violations.append(
+                        f"update_sharded_muf_cells has {update_mode_checks} plan.mode branches (limit: {max_update_mode_branches})"
+                    )
+                cr_tree = ast.parse(cr_src, filename=str(cr_path))
+                for node in ast.walk(cr_tree):
+                    if isinstance(node, ast.ExceptHandler):
+                        for st in ast.walk(node):
+                            if isinstance(st, ast.Assign):
+                                for tgt in st.targets:
+                                    if isinstance(tgt, ast.Name) and tgt.id == "need_muf_poly":
+                                        violations.append(
+                                            f"cache_reader.py:{st.lineno} silently mutates need_muf_poly inside an except handler!"
+                                        )
+                metrics["scetlib_update_mode_branches"] = update_mode_checks
 
-            sh_tree = ast.parse(sh_src, filename=str(sh_path))
-            update_mode_checks = 0
-            for node in sh_tree.body:
-                if isinstance(node, ast.FunctionDef) and node.name == "update_sharded_muf_cells":
-                    for sub in ast.walk(node):
-                        if isinstance(sub, ast.Compare) and isinstance(sub.left, ast.Attribute):
-                            if isinstance(sub.left.value, ast.Name) and sub.left.value.id == "plan" and sub.left.attr == "mode":
-                                update_mode_checks += 1
-            if update_mode_checks > max_update_mode_branches:
-                violations.append(
-                    f"update_sharded_muf_cells has {update_mode_checks} plan.mode branches (limit: {max_update_mode_branches})"
-                )
+    # 2. Declarative line-count ratchets from `hepqual.toml` (falling back to built-in defaults)
+    ratchet_checks: List[Tuple[str, Optional[Path], int]] = []
+    for fw in targets:
+        cfg = framework_config(fw, root=root)
+        fw_dir = framework_root(fw, root=root)
+        if cfg is not None and cfg.ratchets and fw_dir is not None:
+            for rel_f, limit in cfg.ratchets.items():
+                eff_limit = limit
+                if fw == "scetlib" and rel_f.endswith("_sharding.py") and sharding_max_lines is not None:
+                    eff_limit = sharding_max_lines
+                elif fw == "scetlib" and rel_f.endswith("cache_reader.py") and cache_reader_max_lines is not None:
+                    eff_limit = cache_reader_max_lines
+                lbl = f"{fw}_{Path(rel_f).stem}".replace("-", "_")
+                ratchet_checks.append((lbl, fw_dir / rel_f, eff_limit))
+            continue
+        # Fallback defaults when `hepqual.toml` is absent
+        if fw == "scetlib" and fw_dir is not None:
+            ratchet_checks.append(("scetlib_sharding", fw_dir / "scetlib_jax" / "_sharding.py", sharding_max_lines or 2250))
+            ratchet_checks.append(("scetlib_cache_reader", fw_dir / "scetlib_jax" / "cache_reader.py", cache_reader_max_lines or 3900))
+        elif fw == "rabbit":
+            r = rabbit_python_root(root=root)
+            ratchet_checks.append(("rabbit_fitter", (r / "rabbit_jax" / "fitter.py") if r else None, 1450))
+        elif fw == "narf" and fw_dir is not None:
+            ratchet_checks.append(("narf_histutils", fw_dir / "narf_verus" / "histutils.py", 2300))
+        elif fw == "egm_tnp" and fw_dir is not None:
+            ratchet_checks.append(("egm_tnp_fitter", fw_dir / "tnp_jax" / "fitter.py", 2600))
+        elif fw == "recoil" and fw_dir is not None:
+            ratchet_checks.append(("recoil_fitter", fw_dir / "recoil_cal" / "fitter.py", 1100))
+        elif fw == "guinea-pig" and fw_dir is not None:
+            ratchet_checks.append(("guinea_simulation", fw_dir / "src" / "simulation.rs", 1500))
 
-            cr_tree = ast.parse(cr_src, filename=str(cr_path))
-            for node in ast.walk(cr_tree):
-                if isinstance(node, ast.ExceptHandler):
-                    for st in ast.walk(node):
-                        if isinstance(st, ast.Assign):
-                            for tgt in st.targets:
-                                if isinstance(tgt, ast.Name) and tgt.id == "need_muf_poly":
-                                    violations.append(
-                                        f"cache_reader.py:{st.lineno} silently mutates need_muf_poly inside an except handler!"
-                                    )
-            metrics.update(
-                {
-                    "scetlib_sharding_lines": sh_lines,
-                    "scetlib_cache_reader_lines": cr_lines,
-                    "scetlib_update_mode_branches": update_mode_checks,
-                }
-            )
-
-    # Cross-framework orchestration line ratchets (prevent monolithic creep in all other 5 libraries)
-    extra_ratchets: List[Tuple[str, Optional[Path], int]] = []
-    if "rabbit" in targets:
-        r = rabbit_python_root()
-        extra_ratchets.append(("rabbit_fitter", (r / "rabbit_jax" / "fitter.py") if r else None, 4954))
-    if "narf" in targets:
-        r = framework_root("narf")
-        extra_ratchets.append(("narf_histutils", (r / "narf_verus" / "histutils.py") if r else None, 2300))
-    if "egm_tnp" in targets:
-        r = framework_root("egm_tnp")
-        extra_ratchets.append(("egm_tnp_fitter", (r / "tnp_jax" / "fitter.py") if r else None, 2600))
-    if "recoil" in targets:
-        r = framework_root("recoil")
-        extra_ratchets.append(("recoil_fitter", (r / "recoil_cal" / "fitter.py") if r else None, 1100))
-    if "guinea-pig" in targets:
-        r = framework_root("guinea-pig")
-        extra_ratchets.append(("guinea_simulation", (r / "src" / "simulation.rs") if r else None, 1500))
-
-    for label, path, limit in extra_ratchets:
+    for label, path, limit in ratchet_checks:
         if path is not None and path.is_file():
             n_lines = path.read_text(encoding="utf-8").count("\n") + 1
             metrics[f"{label}_lines"] = n_lines
@@ -334,20 +371,34 @@ def check_waivers(waiver_path: Optional[Path] = None) -> CheckResult:
     return CheckResult("waiver_expiry", "PASS", f"{len(data.get('waivers', []))} active waiver(s), 0 expired")
 
 
-def run_all_guards(framework: str = "all") -> List[CheckResult]:
+def _discover_kernel_files(framework: str) -> List[Path]:
+    root = repo_root()
     kfiles: List[Path] = []
-    if framework in ("all", "scetlib"):
-        sr = framework_root("scetlib")
-        if sr is not None and (sr / "scetlib_jax" / "_verified_kernels.py").is_file():
-            kfiles.append(sr / "scetlib_jax" / "_verified_kernels.py")
-    if framework in ("all", "rabbit"):
-        rr = rabbit_python_root()
-        if rr is not None and (rr / "rabbit_jax" / "_verified_kernels.py").is_file():
-            kfiles.append(rr / "rabbit_jax" / "_verified_kernels.py")
+    for fw in _target_frameworks(framework):
+        cfg = framework_config(fw, root=root)
+        if cfg is not None:
+            kp = cfg.kernels_path(root)
+            if kp is not None and kp.is_file():
+                kfiles.append(kp)
+            continue
+        if fw == "scetlib":
+            sr = framework_root("scetlib", root=root)
+            if sr is not None and (sr / "scetlib_jax" / "_verified_kernels.py").is_file():
+                kfiles.append(sr / "scetlib_jax" / "_verified_kernels.py")
+        elif fw == "rabbit":
+            rr = rabbit_python_root(root=root)
+            if rr is not None and (rr / "rabbit_jax" / "_verified_kernels.py").is_file():
+                kfiles.append(rr / "rabbit_jax" / "_verified_kernels.py")
+    return kfiles
 
+
+def run_all_guards(framework: str = "all", *, include_ad_fuzz: bool = False) -> List[CheckResult]:
+    kfiles = _discover_kernel_files(framework)
     results: List[CheckResult] = []
     if kfiles:
         results.append(check_emit_jax_translation(kfiles))
+        if include_ad_fuzz:
+            results.append(check_ir_ad_fuzzer(kfiles))
     results.append(check_jax_precision_guards(framework=framework))
     results.append(check_complexity_and_one_writer_guards(framework=framework))
     results.append(check_waivers())

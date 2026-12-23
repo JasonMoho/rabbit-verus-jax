@@ -1,4 +1,4 @@
-name: Qualification Harness (hepqual)
+name: Verus Audit & hepqual CI
 
 on:
   pull_request:
@@ -11,8 +11,8 @@ permissions:
   pull-requests: write
 
 jobs:
-  hepqual:
-    name: Qualify rabbit (Verus + hepqual)
+  verify-and-qualify:
+    name: Verify Verus & Qualify (rabbit)
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -24,9 +24,6 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-
-      - name: Install numeric dependencies
-        run: python -m pip install --quiet numpy scipy h5py jax pytest
 
       - name: Install Rust 1.100.1 & Verus (pinned release)
         env:
@@ -44,12 +41,15 @@ jobs:
           echo "$(dirname "$VERUS_BIN")" >> "$GITHUB_PATH"
           echo "$HOME/.rustup/toolchains/1.100.1-x86_64-unknown-linux-gnu/bin" >> "$GITHUB_PATH"
 
+      - name: Install Python dependencies
+        run: python -m pip install --quiet pytest numpy scipy h5py jax
+
       - name: Verify Verus proofs & build native core
         run: |
           mkdir -p /tmp/hepqual_evidence
           HEAD_SHA="$(git rev-parse HEAD)"
           set +e
-          bash verus_jax/build.sh rabbit_jax/_verified_kernels.py --check
+          bash verus_jax/build.sh --check
           RC=$?
           set -e
           python - "$RC" "rabbit" "$HEAD_SHA" <<'PY'
@@ -57,26 +57,50 @@ jobs:
           from pathlib import Path
           rc, fw, sha = int(sys.argv[1]), sys.argv[2], sys.argv[3]
           Path(f"/tmp/hepqual_evidence/verus_status_{fw}.json").write_text(json.dumps({
-              "schema": 1, "kind": "verus_build", "framework": fw, "git_revision": sha,
+              "schema": 1,
+              "kind": "verus_build",
+              "framework": fw,
+              "git_revision": sha,
               "verdict": "PASS" if rc == 0 else "FAIL",
-              "detail": "Verus proofs & build succeeded" if rc == 0 else f"Verus build failed (rc={rc})",
+              "detail": "Verus proofs & native build succeeded" if rc == 0 else f"Verus build failed with exit code {rc}",
           }, indent=2) + "\n", encoding="utf-8")
           PY
           exit "$RC"
 
-      - name: Run hepqual guard, qualification, structural perf, and PR delta
+      - name: Run hepqual docs check, guards, qualification, structural perf, and delta
+        env:
+          PYTHONPATH: tools
         run: |
           mkdir -p /tmp/hepqual_evidence
-          PYTHONPATH=tools python -m hepqual guard --framework rabbit --json > /tmp/hepqual_evidence/guard_rabbit.json
-          PYTHONPATH=tools python -m hepqual run rabbit --tier pr --target cpu --seeds 2 --steps 6 --receipt /tmp/hepqual_evidence/qual_rabbit.json
-          PYTHONPATH=tools python -m hepqual verify /tmp/hepqual_evidence/qual_rabbit.json
-          PYTHONPATH=tools python -m hepqual bench rabbit --tier pr --mode structural --receipt /tmp/hepqual_evidence/perf_rabbit.json
-          PYTHONPATH=tools python -m hepqual verify /tmp/hepqual_evidence/perf_rabbit.json
+          python -m hepqual docs rabbit --check
+          python -m hepqual guard --framework rabbit --ad-fuzz --json > /tmp/hepqual_evidence/guard_rabbit.json
+          python -m hepqual run rabbit --tier pr --target cpu --seeds 2 --steps 6 --receipt /tmp/hepqual_evidence/qual_rabbit.json
+          python -m hepqual verify /tmp/hepqual_evidence/qual_rabbit.json
+          python -m hepqual bench rabbit --tier pr --mode structural --receipt /tmp/hepqual_evidence/perf_rabbit.json
+          python -m hepqual verify /tmp/hepqual_evidence/perf_rabbit.json
           if [ "${{ github.event_name }}" = "pull_request" ]; then
-            PYTHONPATH=tools python -m hepqual delta rabbit \
+            set +e
+            python -m hepqual delta rabbit \
               --base "${{ github.event.pull_request.base.sha }}" \
               --head HEAD \
-              --receipt /tmp/hepqual_evidence/delta_rabbit.json || true
+              --receipt /tmp/hepqual_evidence/delta_rabbit.json
+            DRC=$?
+            set -e
+            if [ ! -f "/tmp/hepqual_evidence/delta_rabbit.json" ]; then
+              python - "rabbit" "$DRC" "$(git rev-parse HEAD)" <<'PY'
+          import json, sys
+          from pathlib import Path
+          fw, rc, sha = sys.argv[1], int(sys.argv[2]), sys.argv[3]
+          Path(f"/tmp/hepqual_evidence/delta_{fw}.json").write_text(json.dumps({
+              "schema": 1,
+              "kind": "delta",
+              "framework": fw,
+              "git_revision": sha,
+              "verdict": "ERROR",
+              "detail": f"hepqual delta exited {rc} without writing receipt",
+          }, indent=2) + "\n", encoding="utf-8")
+          PY
+            fi
           fi
 
       - name: Upload evidence receipts
@@ -88,8 +112,8 @@ jobs:
           if-no-files-found: ignore
 
   pr-review-card:
-    name: Post Unified 3-Row PR Review Card
-    needs: [hepqual]
+    name: Post Unified PR Review Card
+    needs: [verify-and-qualify]
     if: always() && github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     steps:
@@ -110,7 +134,7 @@ jobs:
           pattern: evidence-*
           merge-multiple: true
 
-      - name: Aggregate evidence from trusted BASE_SHA & render PR Review Card
+      - name: Aggregate evidence & render PR Review Card (from trusted BASE_SHA)
         id: prcheck
         run: |
           BASE_SHA="${{ github.event.pull_request.base.sha }}"
@@ -166,5 +190,5 @@ jobs:
       - name: Fail check if PR review gate blocked
         if: steps.prcheck.outputs.blocked == '1'
         run: |
-          echo "PR blocked: proof escape, weakened check, or failed/missing qualification evidence."
+          echo "PR blocked: proof escape, weakened check, or failed qualification/structural gate."
           exit 1
