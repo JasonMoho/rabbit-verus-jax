@@ -1,0 +1,34 @@
+[← Back to Verification Summary](../README.md)
+
+# Parameter Impacts — `Rabbit (Profile Likelihood Fits)`
+
+> **2 Verus-emitted formulas** (`_verified_kernels.py`). Verus proves structural IR well-formedness and byte-checked code generation; physics correctness and gradients are verified numerically by `hepqual`.
+> **Recorded parity note:** Global & nuisance impacts match TF2 on CMS W-mass fits (topic-level snapshot, commit `6da9753`)
+
+**Symbols:** $w_{c,s}$: Subset constraint weights · $w_c$: Constraint weight (inverse prior variance)
+
+## `global_impacts_x0`
+
+$$
+\begin{aligned}
+t_{1} &= \max\!\left(w_{c,s}, 0\right) \\
+f(\mathrm{cov}_{\mathrm{t\_systs}}, w_{c,s}) &= \mathrm{cov}_{\mathrm{t\_systs}} \cdot \sqrt{t_{1}}
+\end{aligned}
+$$
+
+- **Edge-case / AD guards:** when $t_{1} \le 0$, guarded term returns $0$ (AD-safe)
+- **Structurally proved (Verus):** AD-safe (finite value and reverse-mode gradient on all inputs); well-scoped IR and valid op arity; mat2d array output; 2 inputs
+- **Navigate:** [`verus/src/kernels.rs::build_global_impacts_x0`](../../../verus/src/kernels.rs) · tests: `tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts`, `tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback`
+
+## `global_impacts_data_stat_rem`
+
+$$
+\begin{aligned}
+t_{1} &= \max\!\left(\sigma_{\mathrm{tot}}^2 - \sum \left(\mathrm{cov}_{\mathrm{t}}^2 \cdot w_c\right) - \sigma_{\mathrm{BB}}^2, 0\right) \\
+f(\sigma_{\mathrm{tot}}^2, \mathrm{cov}_{\mathrm{t}}, w_c, \sigma_{\mathrm{BB}}^2) &= \sqrt{t_{1}}
+\end{aligned}
+$$
+
+- **Edge-case / AD guards:** when $t_{1} \le 0$, guarded term returns $0$ (AD-safe)
+- **Structurally proved (Verus):** AD-safe (finite value and reverse-mode gradient on all inputs); well-scoped IR and valid op arity; vec1d array output; 4 inputs
+- **Navigate:** [`verus/src/kernels.rs::build_global_impacts_data_stat_rem`](../../../verus/src/kernels.rs) · tests: `tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts`, `tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback`

@@ -14,12 +14,14 @@ from .adapters import load_adapters
 from .bench import run_measured_bench
 from .compare import compare_profiles
 from .contracts import CheckResult, FrameworkSpec, MissingArtifactError, Target
+from .delta import capture_scenario_snapshot, compare_snapshots, run_git_delta
 from .fuzz import run_fault_injection, run_trajectory_fuzz
 from .guards import run_all_guards
 from .hardware import detect_hardware_fingerprint, qualify_full_executables, target_matches_runtime
 from .numerics import check_derivative_identities, multi_scale_taylor_check
+from .paths import repo_root
 from .perf import run_structural_perf
-from .receipts import build_receipt, combine_verdicts, save_receipt, verify_receipt
+from .receipts import _git_out, build_receipt, combine_verdicts, save_receipt, verify_receipt
 
 
 def _resolve_target(name: str) -> Target:
@@ -210,6 +212,20 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     p_cmp.add_argument("--policy", type=Path, default=None)
     p_cmp.add_argument("--json", action="store_true")
 
+    p_del = sub.add_parser("delta", help="Compute pinned base-vs-head numerical shift for physicist PR review")
+    p_del.add_argument("framework", help="Framework name or 'all'")
+    p_del.add_argument("--base", default="HEAD~1", help="Base git revision")
+    p_del.add_argument("--head", default="WORKTREE", help="Head git revision or WORKTREE")
+    p_del.add_argument("--target", default="cpu")
+    p_del.add_argument("--seed", type=int, default=2026)
+    p_del.add_argument("--steps", type=int, default=3)
+    p_del.add_argument("--size", choices=["small", "large"], default="small")
+    p_del.add_argument("--snapshot-out", type=Path, default=None, help="Write only a scenario snapshot JSON")
+    p_del.add_argument("--base-snap", type=Path, default=None, help="Compare two precomputed snapshot JSONs")
+    p_del.add_argument("--head-snap", type=Path, default=None, help="Compare two precomputed snapshot JSONs")
+    p_del.add_argument("--receipt", type=Path, default=None, help="Output path for delta receipt JSON")
+    p_del.add_argument("--json", action="store_true")
+
     args = ap.parse_args(argv)
 
     if args.cmd == "guard":
@@ -247,11 +263,64 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 )
         return 0 if report["verdict"] == "PASS" else 1
 
+    if args.cmd == "delta":
+        adapters = load_adapters()
+        target = _resolve_target(args.target)
+        if args.base_snap is not None and args.head_snap is not None:
+            bs = json.loads(args.base_snap.read_text(encoding="utf-8"))
+            hs = json.loads(args.head_snap.read_text(encoding="utf-8"))
+            rep = compare_snapshots(bs, hs, framework=None if args.framework == "all" else args.framework)
+            if args.receipt is not None:
+                args.receipt.parent.mkdir(parents=True, exist_ok=True)
+                args.receipt.write_text(json.dumps(rep, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+            print(json.dumps(rep, indent=2) if args.json else f"=== hepqual delta [{rep['framework']}]: {rep['verdict']} (max_rel={rep['max_rel_shift']:.2e}) ===")
+            return 0 if rep["verdict"] == "PASS" else 1
+
+        names = list(adapters.keys()) if args.framework == "all" else [args.framework]
+        all_ok = True
+        results: Dict[str, Any] = {}
+        for name in names:
+            if name not in adapters:
+                print(f"ERROR: unknown framework '{name}' (available: {sorted(adapters)})", file=sys.stderr)
+                return 2
+            if args.snapshot_out is not None:
+                snap = capture_scenario_snapshot(adapters[name], target, seed=int(args.seed), n_steps=int(args.steps), size=args.size)
+                out_p = args.snapshot_out if len(names) == 1 else args.snapshot_out.with_name(f"{args.snapshot_out.stem}_{name}{args.snapshot_out.suffix}")
+                out_p.parent.mkdir(parents=True, exist_ok=True)
+                out_p.write_text(json.dumps(snap, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+                results[name] = snap
+                continue
+            rep = run_git_delta(
+                adapters[name],
+                target,
+                base_rev=args.base,
+                head_rev=args.head,
+                seed=int(args.seed),
+                n_steps=int(args.steps),
+                size=args.size,
+            )
+            results[name] = rep
+            if args.receipt is not None:
+                out_p = args.receipt if len(names) == 1 else args.receipt.with_name(f"{args.receipt.stem}_{name}{args.receipt.suffix}")
+                out_p.parent.mkdir(parents=True, exist_ok=True)
+                out_p.write_text(json.dumps(rep, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+            if rep["verdict"] != "PASS":
+                all_ok = False
+        if args.json:
+            print(json.dumps(results, indent=2))
+        elif args.snapshot_out is None:
+            for name, rdict in results.items():
+                print(f"=== hepqual delta [{name}]: {rdict['verdict']} (identical={rdict.get('identical')}, max_rel={rdict.get('max_rel_shift')}) ===")
+                for c in rdict.get("checks", []):
+                    print(f"  [{c['verdict']}] {c['name']}: {c['detail']}")
+        return 0 if all_ok else 1
+
     if args.cmd == "bench":
         adapters = load_adapters()
         target = _resolve_target(args.target)
         names = list(adapters.keys()) if args.framework == "all" else [args.framework]
         thread_list = [int(x.strip()) for x in str(args.threads).split(",") if x.strip()] or [1]
+        cur_rev = _git_out(["rev-parse", "HEAD"], cwd=repo_root())
         all_ok = True
         profiles: Dict[str, Any] = {}
         for name in names:
@@ -264,8 +333,21 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                     print(f"ERROR: invalid qualification receipt {args.qual_receipt}", file=sys.stderr)
                     return 1
                 qdata = json.loads(args.qual_receipt.read_text(encoding="utf-8"))
-                if qdata.get("verdict") == "PASS" and qdata.get("framework") == name:
+                q_rev = str(qdata.get("git_revision", ""))
+                rev_ok = (not cur_rev or cur_rev == "unknown" or not q_rev or q_rev == "unknown" or q_rev == cur_rev)
+                if (
+                    qdata.get("verdict") == "PASS"
+                    and qdata.get("framework") == name
+                    and str(qdata.get("target", "")) == target.name
+                    and rev_ok
+                ):
                     qual_sha = str(qdata.get("receipt_sha256", ""))
+                else:
+                    print(
+                        f"ERROR: qualification receipt {args.qual_receipt} does not match framework={name}, target={target.name}, rev={cur_rev[:8]}",
+                        file=sys.stderr,
+                    )
+                    return 1
             elif args.mode == "measured":
                 # Auto-qualify before Lane 2 measurement so every profile carries a valid qualification_sha256
                 qrec = qualify_framework(adapters[name], target, tier="pr", seeds=(101,), n_steps=4)

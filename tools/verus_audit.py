@@ -2912,6 +2912,202 @@ def render_contracts_markdown(audit: RepoAudit, title: Optional[str] = None) -> 
     return "\n".join(lines)
 
 
+def _build_rust_kernel_meta(
+    audit: RepoAudit,
+    repo_root: Path,
+    base_for_links: Path,
+    ordered_kernel_names: Sequence[str] = (),
+) -> Dict[str, Dict[str, Any]]:
+    """Map emitted kernel names to Verus builder metadata (symbol-only links, registry-aware)."""
+    by_builder: Dict[str, Dict[str, Any]] = {}
+    rust_kernel_meta: Dict[str, Dict[str, Any]] = {}
+    for fa in audit.rs_files:
+        src_rel = os.path.relpath(repo_root / fa.rel_path, base_for_links).replace(os.sep, "/")
+        for fn in fa.fns:
+            short = fn.short_name
+            if short.startswith("build_"):
+                doc_clean = (
+                    re.sub(r"^\d+:\s*`[^`]+`\s*[—–-]*\s*", "", _first_sentence(fn.doc, max_len=180)).strip()
+                    if fn.doc
+                    else ""
+                )
+                entry = {
+                    "doc": doc_clean,
+                    "builder": short,
+                    "rel_path": fa.rel_path,
+                    "src_label": f"{fa.rel_path}::{short}",
+                    "src_link": src_rel,
+                    "guarantees": _translate_kernel_guarantees(fn.ensures_pretty),
+                }
+                by_builder[short] = entry
+                rust_kernel_meta[short[len("build_"):]] = entry
+
+    # Registry-aware mapping for shared builders like `build_np_effective_saturated(2)`
+    if ordered_kernel_names:
+        reg_calls: List[Tuple[str, str]] = []
+        for fa in audit.rs_files:
+            p = repo_root / fa.rel_path
+            if not p.is_file():
+                continue
+            txt = p.read_text(encoding="utf-8", errors="replace")
+            m_reg = re.search(r"pub\s+fn\s+all_verified_kernels\b.*?\{(.*?)\n\}", txt, re.S)
+            if not m_reg:
+                continue
+            body = m_reg.group(1)
+            for m_call in re.finditer(r"ks\.push\(\s*(?:[A-Za-z0-9_]+::)*(build_[A-Za-z0-9_]+)\s*\(([^)]*)\)\s*\)", body):
+                reg_calls.append((m_call.group(1), m_call.group(2).strip()))
+            break
+        if len(reg_calls) == len(ordered_kernel_names):
+            for kname, (bname, bargs) in zip(ordered_kernel_names, reg_calls):
+                if kname not in rust_kernel_meta and bname in by_builder:
+                    base_e = dict(by_builder[bname])
+                    call_sig = f"{bname}({bargs})" if bargs else bname
+                    base_e["builder"] = call_sig
+                    base_e["src_label"] = f"{base_e['rel_path']}::{call_sig}"
+                    rust_kernel_meta[kname] = base_e
+        else:
+            # Fallback: map integer kernel IDs in `emit_jax.rs` -> `pub const K_*: usize = id;` -> `build_*` bodies
+            id_to_kname: Dict[int, str] = {}
+            kid_to_id: Dict[str, int] = {}
+            for fa in audit.rs_files:
+                ftxt = (repo_root / fa.rel_path).read_text(encoding="utf-8", errors="replace")
+                if Path(fa.rel_path).name == "emit_jax.rs":
+                    for m_sp in re.finditer(r"(\d+)\s*=>\s*KernelSpec\s*\{\s*name:\s*\"([a-z0-9_]+)\"", ftxt):
+                        id_to_kname[int(m_sp.group(1))] = m_sp.group(2)
+                for m_c in re.finditer(r"const\s+(K_[A-Z0-9_]+)\s*:\s*usize\s*=\s*(\d+)\s*;", ftxt):
+                    kid_to_id[m_c.group(1)] = int(m_c.group(2))
+            kid_to_kname = {kid: id_to_kname[i] for kid, i in kid_to_id.items() if i in id_to_kname}
+            if kid_to_kname:
+                for fa in audit.rs_files:
+                    ftxt = (repo_root / fa.rel_path).read_text(encoding="utf-8", errors="replace")
+                    flines = ftxt.splitlines()
+                    for fn in fa.fns:
+                        if not fn.short_name.startswith("build_") or fn.short_name not in by_builder:
+                            continue
+                        bbody = "\n".join(flines[max(0, fn.line - 1):min(len(flines), fn.end_line)])
+                        for kid, kname in kid_to_kname.items():
+                            if kname not in rust_kernel_meta and re.search(rf"\b{re.escape(kid)}\b", bbody):
+                                rust_kernel_meta[kname] = dict(by_builder[fn.short_name])
+    return rust_kernel_meta
+
+
+def _classify_trust_boundary(rel_path: str) -> str:
+    """Group an unverified file into a physicist-meaningful risk boundary."""
+    low = rel_path.lower()
+    name = Path(rel_path).name.lower()
+    if any(k in name for k in ("cache", "decode", "io", "hdf5", "h5", "tflite", "flatbuffer", "writer", "grid", "lhapdf", "reader")):
+        return "Cache, I/O & Serialization"
+    if any(k in name for k in ("slot", "shard", "seq_bwd", "cpu_mp", "memory", "plan", "pool")):
+        return "Mutable State, Sharding & Memory"
+    if any(k in name for k in ("native", "fitter", "model", "pdf", "spline", "kernel", "param", "constraint", "morph", "quad", "hist")):
+        return "Model Dispatch, FP Execution & AD"
+    if any(k in low for k in ("verus_bridge", "ffi", "_verus_", "bridge")):
+        return "FFI & Native Library Bridge"
+    return "CLI, Diagnostics & Wrappers"
+
+
+_BOUNDARY_NOTES: Dict[str, Tuple[str, str]] = {
+    "Model Dispatch, FP Execution & AD": (
+        "Wrong model selected, floating-point rounding/TF32 loss, or NaN gradients",
+        "`hepqual run` (FP64 reference parity, Taylor `R1`/`R2`, Hessian symmetry) + `ir_ad_fuzzer.py`",
+    ),
+    "Mutable State, Sharding & Memory": (
+        "Partially updated cache/GPU tables on error, silent copies, or thread work blowup",
+        "`hepqual run` (injected faults + XLA `memory_analysis`) + `hepqual bench --mode structural`",
+    ),
+    "Cache, I/O & Serialization": (
+        "Binary ABI drift, stale cache reuse, or malformed HDF5/TFLite output",
+        "`boundary_guard.py` (C++17 ABI & sentinels) + round-trip / schema tests",
+    ),
+    "FFI & Native Library Bridge": (
+        "C-ABI signature mismatch, missing shared library, or unhandled error code",
+        "Fail-closed `MissingArtifactError` / error-code tests + `boundary_guard.py`",
+    ),
+    "CLI, Diagnostics & Wrappers": (
+        "Wrong CLI default, mislabeled plot/table output, or broken packaging",
+        "Unit tests, CLI regression tests, and PR review",
+    ),
+}
+
+
+def _render_trust_md(audit: RepoAudit, *, name: str, back_link: str = "README.md") -> str:
+    """Render risk-boundary `TRUST.md` replacing flat `UNVERIFIED.md` (separates byte-checked generated files)."""
+    gen_names = {"_verified_kernels.py", "_verified_dispatch.py"}
+    generated_files: List[str] = []
+    by_boundary: Dict[str, List[str]] = {}
+
+    for tier in ("high", "medium"):
+        for rel, _sloc in audit.boundary_files.get(tier, []):
+            if Path(rel).name in gen_names:
+                generated_files.append(rel)
+            else:
+                b = _classify_trust_boundary(rel)
+                by_boundary.setdefault(b, []).append(rel)
+
+    unv_rs = sorted(fa.rel_path for fa in audit.rs_files if fa.sloc_in_verus == 0)
+    for rel in unv_rs:
+        by_boundary.setdefault("FFI & Native Library Bridge", []).append(rel)
+
+    lines: List[str] = [
+        f"[← Back to Verification Summary]({back_link})",
+        "",
+        f"# Trust Boundaries & Assurance Scope: `{name}`",
+        "",
+        "> Auto-generated by `verus-audit docs`. Separates machine-checked Rust proofs, byte-checked generated code, and unverified runtime boundaries.",
+        "",
+        "## Assurance Tiers",
+        "",
+        "1. **Proved (Verus):** Memory/index bounds, 64-bit integer overflow freedom, discrete layout/slot invariants, and well-scoped expression IR.",
+        "2. **Generated & Byte-Checked (CI):** Python/JAX kernel files emitted directly from Verus IR and checked byte-for-byte in CI.",
+        "3. **Qualified Every PR (`hepqual` / Fuzzers):** Floating-point parity vs. stateless FP64 reference, multi-scale Taylor derivatives (`R1`/`R2`), AD-NaN corners, XLA memory/cost ceilings, and deterministic structural work budgets.",
+        "4. **Human-Reviewed / Tested Only:** Physics model conventions vs. papers, CLI wrappers, and plotting/diagnostics.",
+        "",
+        "## Risk Boundaries Outside Formal Proof",
+        "",
+        "| Boundary | What Can Go Wrong | How It Is Checked | Files |",
+        "| :--- | :--- | :--- | :---: |",
+    ]
+    order = [
+        "Model Dispatch, FP Execution & AD",
+        "Mutable State, Sharding & Memory",
+        "Cache, I/O & Serialization",
+        "FFI & Native Library Bridge",
+        "CLI, Diagnostics & Wrappers",
+    ]
+    for b in order:
+        flist = sorted(set(by_boundary.get(b, [])))
+        if not flist:
+            continue
+        risk, check = _BOUNDARY_NOTES[b]
+        lines.append(f"| **{b}** | {risk} | {check} | {len(flist)} |")
+
+    if generated_files:
+        lines.extend([
+            "",
+            "## Generated & Byte-Checked Files (Not Hand-Edited Glue)",
+            "",
+        ])
+        for rel in sorted(set(generated_files)):
+            lines.append(f"- `{rel}` — emitted from Verus IR; byte-for-byte drift checked in CI.")
+
+    lines.extend([
+        "",
+        "<details><summary>Full File Inventory by Risk Boundary</summary>",
+        "",
+    ])
+    for b in order:
+        flist = sorted(set(by_boundary.get(b, [])))
+        if not flist:
+            continue
+        lines.append(f"### {b}")
+        for rel in flist:
+            lines.append(f"- `{rel}`")
+        lines.append("")
+    lines.append("</details>")
+    lines.append("")
+    return "\n".join(lines)
+
+
 def write_docs_tree(
     audit: RepoAudit,
     out_dir: Path,
@@ -2921,7 +3117,7 @@ def write_docs_tree(
     upstream_url: Optional[str] = None,
     link_base_dir: Optional[Path] = None,
 ) -> Dict[str, Path]:
-    """Write concise, physicist-readable verification docs (`README.md`, `EQUATIONS.md`, `UNVERIFIED.md`)."""
+    """Write task-first, conflict-free verification docs (`README.md`, `TRUST.md`, `models/<family>.md`)."""
     s = summarize_audit(audit)
     repo_root = Path(audit.root)
     name = title or repo_root.name
@@ -2929,44 +3125,32 @@ def write_docs_tree(
     upstream_base = _detect_upstream_base(repo_root, explicit=upstream_url)
     topic_parity = parity.get("topics", {})
     commit_tag = parity.get("commit", "")
-    spec_by_short, mod_groups = _partition_modules(audit)
-    prop_rows = _build_domain_property_matrix(audit, s)
 
     out_dir.mkdir(parents=True, exist_ok=True)
-    # Clean up legacy verbose directories/files so generated docs stay compact (2-3 files)
-    for stale_dir in (out_dir / "modules", out_dir / "equations"):
+    # Clean up legacy monolithic/verbose directories and files
+    for stale_dir in (out_dir / "modules", out_dir / "equations", out_dir / "models"):
         if stale_dir.exists():
             shutil.rmtree(stale_dir)
-    for stale_file in ("equations.md", "internals.md", "unverified_glue.md"):
+    for stale_file in ("equations.md", "EQUATIONS.md", "internals.md", "unverified_glue.md", "UNVERIFIED.md"):
         p = out_dir / stale_file
         if p.exists():
             p.unlink()
 
     written: Dict[str, Path] = {}
-
-    # Map Verus kernel builder metadata (docstring, file/line, plain-English guarantees)
-    rust_kernel_meta: Dict[str, Dict[str, Any]] = {}
     base_for_links = (link_base_dir or out_dir).resolve()
-    for fa in audit.rs_files:
-        for fn in fa.fns:
-            short = fn.short_name
-            if short.startswith("build_"):
-                kname = short[len("build_"):]
-                doc_clean = re.sub(r"^\d+:\s*`[^`]+`\s*[—–-]*\s*", "", _first_sentence(fn.doc, max_len=180)).strip() if fn.doc else ""
-                src_rel = os.path.relpath(repo_root / fa.rel_path, base_for_links).replace(os.sep, "/")
-                rust_kernel_meta[kname] = {
-                    "doc": doc_clean,
-                    "src_label": f"{fa.rel_path}:L{fn.line}",
-                    "src_link": f"{src_rel}#L{fn.line}",
-                    "guarantees": _translate_kernel_guarantees(fn.ensures_pretty),
-                }
 
-    # 1. Write single-file EQUATIONS.md with provenance links & separated AD guards (zero CI drift)
+    # 1. Write per-family `models/<slug>.md` pages (zero line-number links, registry-aware builder mapping)
     kpy, _ = _find_verified_kernels_and_check(repo_root)
     eq_count = 0
     topic_meta: List[Tuple[str, str, int]] = []
     if kpy is not None:
         rich_entries = _extract_kernel_equations_with_guards(kpy.read_text(encoding="utf-8"))
+        ordered_names = [fn_name for _, fn_name, _, _, _, _ in rich_entries]
+        models_dir = out_dir / "models"
+        models_dir.mkdir(parents=True, exist_ok=True)
+        models_link_base = base_for_links / "models"
+        rust_kernel_meta = _build_rust_kernel_meta(audit, repo_root, models_link_base, ordered_names)
+
         by_topic_rich: Dict[str, List[Tuple[str, str, str, List[str], List[str]]]] = {}
         for topic, fn_name, doc, latex_block, params, guards in rich_entries:
             by_topic_rich.setdefault(topic, []).append((fn_name, doc, latex_block, params, guards))
@@ -2975,36 +3159,23 @@ def write_docs_tree(
             topic_order.append("Other Verified Formulas")
         grouped_rich = [(t, by_topic_rich[t]) for t in topic_order]
         eq_count = len(rich_entries)
-        eq_lines: List[str] = [
-            "[← Back to Verification Summary](README.md)",
-            "",
-            f"# Verified Physics Equations: `{name}`",
-            "",
-            f"> **{eq_count} formulas** emitted from Verus-verified Rust (`{kpy.name}`) and checked byte-for-byte in CI.",
-        ]
-        if parity.get("summary"):
-            suffix = f" (commit `{commit_tag}`)" if commit_tag else ""
-            eq_lines.append(f"> **Measured parity vs. original:** {parity['summary']}{suffix}")
-        eq_lines.extend([
-            "",
-            "## Topics",
-            "",
-            "| Physics Topic | Formulas | Measured Parity |",
-            "| :--- | :---: | :--- |",
-        ])
-        for topic, items in grouped_rich:
-            anchor = _md_anchor(topic)
-            topic_meta.append((topic, f"EQUATIONS.md#{anchor}", len(items)))
-            p_cell = topic_parity.get(topic, "Covered by test suite")
-            eq_lines.append(f"| [{topic}](#{anchor}) | {len(items)} | {p_cell} |")
-        eq_lines.append("")
 
         for topic, items in grouped_rich:
-            eq_lines.extend([f"## {topic}", ""])
+            slug = _topic_slug(topic)
+            rel_page = f"models/{slug}.md"
+            topic_meta.append((topic, rel_page, len(items)))
+            page_lines: List[str] = [
+                "[← Back to Verification Summary](../README.md)",
+                "",
+                f"# {topic} — `{name}`",
+                "",
+                f"> **{len(items)} Verus-emitted formulas** (`{kpy.name}`). Verus proves structural IR well-formedness and byte-checked code generation; physics correctness and gradients are verified numerically by `hepqual`.",
+            ]
             if topic in topic_parity:
-                suffix = f" (commit `{commit_tag}`)" if commit_tag else ""
-                eq_lines.append(f"> **Measured parity:** {topic_parity[topic]}{suffix}")
-                eq_lines.append("")
+                suffix = f" (topic-level snapshot, commit `{commit_tag}`)" if commit_tag else ""
+                page_lines.append(f"> **Recorded parity note:** {topic_parity[topic]}{suffix}")
+            page_lines.append("")
+
             used_params: List[str] = []
             seen_p: Set[str] = set()
             seen_tex: Set[str] = set()
@@ -3018,21 +3189,23 @@ def write_docs_tree(
                             used_params.append(p)
             if used_params:
                 legend = " · ".join(f"${_latex_ident(p)}$: {_SYMBOL_GLOSSARY[p][0]}" for p in used_params)
-                eq_lines.append(f"**Symbols:** {legend}")
-                eq_lines.append("")
+                page_lines.extend([f"**Symbols:** {legend}", ""])
+
             for fn_name, doc, latex_block, _, guards in items:
                 kmeta = rust_kernel_meta.get(fn_name, {})
                 display_doc = re.sub(r"\s*\[returns:[^\]]+\]", "", doc).strip() or kmeta.get("doc", "")
-                eq_lines.append(f"### `{fn_name}`")
+                page_lines.append(f"## `{fn_name}`")
                 if display_doc:
-                    eq_lines.append(f"*{display_doc}*")
-                eq_lines.append("")
-                eq_lines.append(latex_block)
+                    page_lines.append(f"*{display_doc}*")
+                page_lines.append("")
+                page_lines.append(latex_block)
                 meta_bullets: List[str] = []
                 if guards:
-                    meta_bullets.append("**Edge-case / AD guards:** " + "; ".join(guards))
+                    # Deduplicate identical guard notes cleanly
+                    uniq_g = list(dict.fromkeys(guards))
+                    meta_bullets.append("**Edge-case / AD guards:** " + "; ".join(uniq_g))
                 if kmeta.get("guarantees"):
-                    meta_bullets.append("**Proved:** " + "; ".join(kmeta["guarantees"]))
+                    meta_bullets.append("**Structurally proved (Verus):** " + "; ".join(kmeta["guarantees"]))
                 src_parts: List[str] = []
                 if kmeta.get("src_link"):
                     src_parts.append(f"[`{kmeta['src_label']}`]({kmeta['src_link']})")
@@ -3041,93 +3214,96 @@ def write_docs_tree(
                     clean_w = [w.split(" *(")[0] for w in wits[:2]]
                     src_parts.append("tests: " + ", ".join(f"`{w}`" for w in clean_w))
                 if src_parts:
-                    meta_bullets.append("**Source:** " + " · ".join(src_parts))
+                    meta_bullets.append("**Navigate:** " + " · ".join(src_parts))
                 if meta_bullets:
-                    eq_lines.append("")
+                    page_lines.append("")
                     for b in meta_bullets:
-                        eq_lines.append(f"- {b}")
-                eq_lines.append("")
+                        page_lines.append(f"- {b}")
+                page_lines.append("")
 
-        eq_path = out_dir / "EQUATIONS.md"
-        eq_path.write_text("\n".join(eq_lines), encoding="utf-8")
-        written["EQUATIONS.md"] = eq_path
+            page_path = models_dir / f"{slug}.md"
+            page_path.write_text("\n".join(page_lines), encoding="utf-8")
+            written[rel_page] = page_path
 
-    # 2. Write conflict-free UNVERIFIED.md inventory (no volatile per-file line counts in git!)
-    unv_path = out_dir / "UNVERIFIED.md"
-    unv_path.write_text(
-        _render_unverified_glue_md(audit, back_link="README.md", include_line_counts=False),
-        encoding="utf-8",
-    )
-    written["UNVERIFIED.md"] = unv_path
+    # 2. Write risk-boundary TRUST.md (replaces flat UNVERIFIED.md)
+    trust_path = out_dir / "TRUST.md"
+    trust_path.write_text(_render_trust_md(audit, name=name, back_link="README.md"), encoding="utf-8")
+    written["TRUST.md"] = trust_path
 
-    # 3. Write conflict-free 1-screen README.md (no volatile SLOC/percentages that conflict across stacked PRs!)
+    # 3. Write concise task-first README.md (<=80 lines, zero line numbers, zero volatile SLOC)
     has_proof_lemmas = s["proof_fns"] > 0
     has_emitted_kernels = kpy is not None
     all_names_low = {fn.short_name.lower() for fa in audit.rs_files for fn in fa.fns}
-    hi_files = len(audit.boundary_files.get("high", []))
-    med_files = len(audit.boundary_files.get("medium", []))
+    gen_names = {"_verified_kernels.py", "_verified_dispatch.py"}
+    hi_files = sum(1 for rel, _ in audit.boundary_files.get("high", []) if Path(rel).name not in gen_names)
+    med_files = sum(1 for rel, _ in audit.boundary_files.get("medium", []) if Path(rel).name not in gen_names)
 
     stable_rows: List[Tuple[str, str, str]] = [
         (
-            "Array and slice bounds",
+            "Array/slice bounds & 64-bit integer overflow",
             "PROVED" if s["escapes_total"] == 0 else "NEEDS REVIEW",
-            "Checked by Verus across all verified Rust modules (`0` skipped proofs)"
-            if s["escapes_total"] == 0 else f"{s['escapes_total']} proof escape(s) flagged",
+            "Verified by Verus across Rust core modules (0 `assume`/`admit`/`external_body`)"
+            if s["escapes_total"] == 0
+            else f"{s['escapes_total']} proof escape(s) flagged",
         ),
         (
-            "64-bit integer overflow",
-            "PROVED" if s["escapes_total"] == 0 else "NEEDS REVIEW",
-            "All indexing, grid, and layout integer arithmetic checked by Verus",
-        ),
-        (
-            "No unsafe memory code in verified core",
+            "No `unsafe` inside verified core",
             "PROVED" if s["escape_counts"].get("unsafe_in_verus", 0) == 0 else "FLAGGED",
-            "0 `unsafe` blocks inside verified Rust (FFI shims isolated outside proofs)",
+            "0 `unsafe` blocks in verified Rust (FFI shims isolated outside proofs)",
         ),
     ]
     if has_emitted_kernels:
         stable_rows.append((
-            "Generated Python/JAX formulas match verified IR",
-            "PROVED",
-            "Verified IR builders + byte-for-byte codegen check in CI ([all equations](EQUATIONS.md))",
+            "Emitted Python/JAX matches Verus IR",
+            "PROVED + BYTE-CHECKED",
+            f"{eq_count} formulas structurally well-scoped and byte-checked in CI",
         ))
     if any("sparse" in n or "bijection" in n or "equiv" in n for n in all_names_low) and has_proof_lemmas:
         stable_rows.append((
             "Sparse/dense layout & indexing equivalence",
             "PROVED",
-            "Machine-checked Verus equivalence lemmas verified with 0 errors",
+            "Machine-checked Verus equivalence lemmas",
         ))
     elif has_proof_lemmas:
         stable_rows.append((
-            "Data-structure invariants & termination",
+            "Discrete plan invariants & termination",
             "PROVED",
-            "Machine-checked Verus helper lemmas verified with 0 errors",
+            "Machine-checked Verus helper lemmas",
         ))
     stable_rows.append((
-        "Floating-point rounding & GPU compilers",
-        "TESTED ONLY",
-        "Not proved by Verus; checked by differential parity tests against the original code",
+        "Floating-point math, derivatives & GPU codegen",
+        "QUALIFIED BY `hepqual`",
+        "FP64 reference parity, multi-scale Taylor `R1`/`R2`, XLA memory & work budgets",
     ))
     if hi_files > 0 or med_files > 0:
         stable_rows.append((
-            "Python, C++, and CLI glue",
-            "TESTED ONLY",
-            f"Outside Rust proofs ([{hi_files} core + {med_files} wrapper files](UNVERIFIED.md)); checked by unit & analysis tests",
+            "Runtime glue, I/O & wrappers outside proof",
+            "TESTED / REVIEWED",
+            f"[Risk-boundary guide (`TRUST.md`)](TRUST.md) ({hi_files} core + {med_files} wrapper files)",
         ))
 
     readme: List[str] = [
-        f"# Verification Summary: `{name}`",
+        f"# Verification Guide: `{name}`",
         "",
-        "> Auto-generated semantic reference (`verus-audit docs`). Deliberately excludes volatile line counts to avoid merge conflicts across stacked PRs; run `verus-audit audit .` for live coverage stats.",
+        "> Auto-generated by `verus-audit docs` (zero line numbers or volatile SLOC). Use `python tools/verus_audit.py explain <repo> <name>` for instant terminal lookup.",
     ]
     if parity.get("summary"):
-        c_str = f" (commit `{commit_tag}`)" if commit_tag else ""
-        readme.append(f"> **Measured parity vs. original:** {parity['summary']}{c_str}")
+        c_str = f" (snapshot `{commit_tag}`)" if commit_tag else ""
+        readme.append(f"> **Recorded parity snapshot:** {parity['summary']}{c_str}")
     if upstream_base:
         readme.append(f"> **Upstream reference:** {upstream_base}")
+
     readme.extend([
         "",
-        "## What Is Proved vs. Only Tested",
+        "## Quick Tasks",
+        "",
+        "| I want to... | Go here |",
+        "| :--- | :--- |",
+        "| Look up a formula or config model | `python tools/verus_audit.py explain <repo> <query>` or the model family pages below |",
+        "| Check what is proved vs. only tested | [Trust Boundaries (`TRUST.md`)](TRUST.md) |",
+        "| Run full qualification & structural perf gates | `python -m hepqual run <fw>` · `python -m hepqual bench <fw> --mode structural` |",
+        "",
+        "## Assurance Summary",
         "",
         "| Property | Status | Evidence |",
         "| :--- | :--- | :--- |",
@@ -3138,37 +3314,15 @@ def write_docs_tree(
 
     if topic_meta:
         readme.extend([
-            f"## Verified Physics Equations ({eq_count} formulas)",
+            f"## Verus-Emitted Model Families ({eq_count} formulas)",
             "",
-            "All equations below are emitted directly from Verus-verified Rust and checked byte-for-byte in CI ([browse all formulas](EQUATIONS.md)).",
-            "",
-            "| Physics Topic | Formulas | Measured Parity |",
+            "| Physics Family | Formulas | Recorded Parity Note |",
             "| :--- | :---: | :--- |",
         ])
         for topic, rel_link, cnt in topic_meta:
-            p_cell = topic_parity.get(topic, "Covered by test suite")
+            p_cell = topic_parity.get(topic, "Checked by `hepqual` / unit tests")
             readme.append(f"| [{topic}]({rel_link}) | {cnt} | {p_cell} |")
         readme.append("")
-
-    # Compact, conflict-free Verified Rust Modules table (no volatile % column!)
-    readme.extend([
-        "## Verified Rust Source Modules",
-        "",
-        "| Module | Covers | Source |",
-        "| :--- | :--- | :--- |",
-    ])
-    for fa, ent, intr in mod_groups:
-        desc = _first_sentence(fa.module_doc, max_len=160, strip_verified_prefix=True) if fa.module_doc else _module_desc_fallback(fa, ent, intr)
-        src_rel = os.path.relpath(repo_root / fa.rel_path, base_for_links).replace(os.sep, "/")
-        readme.append(f"| **{_human_module_name(fa.rel_path)}** | {desc} | [`{fa.rel_path}`]({src_rel}) |")
-
-    readme.extend([
-        "",
-        "## Outside Formal Proof",
-        "",
-        f"- **[Unverified Boundary Inventory (`UNVERIFIED.md`)](UNVERIFIED.md)** — {hi_files} core glue and {med_files} wrapper/CLI files outside Rust proofs.",
-        "",
-    ])
 
     readme_path = out_dir / "README.md"
     readme_path.write_text("\n".join(readme), encoding="utf-8")
@@ -3549,11 +3703,11 @@ def render_pr_card_markdown(report: Dict[str, Any], label: str = "") -> str:
         if only_guards:
             verdict = "AD / EDGE-CASE GUARD UPDATED — main physics formulas unchanged; review guard diff"
         elif any(c["kind"] == "modified" for c in meaningful_changes):
-            verdict = "FORMULA & CONTRACT CHANGED — review equation, guarantees, and parity tests"
+            verdict = "FORMULA & CONTRACT CHANGED — review equation, guarantees, and numerical tests"
         else:
-            verdict = "FORMULA CHANGED — bounds and AD-safety proved; review equation and parity tests"
+            verdict = "FORMULA CHANGED — IR structure checked; review equation, numerical delta, and derivative tests"
 
-    # Row 1: Proofs & CI Evidence
+    # Row 1: Proofs & CI Evidence (never claim live proof execution from a static scan alone)
     th_status = (
         "PASS"
         if not th["anti_gaming_flags"]
@@ -3569,7 +3723,7 @@ def render_pr_card_markdown(report: Dict[str, Any], label: str = "") -> str:
             ev_parts.append(f"Lean 4: {ci_ev['lean4']}")
         if ci_ev.get("pytest"):
             ev_parts.append(f"Tests: {ci_ev['pytest']}")
-        ev_parts.append("0 skipped proofs")
+        ev_parts.append("0 proof escapes" if ci_ev.get("verus") else "0 proof escapes (static scan; attach live Verus run)")
         th_detail = " · ".join(ev_parts)
 
     # Row 2: Formulas / Math (combines Verus-emitted LaTeX formula diffs + Rust f64 math edits)
@@ -3921,13 +4075,18 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     p_eq.add_argument("--out", type=Path, default=None)
     p_eq.add_argument("--kernel", type=str, default=None, help="Optional substring filter on kernel names")
 
-    p_pr = sub.add_parser("pr-check", help="Compare two git revisions and emit a 4-row PR Review Card.")
+    p_pr = sub.add_parser("pr-check", help="Compare two git revisions and emit a PR Review Card or JSON audit.")
     p_pr.add_argument("base", type=str, help="Base git revision (e.g. HEAD~1 or origin/main)")
     p_pr.add_argument("head", type=str, help="Head git revision (or WORKTREE)")
     p_pr.add_argument("repo", type=Path, help="Path to git repository root")
     p_pr.add_argument("--path", type=str, default="", help="Optional subdirectory inside git repo")
     p_pr.add_argument("--evidence", type=Path, default=None, help="Optional JSON file with live CI Verus/Lean/pytest results")
     p_pr.add_argument("--json", action="store_true")
+
+    p_exp = sub.add_parser("explain", help="Terminal lookup for a physics formula, config model, or Verus symbol.")
+    p_exp.add_argument("repo", type=Path)
+    p_exp.add_argument("query", type=str, help="Substring of kernel name, model name, or Rust symbol (e.g. tanh2)")
+    p_exp.add_argument("--json", action="store_true")
 
     args = ap.parse_args(argv)
 
@@ -3991,6 +4150,82 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             print(f"Wrote {args.out} ({len(md):,} bytes)")
         else:
             print(md)
+        return 0
+
+    if args.cmd == "explain":
+        root = args.repo.resolve()
+        aud = audit_directory(root, collect_witnesses=True)
+        q_low = args.query.strip().lower()
+        kpy, _ = _find_verified_kernels_and_check(root)
+        matches: List[Dict[str, Any]] = []
+        if kpy is not None:
+            rich = _extract_kernel_equations_with_guards(kpy.read_text(encoding="utf-8"))
+            ordered_names = [fn_name for _, fn_name, _, _, _, _ in rich]
+            kmeta_map = _build_rust_kernel_meta(aud, root, root, ordered_names)
+            for topic, fn_name, doc, latex_block, params, guards in rich:
+                kmeta = kmeta_map.get(fn_name, {})
+                hay = " ".join([fn_name, doc, topic, str(kmeta.get("builder", ""))]).lower()
+                if q_low in hay:
+                    matches.append({
+                        "kind": "formula",
+                        "name": fn_name,
+                        "topic": topic,
+                        "doc": re.sub(r"\s*\[returns:[^\]]+\]", "", doc).strip() or kmeta.get("doc", ""),
+                        "latex": latex_block,
+                        "params": params,
+                        "guards": list(dict.fromkeys(guards)),
+                        "proved": kmeta.get("guarantees", []),
+                        "builder": kmeta.get("src_label", ""),
+                        "tests": (aud.test_witnesses.get(f"build_{fn_name}", []) or aud.test_witnesses.get(fn_name, []))[:3],
+                    })
+        if not matches:
+            for fa in aud.rs_files:
+                for fn in fa.fns:
+                    if q_low in fn.short_name.lower() or q_low in fn.doc.lower():
+                        matches.append({
+                            "kind": "rust_fn",
+                            "name": fn.qual_name,
+                            "file": fa.rel_path,
+                            "doc": _first_sentence(fn.doc, max_len=180) if fn.doc else "",
+                            "requires": fn.requires_pretty,
+                            "ensures": fn.ensures_pretty,
+                            "in_verus": fn.in_verus,
+                            "tests": aud.test_witnesses.get(fn.short_name, [])[:3],
+                        })
+        if args.json:
+            print(json.dumps({"query": args.query, "matches": matches}, indent=2))
+            return 0 if matches else 1
+        if not matches:
+            print(f"No formula or verified symbol matching '{args.query}' under {root}.")
+            return 1
+        for m in matches[:8]:
+            if m["kind"] == "formula":
+                print(f"=== {m['name']} ({m['topic']}) ===")
+                if m["doc"]:
+                    print(f"  Summary:  {m['doc']}")
+                print(f"  Formula:\n{m['latex']}")
+                if m["guards"]:
+                    print(f"  Guards:   {'; '.join(m['guards'])}")
+                print(f"  Proved:   {'; '.join(m['proved']) if m['proved'] else 'Structurally well-scoped IR + byte-checked JAX emission'}")
+                print("  Checked:  FP64 reference parity, Taylor R1/R2, and AD-NaN corners via hepqual / ir_ad_fuzzer")
+                if m["builder"]:
+                    print(f"  Builder:  {m['builder']}")
+                if m["tests"]:
+                    print(f"  Tests:    {', '.join(m['tests'])}")
+                print()
+            else:
+                print(f"=== {m['file']}::{m['name']} ({'Verus' if m['in_verus'] else 'Unverified'}) ===")
+                if m["doc"]:
+                    print(f"  Summary:  {m['doc']}")
+                if m["requires"]:
+                    print(f"  Requires: {m['requires']}")
+                if m["ensures"]:
+                    print(f"  Ensures:  {m['ensures']}")
+                if m["tests"]:
+                    print(f"  Tests:    {', '.join(m['tests'])}")
+                print()
+        if len(matches) > 8:
+            print(f"... and {len(matches) - 8} more match(es); narrow your query.")
         return 0
 
     if args.cmd == "pr-check":
