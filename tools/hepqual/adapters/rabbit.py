@@ -13,13 +13,14 @@ import shutil
 import sys
 import tempfile
 from pathlib import Path
-from typing import Any, Callable, Dict, Mapping, Sequence, Tuple
+from typing import Any, Callable, Dict, List, Mapping, Sequence, Tuple
 
 import jax
 import jax.numpy as jnp
 import numpy as np
 
-from ..contracts import Case, Contract, Observation, System, Target
+from ..contracts import Case, CheckResult, Contract, Observation, System, Target
+from ..numerics import multi_scale_taylor_check
 from ..paths import rabbit_python_root
 
 jax.config.update("jax_enable_x64", True)
@@ -317,3 +318,88 @@ class RabbitSpec:
             return _restore
 
         return [("loss_val_grad", _install)]
+
+    def extra_checks(self, target: Target, rng: np.random.Generator) -> Sequence[CheckResult]:
+        from rabbit_jax.constraints import BoundsConstraint, solve_trust_constr  # noqa: E402
+
+        results: List[CheckResult] = []
+        case = self.gen_case(rng, "small")
+
+        # 1. Full per-process Barlow-Beeston (gamma): dense vs sparse CSR parity + multi-scale Taylor
+        dense_full = _RabbitProdSystem({"sparse": False, "bb_mode": "full", "jit": True}, case)
+        sparse_full = _RabbitProdSystem({"sparse": True, "bb_mode": "full", "jit": True}, case)
+        try:
+            q = self.gen_trajectory(rng, case, 3)[1]
+            od = dense_full.observe(q).outputs
+            os_ = sparse_full.observe(q).outputs
+            dv = float(np.max(np.abs(od["values"] - os_["values"])))
+            dg = float(np.max(np.abs(od["jacobian"] - os_["jacobian"])))
+            dh = float(np.max(np.abs(od["hvp"] - os_["hvp"])))
+            if max(dv, dg, dh) > 1e-9 or not np.all(np.isfinite(od["hvp"])):
+                results.append(
+                    CheckResult(
+                        "rabbit_full_bb_and_sparse",
+                        "FAIL",
+                        f"full-BB dense vs sparse mismatch: dv={dv:.2e}, dg={dg:.2e}, dh={dh:.2e}",
+                    )
+                )
+            else:
+                p0 = np.asarray(q["p"], dtype=np.float64)
+                v0 = np.asarray(q["v"], dtype=np.float64)
+                tay = multi_scale_taylor_check(
+                    lambda x: dense_full.observe({"p": x, "v": v0}).outputs["values"],
+                    lambda x: dense_full.observe({"p": x, "v": v0}).outputs["jacobian"],
+                    lambda x, tv: dense_full.observe({"p": x, "v": tv}).outputs["hvp"],
+                    p0,
+                    v0,
+                    weights=np.ones(1, dtype=np.float64),
+                    require_nonzero_curvature=True,
+                )
+                if tay.verdict != "PASS":
+                    results.append(CheckResult("rabbit_full_bb_and_sparse", "FAIL", f"full-BB Taylor failed: {tay.detail}"))
+                else:
+                    results.append(
+                        CheckResult(
+                            "rabbit_full_bb_and_sparse",
+                            "PASS",
+                            f"Full per-process BB dense/sparse parity (max_diff={max(dv, dg, dh):.2e}) + quadratic Taylor",
+                        )
+                    )
+        finally:
+            dense_full.close()
+            sparse_full.close()
+
+        # 2. Hard-constrained optimization (trust-constr active lower bound + post-fit covariance)
+        prod = _RabbitProdSystem({"sparse": False, "bb_mode": "lite", "jit": True}, case)
+        try:
+            x0 = np.zeros(prod.n_params, dtype=np.float64)
+            x0[0] = 1.15
+            cur_args = prod.fitter._current_args()
+            loss_fn = lambda x: prod.fitter._jit_val(x, *cur_args)
+            bc = BoundsConstraint(indices=[0], lower=[1.08], upper=[2.5])
+            res = solve_trust_constr(loss_fn, x0, constraints=[bc], maxiter=60, compute_postfit=True)
+            x_opt = np.asarray(res["x"], dtype=np.float64)
+            pf = res.get("postfit") or {}
+            cov = pf.get("cov_held", pf.get("cov")) if isinstance(pf, dict) else res.get("cov")
+            ok_feas = float(x_opt[0]) >= 1.08 - 1e-6 and bool(np.all(np.isfinite(x_opt)))
+            ok_cov = cov is not None and bool(np.all(np.isfinite(np.asarray(cov, dtype=np.float64))))
+            if not ok_feas or not ok_cov:
+                results.append(
+                    CheckResult(
+                        "rabbit_trust_constr_bounds",
+                        "FAIL",
+                        f"trust-constr failed feasibility/cov check: x0={x_opt[0]:.6f}, ok_cov={ok_cov}",
+                    )
+                )
+            else:
+                results.append(
+                    CheckResult(
+                        "rabbit_trust_constr_bounds",
+                        "PASS",
+                        f"trust-constr converged with active bound satisfied (x[0]={x_opt[0]:.4f} >= 1.08) and finite covariance",
+                    )
+                )
+        finally:
+            prod.close()
+
+        return results
