@@ -37,8 +37,8 @@ def capture_scenario_snapshot(
     spec: FrameworkSpec,
     target: Target,
     *,
-    seed: int = 2026,
-    n_steps: int = 3,
+    seed: int = 101,
+    n_steps: int = 4,
     size: str = "small",
 ) -> Dict[str, Any]:
     """Run a pinned deterministic reference scenario for `spec` and return raw observable arrays."""
@@ -197,8 +197,8 @@ def run_git_delta(
     *,
     base_rev: str,
     head_rev: str = "WORKTREE",
-    seed: int = 2026,
-    n_steps: int = 3,
+    seed: int = 101,
+    n_steps: int = 4,
     size: str = "small",
 ) -> Dict[str, Any]:
     """Run pinned scenario on `base_rev` (via ephemeral git worktree) and `head_rev` and compute delta."""

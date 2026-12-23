@@ -48,6 +48,24 @@ def framework_root(framework: str) -> Optional[Path]:
     return None
 
 
+def detect_standalone_framework(root: Optional[Path] = None) -> Optional[str]:
+    """Return the framework name when `root` is a single-framework standalone repository, else None."""
+    r = root or repo_root()
+    # If monorepo engine subdirs exist, this is a multi-framework monorepo
+    if any((r / sub).is_dir() for sub in MONOREPO_SUBDIRS.values()):
+        return None
+    for fw, marker in STANDALONE_MARKERS.items():
+        if (r / marker).exists():
+            return fw
+    # General fallback for any future standalone framework: inspect policies/ directory
+    pol_dir = _PKG_DIR / "policies"
+    if pol_dir.is_dir():
+        pols = sorted(p.stem for p in pol_dir.glob("*.json"))
+        if len(pols) == 1:
+            return pols[0]
+    return None
+
+
 def rabbit_python_root() -> Optional[Path]:
     """Locate the directory containing `rabbit_jax/` (monorepo `engine/fit/python` or standalone root)."""
     fw = framework_root("rabbit")

@@ -22,6 +22,7 @@ from .numerics import check_derivative_identities, multi_scale_taylor_check
 from .paths import repo_root
 from .perf import run_structural_perf
 from .receipts import _git_out, build_receipt, combine_verdicts, save_receipt, verify_receipt
+from .review import build_review_manifest, render_compact_card
 
 
 def _resolve_target(name: str) -> Target:
@@ -217,14 +218,24 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     p_del.add_argument("--base", default="HEAD~1", help="Base git revision")
     p_del.add_argument("--head", default="WORKTREE", help="Head git revision or WORKTREE")
     p_del.add_argument("--target", default="cpu")
-    p_del.add_argument("--seed", type=int, default=2026)
-    p_del.add_argument("--steps", type=int, default=3)
+    p_del.add_argument("--seed", type=int, default=101)
+    p_del.add_argument("--steps", type=int, default=4)
     p_del.add_argument("--size", choices=["small", "large"], default="small")
     p_del.add_argument("--snapshot-out", type=Path, default=None, help="Write only a scenario snapshot JSON")
     p_del.add_argument("--base-snap", type=Path, default=None, help="Compare two precomputed snapshot JSONs")
     p_del.add_argument("--head-snap", type=Path, default=None, help="Compare two precomputed snapshot JSONs")
     p_del.add_argument("--receipt", type=Path, default=None, help="Output path for delta receipt JSON")
     p_del.add_argument("--json", action="store_true")
+
+    p_rev = sub.add_parser("review", help="Aggregate verus-audit & hepqual receipts into one 3-row GitHub PR Review Card")
+    p_rev.add_argument("--base", required=True, help="Base git revision")
+    p_rev.add_argument("--head", default="WORKTREE", help="Head git revision or WORKTREE")
+    p_rev.add_argument("--repo", type=Path, default=None)
+    p_rev.add_argument("--evidence-dir", type=Path, default=None)
+    p_rev.add_argument("--narrate", action="store_true")
+    p_rev.add_argument("--summary-file", type=Path, default=None)
+    p_rev.add_argument("--json-out", type=Path, default=None)
+    p_rev.add_argument("--markdown-out", type=Path, default=None)
 
     args = ap.parse_args(argv)
 
@@ -262,6 +273,20 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                     f"cpu_work_amp={br['cpu_work_amp']:.2f}x"
                 )
         return 0 if report["verdict"] == "PASS" else 1
+
+    if args.cmd == "review":
+        repo = (args.repo or repo_root()).resolve()
+        manifest = build_review_manifest(repo, args.base, args.head, evidence_dir=args.evidence_dir)
+        md = render_compact_card(manifest, narrate=bool(args.narrate), summary_file=args.summary_file)
+        if args.json_out is not None:
+            args.json_out.parent.mkdir(parents=True, exist_ok=True)
+            args.json_out.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        if args.markdown_out is not None:
+            args.markdown_out.parent.mkdir(parents=True, exist_ok=True)
+            args.markdown_out.write_text(md + ("\n" if md else ""), encoding="utf-8")
+        if args.markdown_out is None and args.json_out is None:
+            print(md)
+        return 1 if manifest["ci_blocked"] else 0
 
     if args.cmd == "delta":
         adapters = load_adapters()
