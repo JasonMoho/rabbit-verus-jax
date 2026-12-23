@@ -24,8 +24,14 @@ else
   LIB_EXT="so"
 fi
 LIB_PATH="${BUILD_DIR}/librabbit_verus.${LIB_EXT}"
-OUT_PY="${1:-${SCRIPT_DIR}/../rabbit_jax/_verified_kernels.py}"
-MODE="${2:---out}"
+DEFAULT_OUT="${SCRIPT_DIR}/../rabbit_jax/_verified_kernels.py"
+if [ "${1:-}" = "--check" ] || [ "${1:-}" = "--out" ]; then
+  MODE="$1"
+  OUT_PY="${2:-${DEFAULT_OUT}}"
+else
+  OUT_PY="${1:-${DEFAULT_OUT}}"
+  MODE="${2:---out}"
+fi
 OUT_DIR="$(dirname "${OUT_PY}")"
 DISPATCH_PY="${OUT_DIR}/_verified_dispatch.py"
 DISPATCH_MODE="${MODE}-dispatch"

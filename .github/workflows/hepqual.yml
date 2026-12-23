@@ -49,7 +49,7 @@ jobs:
           mkdir -p /tmp/hepqual_evidence
           HEAD_SHA="$(git rev-parse HEAD)"
           set +e
-          bash verus_jax/build.sh --check
+          bash verus/build.sh --check
           RC=$?
           set -e
           python - "$RC" "rabbit" "$HEAD_SHA" <<'PY'

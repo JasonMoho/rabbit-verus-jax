@@ -4,7 +4,7 @@ schema = 1
 [frameworks.rabbit]
 path = "."
 title = "Rabbit (Profile Likelihood Fits)"
-build_cmd = "bash verus_jax/build.sh --check"
+build_cmd = "bash verus/build.sh --check"
 docs_dir = "docs/verification"
 parity_file = "docs/verification/parity.json"
 policy = "tools/hepqual/policies/rabbit.json"
