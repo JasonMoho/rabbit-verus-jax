@@ -1,0 +1,28 @@
+{
+  "workload": "rabbit.nll_grad_hvp.v1",
+  "target": "cpu",
+  "backend": "jax",
+  "work_unit": "nll_grad_hvp_step",
+  "structural_exact": {
+    "steady.shape_growths": 0,
+    "steady.new_signatures": 0
+  },
+  "structural_max": {
+    "dispatches.per_call": 2.0
+  },
+  "complexity_max": {},
+  "required_metrics": [
+    "wall_s_per_unit",
+    "cpu_s_per_unit",
+    "peak_rss_bytes"
+  ],
+  "primary": "wall_s_per_unit",
+  "min_gain": 0.05,
+  "max_regression": {
+    "cpu_s_per_unit": 0.05,
+    "peak_rss_bytes": 0.10
+  },
+  "max_cpu_work_amp": 1.5,
+  "min_pairs": 5,
+  "confidence": 0.95
+}

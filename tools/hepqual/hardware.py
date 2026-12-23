@@ -71,7 +71,15 @@ def qualify_full_executables(
 
     execs = dict(sys_obj.executables())
     if not execs:
-        return CheckResult("hardware_executables", "PASS", "No JIT executables declared (native/CPU binary)", {"hardware": hw})
+        eff_cfg = dict(sys_obj.effective_config())
+        if contract.requires_jax_executables and eff_cfg.get("jit", True) is not False:
+            return CheckResult(
+                "hardware_executables",
+                "MISSING_EVIDENCE",
+                "Framework contract requires JAX executables, but adapter returned none for this config",
+                {"hardware": hw, "config": eff_cfg},
+            )
+        return CheckResult("hardware_executables", "PASS", "No JIT executables declared (native/eager config)", {"hardware": hw})
 
     import jax
     import numpy as np
@@ -93,6 +101,18 @@ def qualify_full_executables(
         temp_b = int(ma.temp_size_in_bytes)
         out_b = int(ma.output_size_in_bytes)
         alias_b = int(ma.alias_size_in_bytes)
+
+        flops = 0.0
+        bytes_acc = 0.0
+        try:
+            ca = compiled.cost_analysis()
+            if isinstance(ca, list) and ca:
+                ca = ca[0]
+            if isinstance(ca, dict):
+                flops = float(ca.get("flops", 0.0))
+                bytes_acc = float(ca.get("bytes accessed", 0.0))
+        except Exception:
+            pass
 
         # Execute once to measure live runtime peak memory
         res = compiled(*sample_args)
@@ -116,6 +136,8 @@ def qualify_full_executables(
             "temp_bytes": temp_b,
             "output_bytes": out_b,
             "alias_bytes": alias_b,
+            "flops": flops,
+            "bytes_accessed": bytes_acc,
             "peak_live_bytes": peak_live,
             "device_limit_bytes": limit_b,
         }

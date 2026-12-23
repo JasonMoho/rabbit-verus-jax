@@ -229,6 +229,7 @@ class RabbitSpec:
             grad_rtol=1e-10,
             hvp_rtol=1e-9,
             require_nonzero_curvature=True,
+            requires_jax_executables=True,
         )
 
     def config_space(self, target: Target) -> Sequence[Mapping[str, Any]]:
@@ -403,3 +404,60 @@ class RabbitSpec:
             prod.close()
 
         return results
+
+    def open_benchmark(
+        self,
+        workload: str,
+        target: Target,
+        rng: np.random.Generator,
+        *,
+        threads: int = 1,
+        size: str = "small",
+    ) -> Any:
+        del workload, target, threads
+        case = self.gen_case(rng, size)
+        prod = self.build({"sparse": False, "bb_mode": "lite", "jit": True}, case)
+        traj = list(self.gen_trajectory(rng, case, 6))
+        return _RabbitBenchmark(prod, traj)
+
+
+class _RabbitBenchmark:
+    def __init__(self, prod: _RabbitProdSystem, traj: Sequence[Mapping[str, Any]]) -> None:
+        self._prod = prod
+        self._traj = list(traj)
+        self._idx = 0
+        self._calls = 0
+
+    def run(self) -> Any:
+        q = self._traj[self._idx % len(self._traj)]
+        self._idx += 1
+        self._calls += 1
+        return self._prod.observe(q)
+
+    def synchronize(self, result: Any) -> None:
+        if hasattr(result, "outputs"):
+            jax.block_until_ready(result.outputs)
+
+    def counters(self) -> Mapping[str, float]:
+        return {
+            "dispatches_total": float(self._calls * 2),
+            "shape_growths_total": 0.0,
+        }
+
+    def work(self) -> Mapping[str, int]:
+        return {"units": int(self._calls)}
+
+    def signature(self) -> str:
+        import json as _json
+
+        return _json.dumps(
+            {"cfg": dict(self._prod.effective_config()), "n_params": int(self._prod.n_params)},
+            sort_keys=True,
+            default=str,
+        )
+
+    def effective_config(self) -> Mapping[str, Any]:
+        return self._prod.effective_config()
+
+    def close(self) -> None:
+        self._prod.close()

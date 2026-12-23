@@ -48,3 +48,5 @@ jobs:
           python -m hepqual guard --framework "rabbit"
           python -m hepqual run "rabbit" --tier pr --target cpu --seeds 2 --steps 6 --receipt /tmp/hepqual_receipt.json
           python -m hepqual verify /tmp/hepqual_receipt.json
+          PYTHONPATH=tools python -m hepqual bench rabbit --tier pr --mode structural --receipt /tmp/perf_rabbit.json
+          PYTHONPATH=tools python -m hepqual verify /tmp/perf_rabbit.json

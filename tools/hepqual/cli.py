@@ -11,11 +11,14 @@ from typing import Any, Dict, List, Optional, Sequence
 import numpy as np
 
 from .adapters import load_adapters
+from .bench import run_measured_bench
+from .compare import compare_profiles
 from .contracts import CheckResult, FrameworkSpec, MissingArtifactError, Target
 from .fuzz import run_fault_injection, run_trajectory_fuzz
 from .guards import run_all_guards
 from .hardware import detect_hardware_fingerprint, qualify_full_executables, target_matches_runtime
 from .numerics import check_derivative_identities, multi_scale_taylor_check
+from .perf import run_structural_perf
 from .receipts import build_receipt, combine_verdicts, save_receipt, verify_receipt
 
 
@@ -78,51 +81,77 @@ def qualify_framework(
     checks.append(fi_res)
 
     # Smooth contracts: multi-scale median-slope Taylor + adjoint/Hessian symmetry + full-executable check
+    # Qualify compiled executables across ALL configs in config_space(target) on the tier-appropriate case size.
     contract = spec.contract()
     rng = np.random.default_rng(int(seeds[0]) + 999)
-    case = spec.gen_case(rng, "small")
+    case = spec.gen_case(rng, size)
     cfgs = list(spec.config_space(target))
     if cfgs:
-        prod = spec.build(cfgs[0], case)
-        try:
-            checks.append(qualify_full_executables(prod, contract, target))
-            if contract.kind == "smooth":
-                traj = [q for q in spec.gen_trajectory(rng, case, 4) if isinstance(q, dict) and "p" in q]
-                if len(traj) >= 2:
-                    p0 = np.asarray(traj[1]["p"], dtype=np.float64)
-                    v1 = np.asarray(traj[1]["v"], dtype=np.float64)
-                    v2 = rng.normal(0.0, 0.05, size=v1.shape)
-                    v2[0] = -0.0012
-                    val_fn = lambda q: prod.observe({"p": q, "v": v1}).outputs["values"]
-                    jac_fn = lambda q: prod.observe({"p": q, "v": v1}).outputs["jacobian"]
-                    hvp_fn = lambda q, tv: prod.observe({"p": q, "v": tv}).outputs["hvp"]
-                    f0 = np.asarray(val_fn(p0), dtype=np.float64)
-                    w_proj = np.linspace(0.7, 1.3, f0.size, dtype=np.float64) if f0.size > 0 else np.ones(1)
-                    checks.append(
-                        multi_scale_taylor_check(
-                            val_fn,
-                            jac_fn,
-                            hvp_fn,
-                            p0,
-                            v1,
-                            weights=w_proj,
-                            require_nonzero_curvature=contract.require_nonzero_curvature,
+        per_cfg_exec_reports: Dict[str, Any] = {}
+        exec_verdicts: List[CheckResult] = []
+        for idx_c, cfg in enumerate(cfgs):
+            prod = spec.build(cfg, case)
+            try:
+                ex_res = qualify_full_executables(prod, contract, target)
+                cfg_label = ",".join(f"{k}={v}" for k, v in sorted(cfg.items()))
+                per_cfg_exec_reports[cfg_label] = {
+                    "verdict": ex_res.verdict,
+                    "detail": ex_res.detail,
+                    "executables": ex_res.metrics.get("executables", {}),
+                }
+                exec_verdicts.append(ex_res)
+                if idx_c == 0 and contract.kind == "smooth":
+                    traj = [q for q in spec.gen_trajectory(rng, case, 4) if isinstance(q, dict) and "p" in q]
+                    if len(traj) >= 2:
+                        p0 = np.asarray(traj[1]["p"], dtype=np.float64)
+                        v1 = np.asarray(traj[1]["v"], dtype=np.float64)
+                        v2 = rng.normal(0.0, 0.05, size=v1.shape)
+                        v2[0] = -0.0012
+                        val_fn = lambda q: prod.observe({"p": q, "v": v1}).outputs["values"]
+                        jac_fn = lambda q: prod.observe({"p": q, "v": v1}).outputs["jacobian"]
+                        hvp_fn = lambda q, tv: prod.observe({"p": q, "v": tv}).outputs["hvp"]
+                        f0 = np.asarray(val_fn(p0), dtype=np.float64)
+                        w_proj = np.linspace(0.7, 1.3, f0.size, dtype=np.float64) if f0.size > 0 else np.ones(1)
+                        checks.append(
+                            multi_scale_taylor_check(
+                                val_fn,
+                                jac_fn,
+                                hvp_fn,
+                                p0,
+                                v1,
+                                weights=w_proj,
+                                require_nonzero_curvature=contract.require_nonzero_curvature,
+                            )
                         )
-                    )
-                    checks.append(
-                        check_derivative_identities(
-                            jac_fn,
-                            hvp_fn,
-                            p0,
-                            v1,
-                            v2,
-                            w_proj,
-                            rtol=contract.grad_rtol,
-                            atol=contract.atol,
+                        checks.append(
+                            check_derivative_identities(
+                                jac_fn,
+                                hvp_fn,
+                                p0,
+                                v1,
+                                v2,
+                                w_proj,
+                                rtol=contract.grad_rtol,
+                                atol=contract.atol,
+                            )
                         )
-                    )
-        finally:
-            prod.close()
+            finally:
+                prod.close()
+        agg_verdict = combine_verdicts(exec_verdicts)
+        bad_details = [f"{k}: {v['detail']}" for k, v in per_cfg_exec_reports.items() if v["verdict"] != "PASS"]
+        agg_detail = (
+            f"Qualified executables across all {len(cfgs)} config(s) on {target.name} ({size})"
+            if not bad_details
+            else "; ".join(bad_details)
+        )
+        checks.append(
+            CheckResult(
+                "hardware_executables",
+                agg_verdict,
+                agg_detail,
+                {"configs": per_cfg_exec_reports, "hardware": hw},
+            )
+        )
 
     # Optional framework-specific extra checks (e.g. counting/stochastic/artifact invariants)
     extra_fn = getattr(spec, "extra_checks", None)
@@ -162,6 +191,25 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     p_ver = sub.add_parser("verify", help="Verify canonical sha256 digest of a saved receipt")
     p_ver.add_argument("receipt_path", type=Path)
 
+    p_bench = sub.add_parser("bench", help="Run Lane 1 (structural) or Lane 2 (measured) performance profiling")
+    p_bench.add_argument("framework", help="Framework name or 'all'")
+    p_bench.add_argument("--mode", choices=["structural", "measured"], default="structural")
+    p_bench.add_argument("--tier", choices=["pr", "nightly", "release"], default="pr")
+    p_bench.add_argument("--target", default="cpu", help="Named target hardware: cpu, v100, h200, gpu")
+    p_bench.add_argument("--pairs", type=int, default=5)
+    p_bench.add_argument("--threads", default="1", help="Comma-separated thread counts for Lane 2 (e.g. 1 or 1,4)")
+    p_bench.add_argument("--allow-local", action="store_true", help="Permit Lane 2 measurement on non-dedicated workstation")
+    p_bench.add_argument("--policy", type=Path, default=None)
+    p_bench.add_argument("--qual-receipt", type=Path, default=None, help="Existing passing qualification receipt to bind")
+    p_bench.add_argument("--receipt", type=Path, default=None, help="Output path for PerformanceProfile JSON")
+    p_bench.add_argument("--json", action="store_true")
+
+    p_cmp = sub.add_parser("compare", help="Compare baseline and candidate PerformanceProfiles under the One-Factor Rule")
+    p_cmp.add_argument("baseline", type=Path)
+    p_cmp.add_argument("candidate", type=Path)
+    p_cmp.add_argument("--policy", type=Path, default=None)
+    p_cmp.add_argument("--json", action="store_true")
+
     args = ap.parse_args(argv)
 
     if args.cmd == "guard":
@@ -179,6 +227,86 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         ok = verify_receipt(args.receipt_path)
         print(f"RECEIPT {'VALID' if ok else 'INVALID'}: {args.receipt_path}")
         return 0 if ok else 1
+
+    if args.cmd == "compare":
+        report = compare_profiles(args.baseline, args.candidate, policy_path=args.policy)
+        if args.json:
+            print(json.dumps(report, indent=2))
+        else:
+            print(f"=== hepqual compare [{report.get('framework', '?')}] factor={report.get('attributed_factor')}: {report['verdict']} ===")
+            for c in report["checks"]:
+                print(f"  [{c['verdict']}] {c['name']}: {c['detail']}")
+            br = report.get("bottleneck_report")
+            if br:
+                print(
+                    f"  bottleneck(100-step): load={br['cold_load_share_100steps']:.1%}, "
+                    f"compile={br['cold_compile_share_100steps']:.1%}, "
+                    f"steady={br['steady_compute_share_100steps']:.1%}, "
+                    f"eff_cores={br['effective_parallelism_cores']:.2f}, "
+                    f"cpu_work_amp={br['cpu_work_amp']:.2f}x"
+                )
+        return 0 if report["verdict"] == "PASS" else 1
+
+    if args.cmd == "bench":
+        adapters = load_adapters()
+        target = _resolve_target(args.target)
+        names = list(adapters.keys()) if args.framework == "all" else [args.framework]
+        thread_list = [int(x.strip()) for x in str(args.threads).split(",") if x.strip()] or [1]
+        all_ok = True
+        profiles: Dict[str, Any] = {}
+        for name in names:
+            if name not in adapters:
+                print(f"ERROR: unknown framework '{name}' (available: {sorted(adapters)})", file=sys.stderr)
+                return 2
+            qual_sha = ""
+            if args.qual_receipt is not None:
+                if not verify_receipt(args.qual_receipt):
+                    print(f"ERROR: invalid qualification receipt {args.qual_receipt}", file=sys.stderr)
+                    return 1
+                qdata = json.loads(args.qual_receipt.read_text(encoding="utf-8"))
+                if qdata.get("verdict") == "PASS" and qdata.get("framework") == name:
+                    qual_sha = str(qdata.get("receipt_sha256", ""))
+            elif args.mode == "measured":
+                # Auto-qualify before Lane 2 measurement so every profile carries a valid qualification_sha256
+                qrec = qualify_framework(adapters[name], target, tier="pr", seeds=(101,), n_steps=4)
+                if qrec.verdict == "PASS":
+                    qual_sha = str(qrec.receipt_sha256)
+
+            if args.mode == "structural":
+                prof = run_structural_perf(
+                    adapters[name],
+                    target,
+                    tier=args.tier,
+                    policy_path=args.policy,
+                    qualification_sha256=qual_sha,
+                )
+            else:
+                prof = run_measured_bench(
+                    adapters[name],
+                    target,
+                    tier=args.tier,
+                    pairs=int(args.pairs),
+                    threads=thread_list,
+                    policy_path=args.policy,
+                    qualification_sha256=qual_sha,
+                    allow_local=bool(args.allow_local),
+                )
+            profiles[name] = prof.to_dict()
+            if args.receipt is not None:
+                out_p = args.receipt if len(names) == 1 else args.receipt.with_name(f"{args.receipt.stem}_{name}{args.receipt.suffix}")
+                save_receipt(prof, out_p)  # type: ignore[arg-type]
+            if prof.verdict != "PASS":
+                all_ok = False
+
+        if args.json:
+            print(json.dumps(profiles, indent=2))
+        else:
+            for name, pdict in profiles.items():
+                print(f"=== hepqual bench [{name}] ({pdict['mode']}/{pdict['target']}/{pdict['tier']}): {pdict['verdict']} ===")
+                for c in pdict["checks"]:
+                    print(f"  [{c['verdict']}] {c['name']}: {c['detail']}")
+                print(f"  receipt_sha256: {pdict['receipt_sha256'][:16]}...")
+        return 0 if all_ok else 1
 
     adapters = load_adapters()
     target = _resolve_target(args.target)
