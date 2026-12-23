@@ -2,22 +2,31 @@ name: Qualification Harness (hepqual)
 
 on:
   pull_request:
+    branches: [main]
   push:
     branches: [main]
 
 permissions:
   contents: read
+  pull-requests: write
 
 jobs:
-  qualify:
-    name: Verus Build + hepqual Guard & Qualification (rabbit)
+  hepqual:
+    name: Qualify rabbit (Verus + hepqual)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
-      - uses: actions/setup-python@v5
+      - name: Set up Python
+        uses: actions/setup-python@v5
         with:
           python-version: "3.11"
+
+      - name: Install numeric dependencies
+        run: python -m pip install --quiet numpy scipy h5py jax pytest
 
       - name: Install Rust 1.100.1 & Verus (pinned release)
         env:
@@ -35,18 +44,127 @@ jobs:
           echo "$(dirname "$VERUS_BIN")" >> "$GITHUB_PATH"
           echo "$HOME/.rustup/toolchains/1.100.1-x86_64-unknown-linux-gnu/bin" >> "$GITHUB_PATH"
 
-      - name: Install numeric dependencies
-        run: python -m pip install --quiet numpy scipy h5py jax
-
       - name: Verify Verus proofs & build native core
-        run: bash verus/build.sh rabbit_jax/_verified_kernels.py --check
-
-      - name: Run hepqual guard, qualification, and receipt verification
-        env:
-          PYTHONPATH: tools
         run: |
-          python -m hepqual guard --framework "rabbit"
-          python -m hepqual run "rabbit" --tier pr --target cpu --seeds 2 --steps 6 --receipt /tmp/hepqual_receipt.json
-          python -m hepqual verify /tmp/hepqual_receipt.json
-          PYTHONPATH=tools python -m hepqual bench rabbit --tier pr --mode structural --receipt /tmp/perf_rabbit.json
-          PYTHONPATH=tools python -m hepqual verify /tmp/perf_rabbit.json
+          mkdir -p /tmp/hepqual_evidence
+          HEAD_SHA="$(git rev-parse HEAD)"
+          set +e
+          bash verus_jax/build.sh rabbit_jax/_verified_kernels.py --check
+          RC=$?
+          set -e
+          python - "$RC" "rabbit" "$HEAD_SHA" <<'PY'
+          import json, sys
+          from pathlib import Path
+          rc, fw, sha = int(sys.argv[1]), sys.argv[2], sys.argv[3]
+          Path(f"/tmp/hepqual_evidence/verus_status_{fw}.json").write_text(json.dumps({
+              "schema": 1, "kind": "verus_build", "framework": fw, "git_revision": sha,
+              "verdict": "PASS" if rc == 0 else "FAIL",
+              "detail": "Verus proofs & build succeeded" if rc == 0 else f"Verus build failed (rc={rc})",
+          }, indent=2) + "\n", encoding="utf-8")
+          PY
+          exit "$RC"
+
+      - name: Run hepqual guard, qualification, structural perf, and PR delta
+        run: |
+          mkdir -p /tmp/hepqual_evidence
+          PYTHONPATH=tools python -m hepqual guard --framework rabbit --json > /tmp/hepqual_evidence/guard_rabbit.json
+          PYTHONPATH=tools python -m hepqual run rabbit --tier pr --target cpu --seeds 2 --steps 6 --receipt /tmp/hepqual_evidence/qual_rabbit.json
+          PYTHONPATH=tools python -m hepqual verify /tmp/hepqual_evidence/qual_rabbit.json
+          PYTHONPATH=tools python -m hepqual bench rabbit --tier pr --mode structural --receipt /tmp/hepqual_evidence/perf_rabbit.json
+          PYTHONPATH=tools python -m hepqual verify /tmp/hepqual_evidence/perf_rabbit.json
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            PYTHONPATH=tools python -m hepqual delta rabbit \
+              --base "${{ github.event.pull_request.base.sha }}" \
+              --head HEAD \
+              --receipt /tmp/hepqual_evidence/delta_rabbit.json || true
+          fi
+
+      - name: Upload evidence receipts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: evidence-rabbit
+          path: /tmp/hepqual_evidence/*.json
+          if-no-files-found: ignore
+
+  pr-review-card:
+    name: Post Unified 3-Row PR Review Card
+    needs: [hepqual]
+    if: always() && github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Download evidence receipts
+        uses: actions/download-artifact@v4
+        with:
+          path: /tmp/all_evidence
+          pattern: evidence-*
+          merge-multiple: true
+
+      - name: Aggregate evidence from trusted BASE_SHA & render PR Review Card
+        id: prcheck
+        run: |
+          BASE_SHA="${{ github.event.pull_request.base.sha }}"
+          HEAD_SHA="${{ github.event.pull_request.head.sha }}"
+          TRUSTED_DIR="/tmp/trusted_review"
+          rm -rf "$TRUSTED_DIR" && mkdir -p "$TRUSTED_DIR"
+          if git cat-file -e "${BASE_SHA}:tools/hepqual/review.py" 2>/dev/null; then
+            git archive "$BASE_SHA" tools/hepqual | tar -xf - -C "$TRUSTED_DIR"
+            REVIEW_PYTHONPATH="$TRUSTED_DIR/tools"
+          else
+            REVIEW_PYTHONPATH="tools"
+          fi
+          set +e
+          PYTHONPATH="$REVIEW_PYTHONPATH" python -m hepqual review \
+            --base "$BASE_SHA" \
+            --head "$HEAD_SHA" \
+            --repo . \
+            --evidence-dir /tmp/all_evidence \
+            --require-evidence \
+            --json-out /tmp/review.json \
+            --markdown-out pr_audit_comment.md
+          RC=$?
+          set -e
+          if [ -s pr_audit_comment.md ]; then
+            { echo "<!-- verus-audit-pr-card -->"; cat pr_audit_comment.md; } > pr_audit_comment.tmp
+            mv pr_audit_comment.tmp pr_audit_comment.md
+            echo "post_comment=1" >> "$GITHUB_OUTPUT"
+          else
+            echo "post_comment=0" >> "$GITHUB_OUTPUT"
+          fi
+          echo "blocked=$([ "$RC" -ne 0 ] && echo 1 || echo 0)" >> "$GITHUB_OUTPUT"
+
+      - name: Post or update sticky PR comment
+        if: steps.prcheck.outputs.post_comment == '1'
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            const body = fs.readFileSync('pr_audit_comment.md', 'utf8');
+            const marker = '<!-- verus-audit-pr-card -->';
+            const { owner, repo } = context.repo;
+            const issue_number = context.issue.number;
+            const comments = await github.paginate(github.rest.issues.listComments, {
+              owner, repo, issue_number, per_page: 100
+            });
+            const existing = comments.find(c => c.body && c.body.includes(marker));
+            if (existing) {
+              await github.rest.issues.updateComment({ owner, repo, comment_id: existing.id, body });
+            } else {
+              await github.rest.issues.createComment({ owner, repo, issue_number, body });
+            }
+
+      - name: Fail check if PR review gate blocked
+        if: steps.prcheck.outputs.blocked == '1'
+        run: |
+          echo "PR blocked: proof escape, weakened check, or failed/missing qualification evidence."
+          exit 1

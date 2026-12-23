@@ -1,6 +1,7 @@
-# Protected acceptance criteria, qualification harness, and Verus proofs.
+# Protected acceptance criteria, policies, agent workflow, and CI gates.
 /tools/hepqual/ @JasonMoho
 /tools/verus_audit.py @JasonMoho
+/tools/pr_review.py @JasonMoho
+/.agents/ @JasonMoho
 /.github/workflows/ @JasonMoho
-/verus/ @JasonMoho
-/proofs/ @JasonMoho
+/verus/src/ @JasonMoho

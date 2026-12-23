@@ -18,7 +18,7 @@
 | **Model Dispatch, FP Execution & AD** | Wrong model selected, floating-point rounding/TF32 loss, or NaN gradients | `hepqual run` (FP64 reference parity, Taylor `R1`/`R2`, Hessian symmetry) + `ir_ad_fuzzer.py` | 7 |
 | **Cache, I/O & Serialization** | Binary ABI drift, stale cache reuse, or malformed HDF5/TFLite output | `boundary_guard.py` (C++17 ABI & sentinels) + round-trip / schema tests | 4 |
 | **FFI & Native Library Bridge** | C-ABI signature mismatch, missing shared library, or unhandled error code | Fail-closed `MissingArtifactError` / error-code tests + `boundary_guard.py` | 1 |
-| **CLI, Diagnostics & Wrappers** | Wrong CLI default, mislabeled plot/table output, or broken packaging | Unit tests, CLI regression tests, and PR review | 50 |
+| **CLI, Diagnostics & Wrappers** | Wrong CLI default, mislabeled plot/table output, or broken packaging | Unit tests, CLI regression tests, and PR review | 51 |
 
 ## Generated & Byte-Checked Files (Not Hand-Edited Glue)
 
@@ -93,6 +93,7 @@
 - `tools/hepqual/perf.py`
 - `tools/hepqual/receipts.py`
 - `tools/hepqual/review.py`
+- `tools/hepqual/status.py`
 - `tools/ir_ad_fuzzer.py`
 - `tools/pr_review.py`
 - `tools/verus_audit.py`

@@ -38,6 +38,9 @@ This repository follows a 3-layer architecture:
 Run from the repository root (prefix with `PYTHONPATH=tools` in standalone framework repositories where `hepqual` lives under `tools/hepqual/`):
 
 ```bash
+# 0. Inspect current repo state (proof coverage, native builds, budgets, docs)
+python -m hepqual status
+
 # 1. If Rust / Verus IR changed: verify proofs & regenerate emitted kernels/binaries
 bash verus/build.sh --check          # (or framework's verus/build.sh)
 

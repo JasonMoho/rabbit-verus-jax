@@ -23,6 +23,7 @@ from .paths import repo_root
 from .perf import run_structural_perf
 from .receipts import _git_out, build_receipt, combine_verdicts, save_receipt, verify_receipt
 from .review import build_review_manifest, render_compact_card
+from .status import collect_repo_status, render_status_text
 
 
 def _resolve_target(name: str) -> Target:
@@ -232,10 +233,15 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     p_rev.add_argument("--head", default="WORKTREE", help="Head git revision or WORKTREE")
     p_rev.add_argument("--repo", type=Path, default=None)
     p_rev.add_argument("--evidence-dir", type=Path, default=None)
+    p_rev.add_argument("--require-evidence", action="store_true", help="Fail closed if any touched framework is missing CI receipts")
     p_rev.add_argument("--narrate", action="store_true")
     p_rev.add_argument("--summary-file", type=Path, default=None)
     p_rev.add_argument("--json-out", type=Path, default=None)
     p_rev.add_argument("--markdown-out", type=Path, default=None)
+
+    p_st = sub.add_parser("status", help="One-screen human inspection of current repository proofs, budgets, and docs")
+    p_st.add_argument("--framework", default="all", help="Framework name or 'all'")
+    p_st.add_argument("--json", action="store_true")
 
     args = ap.parse_args(argv)
 
@@ -274,9 +280,23 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 )
         return 0 if report["verdict"] == "PASS" else 1
 
+    if args.cmd == "status":
+        st = collect_repo_status(framework=args.framework)
+        if args.json:
+            print(json.dumps(st, indent=2))
+        else:
+            print(render_status_text(st))
+        return 0
+
     if args.cmd == "review":
         repo = (args.repo or repo_root()).resolve()
-        manifest = build_review_manifest(repo, args.base, args.head, evidence_dir=args.evidence_dir)
+        manifest = build_review_manifest(
+            repo,
+            args.base,
+            args.head,
+            evidence_dir=args.evidence_dir,
+            require_evidence=bool(args.require_evidence),
+        )
         md = render_compact_card(manifest, narrate=bool(args.narrate), summary_file=args.summary_file)
         if args.json_out is not None:
             args.json_out.parent.mkdir(parents=True, exist_ok=True)

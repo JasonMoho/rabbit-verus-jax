@@ -366,6 +366,7 @@ def load_and_validate_evidence(
     """Load and cryptographically verify receipts/reports from `evidence_dir`."""
     ev: Dict[str, Any] = {
         "verus_audit": {},
+        "verus_build": {},
         "qualification": {},
         "structural": {},
         "measured": {},
@@ -400,7 +401,17 @@ def load_and_validate_evidence(
                 continue
 
         fw = str(data.get("framework", ""))
-        if data.get("kind") == "delta" and fw:
+        if data.get("kind") == "verus_build" and fw:
+            rec_rev = str(data.get("git_revision", ""))
+            if expected_head_sha and rec_rev and rec_rev != "unknown" and rec_rev != expected_head_sha:
+                ev["integrity_errors"].append({
+                    "file": p.name,
+                    "kind": "STALE_RECEIPT",
+                    "detail": f"{p.name} is for commit {rec_rev[:8]}, expected {expected_head_sha[:8]}",
+                })
+                continue
+            ev["verus_build"][fw] = data
+        elif data.get("kind") == "delta" and fw:
             ev["delta"][fw] = data
         elif "mode" in data and data.get("mode") in ("structural", "measured") and fw:
             ev[data["mode"]][fw] = data
@@ -426,6 +437,7 @@ def build_review_manifest(
     head: str,
     *,
     evidence_dir: Optional[Path] = None,
+    require_evidence: bool = False,
 ) -> Dict[str, Any]:
     """Build the canonical `review.json` manifest joining git diff, verus-audit, and hepqual evidence."""
     base_sha = _git_out(repo, ["rev-parse", base]) or base
@@ -466,6 +478,57 @@ def build_review_manifest(
     for err in ev["integrity_errors"]:
         findings.append({"severity": "BLOCKED", **err})
     findings.extend(weakened)
+
+    # Check live Verus build outcomes (Hole #6: failed build must BLOCK, never pass silently!)
+    for fw, vb in sorted(ev["verus_build"].items()):
+        if str(vb.get("verdict", "")) != "PASS":
+            findings.append({
+                "severity": "BLOCKED",
+                "kind": "verus_build_fail",
+                "target": fw,
+                "detail": str(vb.get("detail", "Verus proof verification or build failed")),
+            })
+
+    # Fail closed in CI (`--require-evidence`): if a code-bearing PR touched framework `fw`,
+    # missing Verus build, qualification, or structural receipts MUST block (never silent PASS!).
+    if require_evidence and not skip_comment and primary_type in ("M", "B", "P"):
+        for fw in frameworks:
+            missing_parts = [
+                k for k in ("verus_build", "qualification", "structural")
+                if fw not in ev[k]
+            ]
+            if missing_parts:
+                findings.append({
+                    "severity": "BLOCKED",
+                    "kind": "missing_ci_evidence",
+                    "target": fw,
+                    "detail": f"Required CI receipt(s) absent (upstream job likely failed): {', '.join(missing_parts)}",
+                })
+
+    # Surface non-zero numerical delta even when `hepqual run` passed (closes SCETlib shared-ref blind spot!)
+    for fw, d in sorted(ev["delta"].items()):
+        if d.get("verdict") == "PASS" and not d.get("identical") and (d.get("max_rel_shift") or 0.0) > 1e-13:
+            obs = d.get("observables") or {}
+            top_k = max(obs, key=lambda k: obs[k].get("max_rel", 0.0)) if obs else "output"
+            pt = obs[top_k].get("point", "") if top_k in obs else ""
+            findings.append({
+                "severity": "REVIEW",
+                "kind": "physics_output_shifted",
+                "target": fw,
+                "detail": f"Base-vs-head `{top_k}` shifted by `max rel {d['max_rel_shift']:.2e}`" + (f" at `{pt}`" if pt else ""),
+            })
+
+    # GPU/sharding surface check (Hole #6b: CPU CI cannot verify GPU OOM / CUDA kernels)
+    gpu_touched = [f for f in changed_files if any(k in f.lower() for k in ("_sharding.py", "_slot_store.py", "gpu_plan.rs", "slot_plan.rs", "gpu_kernel"))]
+    if gpu_touched:
+        has_gpu_qual = any(str(q.get("target", "cpu")).lower() != "cpu" and q.get("verdict") == "PASS" for q in ev["qualification"].values())
+        if not has_gpu_qual:
+            findings.append({
+                "severity": "NEEDS_EVIDENCE",
+                "kind": "gpu_verification_pending",
+                "target": ", ".join(frameworks) or "gpu",
+                "detail": "GPU/sharding code changed with CPU-only receipts; run `hepqual run <fw> --target v100` on dedicated GPU before release.",
+            })
 
     for bucket in ("qualification", "structural", "measured", "compare", "guard", "delta"):
         for fw, rec in sorted(ev[bucket].items()):
@@ -555,6 +618,15 @@ def _grounded_summary(manifest: Mapping[str, Any], *, narrate: bool = False, sum
         if any(f["kind"] == "qualification_fail" for f in findings):
             return lead + " CI blocked because outputs differ from the frozen FP64 reference—if intentional, update the reference and justify it; otherwise revert."
         return lead
+    # Hole #7: Surface pure-Rust floating-point math edits (e.g. narf, guinea-pig) right on the top card
+    rust_math_fns = [
+        f"`{fw}:{d.get('name', '?')}`"
+        for fw, rep in sorted((ev.get("verus_audit") or {}).items())
+        for d in ((rep.get("surfaces", {}).get("numeric_ir_in_verus", {}) or {}).get("details") or [])
+    ]
+    if rust_math_fns:
+        shown = ", ".join(rust_math_fns[:4]) + (f" (+{len(rust_math_fns) - 4} more)" if len(rust_math_fns) > 4 else "")
+        return f"Modified floating-point Rust math in {shown}. Verify numerical shift and conservation/parity tests."
     if manifest.get("primary_type") == "P":
         if any(f["kind"].startswith(("policy_", "tolerance_")) for f in findings):
             return "Performance edit accompanied by weakened policy ceilings or tolerances—revert the loosened checks or get explicit owner sign-off."
@@ -665,12 +737,13 @@ def render_compact_card(
                 w_bits.append(f"`{fw}` `{cr.get('attributed_factor')}`: **{wm['speedup']:.2f}x** CI `[{wm['ci_low']:.3f}, {wm['ci_high']:.3f}]`")
         rows.append(("Work & memory (`hepqual bench`)", w_res, "; ".join(w_bits)))
 
-    # Row 3: Proofs & Policies (`verus-audit` + weakening checks)
-    weak_bad = [b for b in blockers if b["kind"].startswith(("verus:", "policy_", "tolerance_", "test_skip", "INVALID_", "STALE_"))]
+    # Row 3: Proofs & Policies (`verus-audit` + live Verus build + weakening checks)
+    weak_bad = [b for b in blockers if b["kind"].startswith(("verus:", "verus_build", "missing_ci_evidence", "policy_", "tolerance_", "test_skip", "INVALID_", "STALE_"))]
     if weak_bad:
-        rows.append(("Proofs & policies (`verus-audit`)", "**FAIL**", f"{len(weak_bad)} weakening/integrity blocker(s)"))
-    elif ev.get("verus_audit") or qual_map or st_map:
-        rows.append(("Proofs & policies (`verus-audit`)", "**PASS**", "0 proof escapes, no checks weakened"))
+        rows.append(("Proofs & policies (`verus-audit`)", "**FAIL**", "; ".join(f"{b['kind']} (`{b['target']}`)" for b in weak_bad[:2])))
+    elif ev.get("verus_build") or ev.get("verus_audit") or qual_map or st_map:
+        vb_note = "Verus build PASS, " if ev.get("verus_build") else ""
+        rows.append(("Proofs & policies (`verus-audit`)", "**PASS**", f"{vb_note}0 proof escapes, no checks weakened"))
 
     if rows:
         lines.extend(["| Gate | Result | Notes |", "| :--- | :--- | :--- |"])
@@ -714,6 +787,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     ap.add_argument("--head", default="WORKTREE", help="Head git revision or WORKTREE")
     ap.add_argument("--repo", type=Path, default=None)
     ap.add_argument("--evidence-dir", type=Path, default=None)
+    ap.add_argument("--require-evidence", action="store_true", help="Fail closed if any touched framework is missing CI receipts")
     ap.add_argument("--narrate", action="store_true", help="Optionally invoke grounded narrator via HEPQUAL_NARRATE_CMD")
     ap.add_argument("--summary-file", type=Path, default=None)
     ap.add_argument("--json-out", type=Path, default=None)
@@ -721,7 +795,13 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     args = ap.parse_args(argv)
 
     repo = (args.repo or repo_root()).resolve()
-    manifest = build_review_manifest(repo, args.base, args.head, evidence_dir=args.evidence_dir)
+    manifest = build_review_manifest(
+        repo,
+        args.base,
+        args.head,
+        evidence_dir=args.evidence_dir,
+        require_evidence=bool(args.require_evidence),
+    )
     md = render_compact_card(manifest, narrate=bool(args.narrate), summary_file=args.summary_file)
 
     if args.json_out is not None:
