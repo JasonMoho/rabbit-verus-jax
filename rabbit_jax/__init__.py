@@ -15,18 +15,15 @@ Provides:
 from __future__ import annotations
 
 import os
-
-os.environ.setdefault("JAX_USE_SIMPLIFIED_JAXPR_CONSTANTS", "1")
 from pathlib import Path
 
 os.environ.setdefault("XLA_PYTHON_CLIENT_PREALLOCATE", "false")
-if "xla_gpu_autotune_level" not in os.environ.get("XLA_FLAGS", ""):
-    _cur_xla = os.environ.get("XLA_FLAGS", "").strip()
-    os.environ["XLA_FLAGS"] = (f"{_cur_xla} --xla_gpu_autotune_level=0").strip()
 
 import jax
 
 jax.config.update("jax_enable_x64", True)
+# Disable implicit TF32 matmul downcasting on Hopper/Ada/Ampere GPUs (H100/H200/L40S).
+jax.config.update("jax_default_matmul_precision", "highest")
 if not os.environ.get("VERIFIED_HEP_DISABLE_XLA_CACHE"):
     _xla_cache = os.environ.get("JAX_COMPILATION_CACHE_DIR") or str(Path.home() / ".cache" / "verified_hep_xla")
     try:
@@ -37,22 +34,6 @@ if not os.environ.get("VERIFIED_HEP_DISABLE_XLA_CACHE"):
     except Exception:
         pass
 
-from ._verified_dispatch import (
-    CovMode,
-    DebiasCovMode,
-    DebiasMode,
-    FitDispatchPlan,
-    FitDispatchRequest,
-    GlobalImpactsOutcome,
-    SnapshotRestoreMode,
-    build_fit_dispatch_plan,
-    choose_fold_chunk_size,
-    choose_fold_chunk_size_safe,
-    choose_global_impacts_chunk_size,
-    choose_global_impacts_chunk_size_safe,
-    choose_hessian_batch_size,
-    choose_hessian_batch_size_safe,
-)
 from .bbstat import (
     VALID_BIN_BY_BIN_STAT_TYPES,
     JaxBinByBinStat,
@@ -191,20 +172,6 @@ __all__ = [
     "CompositeParamModel",
     "load_model",
     "load_models",
-    "CovMode",
-    "DebiasMode",
-    "DebiasCovMode",
-    "GlobalImpactsOutcome",
-    "SnapshotRestoreMode",
-    "FitDispatchRequest",
-    "FitDispatchPlan",
-    "build_fit_dispatch_plan",
-    "choose_fold_chunk_size",
-    "choose_fold_chunk_size_safe",
-    "choose_hessian_batch_size",
-    "choose_hessian_batch_size_safe",
-    "choose_global_impacts_chunk_size",
-    "choose_global_impacts_chunk_size_safe",
     "JaxBinByBinStat",
     "VALID_BIN_BY_BIN_STAT_TYPES",
     "solve_quad_eq",

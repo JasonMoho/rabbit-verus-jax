@@ -1,0 +1,50 @@
+name: Qualification Harness (hepqual)
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  qualify:
+    name: Verus Build + hepqual Guard & Qualification (rabbit)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install Rust 1.100.1 & Verus (pinned release)
+        env:
+          VERUS_TAG: "release/0.2026.12.13.c2ee748"
+        run: |
+          rustup toolchain install 1.100.1
+          VERUS_URL=$(curl -fsSL "https://api.github.com/repos/verus-lang/verus/releases/tags/${VERUS_TAG}" \
+            | python3 -c "import json,sys; assets=json.load(sys.stdin)['assets']; print(next(a['browser_download_url'] for a in assets if 'x86-linux' in a['name'] and a['name'].endswith('.zip')))")
+          mkdir -p "$HOME/.local/verus"
+          curl -fsSL "$VERUS_URL" -o /tmp/verus.zip
+          unzip -q /tmp/verus.zip -d "$HOME/.local/verus"
+          VERUS_BIN="$(find "$HOME/.local/verus" -name verus -type f | head -n 1)"
+          chmod +x "$VERUS_BIN"
+          echo "VERUS_BIN=${VERUS_BIN}" >> "$GITHUB_ENV"
+          echo "$(dirname "$VERUS_BIN")" >> "$GITHUB_PATH"
+          echo "$HOME/.rustup/toolchains/1.100.1-x86_64-unknown-linux-gnu/bin" >> "$GITHUB_PATH"
+
+      - name: Install numeric dependencies
+        run: python -m pip install --quiet numpy scipy h5py jax
+
+      - name: Verify Verus proofs & build native core
+        run: bash verus/build.sh rabbit_jax/_verified_kernels.py --check
+
+      - name: Run hepqual guard, qualification, and receipt verification
+        env:
+          PYTHONPATH: tools
+        run: |
+          python -m hepqual guard --framework "rabbit"
+          python -m hepqual run "rabbit" --tier pr --target cpu --seeds 2 --steps 6 --receipt /tmp/hepqual_receipt.json
+          python -m hepqual verify /tmp/hepqual_receipt.json

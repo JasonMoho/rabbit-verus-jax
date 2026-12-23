@@ -1,0 +1,6 @@
+# Protected acceptance criteria, qualification harness, and Verus proofs.
+/tools/hepqual/ @JasonMoho
+/tools/verus_audit.py @JasonMoho
+/.github/workflows/ @JasonMoho
+/verus/ @JasonMoho
+/proofs/ @JasonMoho

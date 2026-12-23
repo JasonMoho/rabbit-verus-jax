@@ -1,0 +1,217 @@
+"""Command-line entry point for the universal `hepqual` qualification harness."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Sequence
+
+import numpy as np
+
+from .adapters import load_adapters
+from .contracts import CheckResult, FrameworkSpec, MissingArtifactError, Target
+from .fuzz import run_fault_injection, run_trajectory_fuzz
+from .guards import run_all_guards
+from .hardware import detect_hardware_fingerprint, qualify_full_executables, target_matches_runtime
+from .numerics import check_derivative_identities, multi_scale_taylor_check
+from .receipts import build_receipt, combine_verdicts, save_receipt, verify_receipt
+
+
+def _resolve_target(name: str) -> Target:
+    low = name.strip().lower()
+    if low == "cpu":
+        return Target(name="cpu", platform="cpu")
+    return Target(name=low, platform="gpu")
+
+
+def qualify_framework(
+    spec: FrameworkSpec,
+    target: Target,
+    *,
+    tier: str = "pr",
+    seeds: Sequence[int] = (101, 202),
+    n_steps: int = 6,
+    sign_key: Optional[Path] = None,
+) -> Any:
+    hw = detect_hardware_fingerprint()
+    checks: List[CheckResult] = []
+    exec_configs: List[Dict[str, Any]] = []
+    limitations: List[str] = []
+
+    ok_hw, hw_msg = target_matches_runtime(target, hw)
+    if not ok_hw:
+        checks.append(CheckResult("target_hardware", "MISSING_EVIDENCE", hw_msg, {"hardware": hw}))
+        limitations.append(f"Target hardware '{target.name}' not present on host ({hw_msg}).")
+        return build_receipt(
+            framework=spec.name,
+            tier=tier,
+            target=target.name,
+            hardware=hw,
+            execution_configs=exec_configs,
+            checks=checks,
+            limitations=limitations,
+            sign_key=sign_key,
+        )
+
+    size = "large" if tier == "release" else "small"
+    try:
+        fuzz_res, observed_cfgs = run_trajectory_fuzz(spec, target, seeds=seeds, n_steps=n_steps, size=size)
+    except MissingArtifactError as exc:
+        checks.append(CheckResult("native_artifact", "MISSING_EVIDENCE", str(exc)))
+        limitations.append(str(exc))
+        return build_receipt(
+            framework=spec.name,
+            tier=tier,
+            target=target.name,
+            hardware=hw,
+            execution_configs=exec_configs,
+            checks=checks,
+            limitations=limitations,
+            sign_key=sign_key,
+        )
+    checks.append(fuzz_res)
+    exec_configs.extend(observed_cfgs)
+
+    fi_res = run_fault_injection(spec, target, seed=int(seeds[0]) + 500)
+    checks.append(fi_res)
+
+    # Smooth contracts: multi-scale median-slope Taylor + adjoint/Hessian symmetry + full-executable check
+    contract = spec.contract()
+    rng = np.random.default_rng(int(seeds[0]) + 999)
+    case = spec.gen_case(rng, "small")
+    cfgs = list(spec.config_space(target))
+    if cfgs:
+        prod = spec.build(cfgs[0], case)
+        try:
+            checks.append(qualify_full_executables(prod, contract, target))
+            if contract.kind == "smooth":
+                traj = [q for q in spec.gen_trajectory(rng, case, 4) if isinstance(q, dict) and "p" in q]
+                if len(traj) >= 2:
+                    p0 = np.asarray(traj[1]["p"], dtype=np.float64)
+                    v1 = np.asarray(traj[1]["v"], dtype=np.float64)
+                    v2 = rng.normal(0.0, 0.05, size=v1.shape)
+                    v2[0] = -0.0012
+                    val_fn = lambda q: prod.observe({"p": q, "v": v1}).outputs["values"]
+                    jac_fn = lambda q: prod.observe({"p": q, "v": v1}).outputs["jacobian"]
+                    hvp_fn = lambda q, tv: prod.observe({"p": q, "v": tv}).outputs["hvp"]
+                    f0 = np.asarray(val_fn(p0), dtype=np.float64)
+                    w_proj = np.linspace(0.7, 1.3, f0.size, dtype=np.float64) if f0.size > 0 else np.ones(1)
+                    checks.append(
+                        multi_scale_taylor_check(
+                            val_fn,
+                            jac_fn,
+                            hvp_fn,
+                            p0,
+                            v1,
+                            weights=w_proj,
+                            require_nonzero_curvature=contract.require_nonzero_curvature,
+                        )
+                    )
+                    checks.append(
+                        check_derivative_identities(
+                            jac_fn,
+                            hvp_fn,
+                            p0,
+                            v1,
+                            v2,
+                            w_proj,
+                            rtol=contract.grad_rtol,
+                            atol=contract.atol,
+                        )
+                    )
+        finally:
+            prod.close()
+
+    # Optional framework-specific extra checks (e.g. counting/stochastic/artifact invariants)
+    extra_fn = getattr(spec, "extra_checks", None)
+    if callable(extra_fn):
+        checks.extend(extra_fn(target, rng))
+
+    return build_receipt(
+        framework=spec.name,
+        tier=tier,
+        target=target.name,
+        hardware=hw,
+        execution_configs=exec_configs,
+        checks=checks,
+        limitations=limitations,
+        sign_key=sign_key,
+    )
+
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    ap = argparse.ArgumentParser(description="Universal qualification harness (`hepqual`) for verified-hep.")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+
+    p_run = sub.add_parser("run", help="Run qualification suite for one framework or 'all'")
+    p_run.add_argument("framework", help="Framework name or 'all'")
+    p_run.add_argument("--tier", choices=["pr", "nightly", "release"], default="pr")
+    p_run.add_argument("--target", default="cpu", help="Named target hardware: cpu, v100, h200, gpu")
+    p_run.add_argument("--seeds", type=int, default=2)
+    p_run.add_argument("--steps", type=int, default=6)
+    p_run.add_argument("--receipt", type=Path, default=None)
+    p_run.add_argument("--sign-key", type=Path, default=None)
+    p_run.add_argument("--json", action="store_true")
+
+    p_guard = sub.add_parser("guard", help="Run anti-creep architectural and emit_jax translation guards")
+    p_guard.add_argument("--framework", default="all", help="Framework scope or 'all'")
+    p_guard.add_argument("--json", action="store_true")
+
+    p_ver = sub.add_parser("verify", help="Verify canonical sha256 digest of a saved receipt")
+    p_ver.add_argument("receipt_path", type=Path)
+
+    args = ap.parse_args(argv)
+
+    if args.cmd == "guard":
+        res = run_all_guards(framework=args.framework)
+        verdict = combine_verdicts(res)
+        if args.json:
+            print(json.dumps({"verdict": verdict, "checks": [c.to_dict() for c in res]}, indent=2))
+        else:
+            print(f"=== hepqual guard: {verdict} ===")
+            for c in res:
+                print(f"  [{c.verdict}] {c.name}: {c.detail}")
+        return 0 if verdict == "PASS" else 1
+
+    if args.cmd == "verify":
+        ok = verify_receipt(args.receipt_path)
+        print(f"RECEIPT {'VALID' if ok else 'INVALID'}: {args.receipt_path}")
+        return 0 if ok else 1
+
+    adapters = load_adapters()
+    target = _resolve_target(args.target)
+    names = list(adapters.keys()) if args.framework == "all" else [args.framework]
+    seeds = tuple(101 * (i + 1) for i in range(max(1, int(args.seeds))))
+
+    all_ok = True
+    receipts: Dict[str, Any] = {}
+    for name in names:
+        if name not in adapters:
+            print(f"ERROR: unknown framework '{name}' (available: {sorted(adapters)})", file=sys.stderr)
+            return 2
+        rec = qualify_framework(
+            adapters[name],
+            target,
+            tier=args.tier,
+            seeds=seeds,
+            n_steps=int(args.steps),
+            sign_key=args.sign_key,
+        )
+        receipts[name] = rec.to_dict()
+        if args.receipt is not None:
+            out_p = args.receipt if len(names) == 1 else args.receipt.with_name(f"{args.receipt.stem}_{name}{args.receipt.suffix}")
+            save_receipt(rec, out_p)
+        if rec.verdict != "PASS":
+            all_ok = False
+
+    if args.json:
+        print(json.dumps(receipts, indent=2))
+    else:
+        for name, rdict in receipts.items():
+            print(f"=== hepqual [{name}] ({rdict['target']}/{rdict['tier']}): {rdict['verdict']} ===")
+            for c in rdict["checks"]:
+                print(f"  [{c['verdict']}] {c['name']}: {c['detail']}")
+            print(f"  receipt_sha256: {rdict['receipt_sha256'][:16]}...")
+    return 0 if all_ok else 1

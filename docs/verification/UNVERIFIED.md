@@ -16,7 +16,7 @@
 </details>
 
 <details>
-<summary><strong>Wrappers & CLI (Python scripts, plotting, entrypoints)</strong> — 40 files</summary>
+<summary><strong>Wrappers & CLI (Python scripts, plotting, entrypoints)</strong> — 52 files</summary>
 
 - `bin/rabbit_fit.py`
 - `bin/rabbit_text2hdf5.py`
@@ -56,6 +56,18 @@
 - `rabbit_jax/io_and_aux.py`
 - `rabbit_jax/mcstat.py`
 - `rabbit_jax/param_models.py`
+- `tools/hepqual/__init__.py`
+- `tools/hepqual/__main__.py`
+- `tools/hepqual/adapters/__init__.py`
+- `tools/hepqual/adapters/rabbit.py`
+- `tools/hepqual/cli.py`
+- `tools/hepqual/contracts.py`
+- `tools/hepqual/fuzz.py`
+- `tools/hepqual/guards.py`
+- `tools/hepqual/hardware.py`
+- `tools/hepqual/numerics.py`
+- `tools/hepqual/paths.py`
+- `tools/hepqual/receipts.py`
 - `tools/ir_ad_fuzzer.py`
 - `tools/verus_audit.py`
 
