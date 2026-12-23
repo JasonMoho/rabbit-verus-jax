@@ -2912,6 +2912,50 @@ def render_contracts_markdown(audit: RepoAudit, title: Optional[str] = None) -> 
     return "\n".join(lines)
 
 
+def _dedup_observable_guards(guards: Sequence[str]) -> List[str]:
+    """Collapse contradictory inner/outer IR guards on the same condition, keeping the outermost return value."""
+    by_cond: Dict[str, str] = {}
+    order: List[str] = []
+    for g in guards:
+        m = re.match(r"^(when\s+\$[^$]+\$),\s*(.+)$", g.strip())
+        if m:
+            ck = m.group(1)
+            if ck not in by_cond:
+                order.append(ck)
+                # Keep the first (outermost observable) guard for this condition
+                by_cond[ck] = g.strip().replace("guarded term returns", "returns")
+        else:
+            if g not in by_cond:
+                order.append(g)
+                by_cond[g] = g
+    return [by_cond[k] for k in order]
+
+
+def _latex_to_terminal_math(latex: str) -> str:
+    """Convert rendered LaTeX formula block into clean, readable Unicode math for terminal output."""
+    s = latex.replace("$$", "").replace(r"\begin{aligned}", "").replace(r"\end{aligned}", "")
+    s = s.replace(r"\left(", "(").replace(r"\right)", ")").replace(r"\left[", "[").replace(r"\right]", "]")
+    s = s.replace(r"\left|", "|").replace(r"\right|", "|").replace(r"\!", "").replace(r"\;", " ")
+    s = s.replace("&=", "=").replace(r"\\", "\n")
+    s = s.replace(r"\lambda_\infty", "λ∞").replace(r"\Delta\lambda_2", "Δλ₂").replace(r"\lambda_2", "λ₂")
+    s = s.replace(r"\lambda_4", "λ₄").replace(r"\lambda_6", "λ₆").replace(r"\theta", "θ").replace(r"\alpha_s", "αs")
+    s = s.replace(r"b_T", "bT").replace(r"s_{\mathrm{sp}}", "s_sp").replace(r"\cdot", "·").replace(r"\le", "≤").replace(r"\ge", "≥").replace(r"\neq", "≠")
+    s = re.sub(r"\\operatorname\{([^}]+)\}", r"\1", s)
+    s = re.sub(r"\\mathrm\{([^}]+)\}", r"\1", s)
+    s = re.sub(r"\\text\{([^}]+)\}", r"\1", s)
+    s = re.sub(r"\\(exp|tanh|sinh|cosh|sin|cos|tan|ln|sqrt|max|min)", r"\1", s)
+    s = re.sub(r"t_\{(\d+)\}", r"t\1", s)
+    s = re.sub(r"\^\{([^{}]+)\}", r"^\1", s)
+    for _ in range(5):
+        s2 = re.sub(r"\\frac\{([^{}]+)\}\{([^{}]+)\}", r"(\1)/(\2)", s)
+        if s2 == s:
+            break
+        s = s2
+    s = s.replace(r"\begin{cases}", "piecewise(").replace(r"\end{cases}", ")")
+    lines = ["    " + ln.strip() for ln in s.splitlines() if ln.strip()]
+    return "\n".join(lines)
+
+
 def _build_rust_kernel_meta(
     audit: RepoAudit,
     repo_root: Path,
@@ -3201,8 +3245,7 @@ def write_docs_tree(
                 page_lines.append(latex_block)
                 meta_bullets: List[str] = []
                 if guards:
-                    # Deduplicate identical guard notes cleanly
-                    uniq_g = list(dict.fromkeys(guards))
+                    uniq_g = _dedup_observable_guards(guards)
                     meta_bullets.append("**Edge-case / AD guards:** " + "; ".join(uniq_g))
                 if kmeta.get("guarantees"):
                     meta_bullets.append("**Structurally proved (Verus):** " + "; ".join(kmeta["guarantees"]))
@@ -4173,7 +4216,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                         "doc": re.sub(r"\s*\[returns:[^\]]+\]", "", doc).strip() or kmeta.get("doc", ""),
                         "latex": latex_block,
                         "params": params,
-                        "guards": list(dict.fromkeys(guards)),
+                        "guards": _dedup_observable_guards(guards),
                         "proved": kmeta.get("guarantees", []),
                         "builder": kmeta.get("src_label", ""),
                         "tests": (aud.test_witnesses.get(f"build_{fn_name}", []) or aud.test_witnesses.get(fn_name, []))[:3],
@@ -4203,9 +4246,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 print(f"=== {m['name']} ({m['topic']}) ===")
                 if m["doc"]:
                     print(f"  Summary:  {m['doc']}")
-                print(f"  Formula:\n{m['latex']}")
+                print("  Formula:")
+                print(_latex_to_terminal_math(m["latex"]))
                 if m["guards"]:
-                    print(f"  Guards:   {'; '.join(m['guards'])}")
+                    g_clean = "; ".join(_latex_to_terminal_math(g).strip().replace("$", "") for g in m["guards"])
+                    print(f"  Edge case: {g_clean}")
                 print(f"  Proved:   {'; '.join(m['proved']) if m['proved'] else 'Structurally well-scoped IR + byte-checked JAX emission'}")
                 print("  Checked:  FP64 reference parity, Taylor R1/R2, and AD-NaN corners via hepqual / ir_ad_fuzzer")
                 if m["builder"]:

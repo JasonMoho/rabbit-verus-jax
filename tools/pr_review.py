@@ -18,8 +18,10 @@ Produces:
 from __future__ import annotations
 
 import argparse
+import difflib
 import hashlib
 import json
+import os
 import re
 import subprocess
 import sys
@@ -399,6 +401,115 @@ def load_and_validate_evidence(
     return ev
 
 
+def _humanize_check_failure(bucket: str, check: Mapping[str, Any]) -> str:
+    """Turn raw hepqual check diagnostics into a crisp 1-sentence physicist-readable reason."""
+    cname = str(check.get("name", bucket))
+    raw = str(check.get("detail", "")).strip()
+    metrics = check.get("metrics") or {}
+    if cname == "trajectory_fuzz":
+        det = str(metrics.get("failed_detail", raw))
+        m = re.search(r"Numeric mismatch in '([^']+)':\s*max_rel=([0-9eE.+-]+).*?\(rtol=([0-9eE.+-]+)", det)
+        if m:
+            return f"Differs from frozen FP64 reference in `{m.group(1)}` (`max rel {m.group(2)}` > limit `{m.group(3)}`)"
+        # Strip noisy seed/cfg prefixes if present
+        det = re.sub(r"^seed=\d+,\s*cfg=\{[^}]*\},\s*step=\d+:\s*", "", raw)
+        return f"Reference mismatch: {det}"
+    if cname == "fault_injection":
+        return f"Transactional rollback failed: {raw}"
+    if cname == "multi_scale_taylor":
+        return f"Derivative smoothness check failed: {raw}"
+    return f"{cname}: {raw}"
+
+
+def _extract_inline_formula_diff(before_latex: str, after_latex: str) -> str:
+    """Extract a concise inline token diff (e.g. `15 -> 15.1`) between two LaTeX formula strings."""
+    if not before_latex or not after_latex or before_latex == after_latex:
+        return ""
+    tok_re = re.compile(r"\\[A-Za-z]+|[0-9]+(?:\.[0-9]+)?|[A-Za-z_][A-Za-z0-9_]*|[^\s]")
+    bt = tok_re.findall(before_latex)
+    at = tok_re.findall(after_latex)
+    sm = difflib.SequenceMatcher(a=bt, b=at)
+    changes: List[str] = []
+    for tag, i1, i2, j1, j2 in sm.get_opcodes():
+        if tag == "equal":
+            continue
+        old_s = " ".join(bt[i1:i2]).strip()
+        new_s = " ".join(at[j1:j2]).strip()
+        if tag == "replace":
+            changes.append(f"`{old_s}` → `{new_s}`")
+        elif tag == "insert":
+            changes.append(f"added `{new_s}`")
+        elif tag == "delete":
+            changes.append(f"removed `{old_s}`")
+    return "; ".join(changes[:4])
+
+
+def _grounded_agent_summary(manifest: Mapping[str, Any], *, narrate: bool = False, summary_file: Optional[Path] = None) -> str:
+    """Return a concise 1-2 sentence plain-English summary strictly grounded in `manifest`."""
+    if summary_file is not None and summary_file.is_file():
+        txt = summary_file.read_text(encoding="utf-8").strip()
+        if txt:
+            return txt
+
+    if narrate:
+        # Optional grounded LLM narration when explicitly enabled and Claude/OpenAI CLI or API is present
+        slim = {
+            "decision": manifest.get("decision"),
+            "primary_type": manifest.get("primary_type"),
+            "frameworks": manifest.get("frameworks"),
+            "findings": manifest.get("findings", [])[:5],
+            "formula_changes": [
+                {"fw": fw, "name": fd.get("name"), "kind": fd.get("kind"), "diff": _extract_inline_formula_diff(fd.get("before_latex", ""), fd.get("after_latex", ""))}
+                for fw, rep in (manifest.get("evidence", {}).get("verus_audit") or {}).items()
+                for fd in (rep.get("formula_diffs") or [])
+            ],
+            "delta": {
+                fw: {"identical": d.get("identical"), "max_rel_shift": d.get("max_rel_shift")}
+                for fw, d in (manifest.get("evidence", {}).get("delta") or {}).items()
+            },
+        }
+        prompt = (
+            "Write 1-2 crisp plain-English sentences summarizing this GitHub PR for a CMS physicist reviewer. "
+            "Cite ONLY numbers and facts present in the JSON below. Never invent numbers, never soften a BLOCKED verdict.\n\n"
+            + json.dumps(slim, indent=2)
+        )
+        if os.environ.get("HEPQUAL_NARRATE_CMD"):
+            proc = subprocess.run(
+                os.environ["HEPQUAL_NARRATE_CMD"],
+                shell=True,
+                input=prompt,
+                capture_output=True,
+                text=True,
+                timeout=30,
+                check=False,
+            )
+            if proc.returncode == 0 and proc.stdout.strip():
+                return proc.stdout.strip()
+
+    # Deterministic plain-English fallback (always clean, zero raw dicts)
+    ptype = str(manifest.get("primary_type", "T"))
+    ev = manifest.get("evidence", {})
+    findings = list(manifest.get("findings") or [])
+    fdiffs = [
+        (fw, fd)
+        for fw, rep in sorted((ev.get("verus_audit") or {}).items())
+        for fd in (rep.get("formula_diffs") or [])
+    ]
+    if fdiffs:
+        fw, fd = fdiffs[0]
+        tok = _extract_inline_formula_diff(fd.get("before_latex", ""), fd.get("after_latex", ""))
+        verb = "Updated" if fd.get("kind") == "modified" else fd.get("kind", "Changed").capitalize()
+        base_s = f"{verb} `{fd['name']}`" + (f" ({tok})" if tok else "") + "."
+        if any(f["kind"] == "qualification_fail" for f in findings):
+            return base_s + " Output differs from the frozen FP64 reference—if this physics change is intentional, update the reference and justify it; otherwise revert."
+        return base_s
+    if ptype == "P":
+        if any(f["kind"].startswith(("policy_", "tolerance_")) for f in findings):
+            return "Performance edit accompanied by weakened policy ceilings or numerical tolerances—revert the loosened checks or get explicit owner sign-off."
+        return "Performance/memory change with no physics formulas modified."
+    return ""
+
+
 def build_review_manifest(
     repo: Path,
     base: str,
@@ -451,7 +562,7 @@ def build_review_manifest(
             v = str(rec.get("verdict", ""))
             if v == "FAIL":
                 bad = [c for c in rec.get("checks", []) if c.get("verdict") == "FAIL"]
-                detail = "; ".join(f"{c.get('name')}: {c.get('detail')}" for c in bad[:3]) or f"{bucket} failed"
+                detail = "; ".join(_humanize_check_failure(bucket, c) for c in bad[:3]) or f"{bucket} failed"
                 findings.append({"severity": "BLOCKED", "kind": f"{bucket}_fail", "target": fw, "detail": detail})
             elif v in ("MISSING_EVIDENCE", "INCONCLUSIVE"):
                 findings.append({"severity": "NEEDS_EVIDENCE", "kind": f"{bucket}_{v.lower()}", "target": fw, "detail": f"{bucket} returned {v}"})
@@ -492,7 +603,12 @@ def build_review_manifest(
     }
 
 
-def render_compact_card(manifest: Mapping[str, Any]) -> str:
+def render_compact_card(
+    manifest: Mapping[str, Any],
+    *,
+    narrate: bool = False,
+    summary_file: Optional[Path] = None,
+) -> str:
     """Render one crisp 6-12 line physicist-first PR Review Card from `review.json`."""
     if manifest.get("skip_comment"):
         return ""
@@ -522,6 +638,10 @@ def render_compact_card(manifest: Mapping[str, Any]) -> str:
 
     lines: List[str] = [f"### {badge} · `{scope}` · {type_name}", ""]
 
+    summary = _grounded_agent_summary(manifest, narrate=narrate, summary_file=summary_file)
+    if summary:
+        lines.extend([summary, ""])
+
     # 1. Prominent blockers / weakened-check alerts (always visible, every archetype)
     blockers = [f for f in findings if f["severity"] == "BLOCKED"]
     review_alerts = [f for f in findings if f["severity"] in ("REVIEW", "NEEDS_EVIDENCE")]
@@ -542,7 +662,7 @@ def render_compact_card(manifest: Mapping[str, Any]) -> str:
             lines.append("**No checks weakened.** **Approve:** " + "; ".join(manifest.get("required_reviews", [])) + ".")
         return "\n".join(lines)
 
-    # 3. Formula diffs (Type M or guard-only Type B)
+    # 3. Formula changes: inline token diff up front; full LaTeX collapsed cleanly
     all_fdiffs: List[Tuple[str, Dict[str, Any]]] = []
     for fw, rep in sorted((ev.get("verus_audit") or {}).items()):
         for fd in rep.get("formula_diffs") or []:
@@ -550,24 +670,23 @@ def render_compact_card(manifest: Mapping[str, Any]) -> str:
     if all_fdiffs:
         for fw, fd in all_fdiffs[:3]:
             tag = "Guard updated" if fd.get("guard_only") else fd.get("kind", "changed").capitalize()
-            lines.append(f"**{tag}:** `{fw}:{fd['name']}`" + (f" — *{fd['doc']}*" if fd.get("doc") else ""))
-            if fd.get("after_latex"):
-                lines.append("")
-                lines.append(fd["after_latex"])
+            tok_diff = _extract_inline_formula_diff(fd.get("before_latex", ""), fd.get("after_latex", ""))
+            suffix = f": {tok_diff}" if tok_diff else ""
+            lines.append(f"**{tag}:** `{fw}:{fd['name']}`{suffix}")
             if fd.get("guard_only") and fd.get("guards_added"):
                 lines.append("Guard added: " + "; ".join(fd["guards_added"]))
-            lines.append("")
+        lines.append("")
 
-    # 4. Impact summary table (numerical delta + qualification + structural work + measured compare)
+    # 4. Impact summary table (numerical delta with physical point + qualification + structural work + measured compare)
     impact_rows: List[Tuple[str, str, str]] = []
     for fw, d in sorted((ev.get("delta") or {}).items()):
         if d.get("identical"):
-            impact_rows.append((f"`{fw}` output shift (`hepqual delta`)", "Identical (`0.0`)", "Pinned synthetic scenario"))
+            impact_rows.append((f"`{fw}` output shift", "Identical (`0.0`)", "Pinned scenario"))
         elif d.get("max_rel_shift") is not None:
             obs = d.get("observables") or {}
             top_k = max(obs, key=lambda k: obs[k].get("max_rel", 0.0)) if obs else ""
-            loc = obs[top_k]["location"] if top_k else ""
-            impact_rows.append((f"`{fw}` output shift (`hepqual delta`)", f"max rel `{d['max_rel_shift']:.2e}`", f"`{top_k}` ({loc})"))
+            pt = obs[top_k].get("point") or obs[top_k].get("location", "") if top_k else ""
+            impact_rows.append((f"`{fw}` output shift (`{top_k}`)", f"max rel `{d['max_rel_shift']:.2e}`", f"at `{pt}`"))
 
     for fw, q in sorted((ev.get("qualification") or {}).items()):
         sh = str(q.get("receipt_sha256", ""))[:10]
@@ -607,15 +726,23 @@ def render_compact_card(manifest: Mapping[str, Any]) -> str:
     # 5. Honest assurance footer + review obligation
     if not blockers:
         lines.append("**No checks weakened.**")
-    if all_fdiffs:
-        lines.append("*Scope note: Verus proves IR well-formedness & byte-checked emission; physics accuracy and derivatives are verified numerically by `hepqual`.*")
     lines.append("**Approve:** " + "; ".join(manifest.get("required_reviews", [])) + ".")
 
-    # Collapsed details for receipt digests & changed files (keeps top card short)
+    # Collapsed details: full LaTeX equations + changed files + scope note
+    det_title = "Full equation, receipts &amp; changed files" if all_fdiffs else "Receipts &amp; changed files"
     lines.extend([
         "",
-        "<details><summary>Evidence & changed files (" + str(len(changed_files)) + " file(s))</summary>",
+        f"<details><summary>{det_title} ({len(changed_files)} file(s))</summary>",
         "",
+    ])
+    for fw, fd in all_fdiffs[:3]:
+        lines.append(f"**`{fw}:{fd['name']}`**")
+        if fd.get("before_latex") and fd.get("after_latex") and fd["before_latex"] != fd["after_latex"]:
+            lines.extend(["*Before:*", fd["before_latex"], "*After:*", fd["after_latex"], ""])
+        elif fd.get("after_latex"):
+            lines.extend([fd["after_latex"], ""])
+    lines.extend([
+        "*Scope: Verus proves IR well-formedness &amp; byte-checked emission; physics accuracy and derivatives are checked by `hepqual`.*",
         f"- Commits: `{str(manifest['base'])[:8]}..{str(manifest['head'])[:8]}`",
         "- Files: " + ", ".join(f"`{f}`" for f in changed_files[:20]),
         "",
@@ -630,12 +757,14 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     ap.add_argument("--head", default="WORKTREE", help="Head git revision or WORKTREE")
     ap.add_argument("--repo", type=Path, default=ROOT)
     ap.add_argument("--evidence-dir", type=Path, default=None)
+    ap.add_argument("--narrate", action="store_true", help="Optionally invoke grounded narrator via HEPQUAL_NARRATE_CMD")
+    ap.add_argument("--summary-file", type=Path, default=None, help="Optional pre-generated grounded summary text file")
     ap.add_argument("--json-out", type=Path, default=None)
     ap.add_argument("--markdown-out", type=Path, default=None)
     args = ap.parse_args(argv)
 
     manifest = build_review_manifest(args.repo.resolve(), args.base, args.head, evidence_dir=args.evidence_dir)
-    md = render_compact_card(manifest)
+    md = render_compact_card(manifest, narrate=bool(args.narrate), summary_file=args.summary_file)
 
     if args.json_out is not None:
         args.json_out.parent.mkdir(parents=True, exist_ok=True)

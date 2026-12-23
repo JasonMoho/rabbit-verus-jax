@@ -1,0 +1,5 @@
+# Auto-collapse Verus-emitted code and generated verification docs in GitHub PR diffs
+# so physicists review only hand-written physics, specs, and tests.
+**/_verified_kernels.py linguist-generated=true
+**/_verified_dispatch.py linguist-generated=true
+docs/verification/** linguist-generated=true

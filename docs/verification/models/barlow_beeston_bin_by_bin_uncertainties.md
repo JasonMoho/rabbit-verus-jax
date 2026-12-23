@@ -16,7 +16,7 @@ f(a, b, c) &= \frac{\frac{1}{2} \cdot \left(-b + \sqrt{t_{1}}\right)}{a}
 \end{aligned}
 $$
 
-- **Edge-case / AD guards:** when $t_{1} \le 0$, guarded term returns $0$ (AD-safe)
+- **Edge-case / AD guards:** when $t_{1} \le 0$, returns $0$ (AD-safe)
 - **Structurally proved (Verus):** AD-safe (finite value and reverse-mode gradient on all inputs); well-scoped IR and valid op arity; scalar or array output; 3 inputs
 - **Navigate:** [`verus/src/kernels.rs::build_solve_quad_eq`](../../../verus/src/kernels.rs) · tests: `tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts`, `tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback`
 
@@ -26,7 +26,7 @@ $$
 f(k_{\mathrm{stat}}, \beta_0, \mathrm{den}) = \frac{k_{\mathrm{stat}} \cdot \beta_0}{\mathrm{den}}
 $$
 
-- **Edge-case / AD guards:** when $\beta_0 = 0$, guarded term returns $1$ (AD-safe)
+- **Edge-case / AD guards:** when $\beta_0 = 0$, returns $1$ (AD-safe)
 - **Structurally proved (Verus):** AD-safe (finite value and reverse-mode gradient on all inputs); well-scoped IR and valid op arity; scalar or array output; 3 inputs
 - **Navigate:** [`verus/src/kernels.rs::build_gamma_full_beta`](../../../verus/src/kernels.rs) · tests: `tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts`, `tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback`
 
@@ -41,7 +41,7 @@ f(n_{\mathrm{active\_safe}}, n_{\mathrm{zero\_var}}, n_{\mathrm{obs}}, k_{\mathr
 \end{aligned}
 $$
 
-- **Edge-case / AD guards:** when $t_{3} \le 0$, guarded term returns $0$ (AD-safe)
+- **Edge-case / AD guards:** when $t_{3} \le 0$, returns $0$ (AD-safe)
 - **Structurally proved (Verus):** AD-safe (finite value and reverse-mode gradient on all inputs); well-scoped IR and valid op arity; vec1d array output; 6 inputs
 - **Navigate:** [`verus/src/kernels.rs::build_bb_profile_poisson_gamma_lite`](../../../verus/src/kernels.rs) · tests: `tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts`, `tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback`
 
@@ -55,7 +55,7 @@ f(n_{\mathrm{active\_safe}}, n_{\mathrm{zero\_var}}, n_{\mathrm{obs}}, k_{\mathr
 \end{aligned}
 $$
 
-- **Edge-case / AD guards:** when $t_{2} \le 0$, guarded term returns $0$ (AD-safe)
+- **Edge-case / AD guards:** when $t_{2} \le 0$, returns $0$ (AD-safe)
 - **Structurally proved (Verus):** AD-safe (finite value and reverse-mode gradient on all inputs); well-scoped IR and valid op arity; vec1d array output; 6 inputs
 - **Navigate:** [`verus/src/kernels.rs::build_bb_profile_poisson_normal_mult_lite`](../../../verus/src/kernels.rs) · tests: `tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts`, `tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback`
 
@@ -71,7 +71,7 @@ f(\mathrm{norm}_{\mathrm{profile}}, n_{\mathrm{obs}}, k_{\mathrm{stat}}, \beta_0
 \end{aligned}
 $$
 
-- **Edge-case / AD guards:** when $t_{4} \le 0$, guarded term returns $0$ (AD-safe); when $n_{\mathrm{obs}} \le 0$, guarded term returns $0$ (AD-safe); when $t_{3} \le 0$, guarded term returns $0$ (AD-safe)
+- **Edge-case / AD guards:** when $t_{4} \le 0$, returns $0$ (AD-safe); when $n_{\mathrm{obs}} \le 0$, returns $0$ (AD-safe); when $t_{3} \le 0$, returns $0$ (AD-safe)
 - **Structurally proved (Verus):** AD-safe (finite value and reverse-mode gradient on all inputs); well-scoped IR and valid op arity; mat2d array output; 5 inputs
 - **Navigate:** [`verus/src/kernels.rs::build_bb_profile_poisson_normal_mult_full`](../../../verus/src/kernels.rs) · tests: `tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts`, `tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback`
 
@@ -85,7 +85,7 @@ f({n_{\mathrm{exp}}}_{\mathrm{profile}}, n_{\mathrm{obs}}, \mathrm{sbeta}, \math
 \end{aligned}
 $$
 
-- **Edge-case / AD guards:** when $t_{2} \le 0$, guarded term returns $0$ (AD-safe); when $\mathrm{varbeta} = 0$, guarded term returns $1$ (AD-safe)
+- **Edge-case / AD guards:** when $t_{2} \le 0$, returns $0$ (AD-safe); when $\mathrm{varbeta} = 0$, returns $1$ (AD-safe)
 - **Structurally proved (Verus):** AD-safe (finite value and reverse-mode gradient on all inputs); well-scoped IR and valid op arity; vec1d array output; 5 inputs
 - **Navigate:** [`verus/src/kernels.rs::build_bb_profile_poisson_normal_add_lite`](../../../verus/src/kernels.rs) · tests: `tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts`, `tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback`
 
@@ -100,7 +100,7 @@ f(\mathrm{norm}_{\mathrm{profile}}, n_{\mathrm{obs}}, \mathrm{sbeta}, \mathrm{va
 \end{aligned}
 $$
 
-- **Edge-case / AD guards:** when $t_{3} \le 0$, guarded term returns $0$ (AD-safe); when $n_{\mathrm{obs}} \le 0$, guarded term returns $0$ (AD-safe); when $t_{2} \le 0$, guarded term returns $0$ (AD-safe)
+- **Edge-case / AD guards:** when $t_{3} \le 0$, returns $0$ (AD-safe); when $n_{\mathrm{obs}} \le 0$, returns $0$ (AD-safe); when $t_{2} \le 0$, returns $0$ (AD-safe)
 - **Structurally proved (Verus):** AD-safe (finite value and reverse-mode gradient on all inputs); well-scoped IR and valid op arity; mat2d array output; 5 inputs
 - **Navigate:** [`verus/src/kernels.rs::build_bb_profile_poisson_normal_add_full`](../../../verus/src/kernels.rs) · tests: `tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts`, `tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback`
 
@@ -115,7 +115,7 @@ f(n_{\mathrm{active\_safe}}, n_{\mathrm{zero\_var}}, n_{\mathrm{obs}}, \sigma_{\
 \end{aligned}
 $$
 
-- **Edge-case / AD guards:** when $t_{3} \le 0$, guarded term returns $0$ (AD-safe)
+- **Edge-case / AD guards:** when $t_{3} \le 0$, returns $0$ (AD-safe)
 - **Structurally proved (Verus):** AD-safe (finite value and reverse-mode gradient on all inputs); well-scoped IR and valid op arity; vec1d array output; 7 inputs
 - **Navigate:** [`verus/src/kernels.rs::build_bb_profile_chisq_gamma_lite`](../../../verus/src/kernels.rs) · tests: `tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts`, `tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback`
 
@@ -167,7 +167,7 @@ $$
 f(\beta, \beta_0, lb0, k_{\mathrm{stat}}) = \sum \left(k_{\mathrm{stat}} \cdot \left(\beta - \beta_0\right) - k_{\mathrm{stat}} \cdot \beta_0 \cdot \left(\ln\!\left(\beta\right) - lb0\right)\right)
 $$
 
-- **Edge-case / AD guards:** when $\beta_0 = 0$, guarded term returns $1$ (AD-safe)
+- **Edge-case / AD guards:** when $\beta_0 = 0$, returns $1$ (AD-safe)
 - **Structurally proved (Verus):** AD-safe (finite value and reverse-mode gradient on all inputs); well-scoped IR and valid op arity; scalar output; 4 inputs
 - **Navigate:** [`verus/src/kernels.rs::build_bb_lbeta_gamma_reduced`](../../../verus/src/kernels.rs) · tests: `tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts`, `tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback`
 

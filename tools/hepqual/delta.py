@@ -18,6 +18,21 @@ from .paths import repo_root
 from .receipts import _canonical_json, _git_out, combine_verdicts
 
 
+def _format_query_point(q: Any, step_idx: int) -> str:
+    """Format a trajectory query as a readable physical coordinate string."""
+    if isinstance(q, Mapping):
+        if "p" in q:
+            arr = np.asarray(q["p"], dtype=np.float64).ravel()
+            shown = ", ".join(f"{float(v):.3g}" for v in arr[:4])
+            tail = ", …" if arr.size > 4 else ""
+            return f"p=[{shown}{tail}]"
+        if "seed" in q:
+            return f"seed={q['seed']}"
+        if "x" in q:
+            return f"n_events={int(np.asarray(q['x']).size)}"
+    return f"step={step_idx}"
+
+
 def capture_scenario_snapshot(
     spec: FrameworkSpec,
     target: Target,
@@ -41,13 +56,15 @@ def capture_scenario_snapshot(
     sys_obj = spec.build(cfg, case)
     try:
         step_outputs: List[Dict[str, List[float]]] = []
-        for q in traj[:n_steps]:
+        step_points: List[str] = []
+        for si, q in enumerate(traj[:n_steps]):
             obs = sys_obj.observe(q)
             row: Dict[str, List[float]] = {}
             for k, v in sorted(obs.outputs.items()):
                 arr = np.asarray(v, dtype=np.float64).ravel()
                 row[str(k)] = [float(x) for x in arr.tolist()]
             step_outputs.append(row)
+            step_points.append(_format_query_point(q, si))
         eff_cfg = dict(sys_obj.effective_config())
     finally:
         sys_obj.close()
@@ -62,6 +79,7 @@ def capture_scenario_snapshot(
         "n_steps": len(step_outputs),
         "git_revision": _git_out(["rev-parse", "HEAD"], cwd=root),
         "config": eff_cfg,
+        "step_points": step_points,
         "steps": step_outputs,
     }
 
@@ -78,6 +96,7 @@ def compare_snapshots(
     fw = framework or str(head_snap.get("framework") or base_snap.get("framework") or "")
     b_steps = list(base_snap.get("steps", []))
     h_steps = list(head_snap.get("steps", []))
+    h_points = list(head_snap.get("step_points", []))
     n_steps = min(len(b_steps), len(h_steps))
 
     per_obs: Dict[str, Dict[str, Any]] = {}
@@ -92,6 +111,7 @@ def compare_snapshots(
             best_abs = 0.0
             best_signed = 0.0
             best_loc = "step=0,idx=0"
+            best_pt = h_points[0] if h_points else "step=0"
             shape_mismatch = False
             non_finite = False
 
@@ -116,12 +136,14 @@ def compare_snapshots(
                     best_abs = float(abs_d[idx_r])
                     best_signed = float(diff[idx_r])
                     best_loc = f"step={si},idx={idx_r}"
+                    best_pt = h_points[si] if si < len(h_points) else f"step={si}"
 
             per_obs[ok] = {
                 "max_rel": best_rel,
                 "max_abs": best_abs,
                 "signed_at_max": best_signed,
                 "location": best_loc,
+                "point": best_pt,
                 "identical": bool(best_abs == 0.0 and not shape_mismatch and not non_finite),
                 "shape_mismatch": shape_mismatch,
                 "non_finite": non_finite,

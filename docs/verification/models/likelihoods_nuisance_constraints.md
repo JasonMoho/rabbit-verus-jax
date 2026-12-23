@@ -20,7 +20,7 @@ f(n_{\mathrm{exp}}, n_{\mathrm{obs}}) &= \sum \left(\begin{cases} \begin{cases} 
 \end{aligned}
 $$
 
-- **Edge-case / AD guards:** when $n_{\mathrm{obs}} \le 0$, guarded term returns $1$ (AD-safe)
+- **Edge-case / AD guards:** when $n_{\mathrm{obs}} \le 0$, returns $1$ (AD-safe)
 - **Structurally proved (Verus):** AD-safe (finite value and reverse-mode gradient on all inputs); well-scoped IR and valid op arity; scalar output; 2 inputs
 - **Navigate:** [`verus/src/kernels.rs::build_poisson_saturated_nll`](../../../verus/src/kernels.rs) · tests: `tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts`, `tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback`
 
@@ -57,6 +57,6 @@ $$
 f(w_c) = \sum \left(\frac{1}{2} \cdot \left(1.83788 - \ln\!\left(w_c\right)\right)\right)
 $$
 
-- **Edge-case / AD guards:** when $w_c \le 0$, guarded term returns $0$ (AD-safe)
+- **Edge-case / AD guards:** when $w_c \le 0$, returns $0$ (AD-safe)
 - **Structurally proved (Verus):** AD-safe (finite value and reverse-mode gradient on all inputs); well-scoped IR and valid op arity; scalar output; 1 inputs
 - **Navigate:** [`verus/src/kernels.rs::build_gaussian_constraint_full_offset`](../../../verus/src/kernels.rs) · tests: `tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts`, `tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback`

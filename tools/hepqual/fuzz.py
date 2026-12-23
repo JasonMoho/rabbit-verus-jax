@@ -97,7 +97,13 @@ def run_trajectory_fuzz(
                                 "trajectory_fuzz",
                                 "FAIL",
                                 f"seed={seed}, cfg={cfg}, step={step_i}: {msg}",
-                                {"total_steps": total_steps, "worst_errs": worst_errs},
+                                {
+                                    "total_steps": total_steps,
+                                    "worst_errs": worst_errs,
+                                    "failed_detail": msg,
+                                    "rtol": contract.rtol,
+                                    "atol": contract.atol,
+                                },
                             ),
                             observed_configs,
                         )
@@ -167,7 +173,7 @@ def run_fault_injection(
             try:
                 hook_map = dict(spec.fault_hooks(prod2))
                 installer = hook_map[hook_name]
-                _ = prod2.observe(q_old)
+                baseline_old = prod2.observe(q_old)
 
                 triggered = [False]
 
@@ -197,13 +203,13 @@ def run_fault_injection(
                         return CheckResult("fault_injection", "FAIL", f"{hook_name} swallowed error and corrupted output: {msg}")
                     outcomes[f"{cfg}:{hook_name}"] = "recovered_new"
                 else:
-                    # Outcome 2 (clean rollback) OR Outcome 3 (poisoned -> raises RuntimeError)
+                    # Outcome 2 (clean rollback: matches pre-fault baseline_old) OR Outcome 3 (poisoned -> raises RuntimeError)
                     try:
                         g_old = prod2.observe(q_old)
                     except RuntimeError:
                         outcomes[f"{cfg}:{hook_name}"] = "poisoned_fail_closed"
                     else:
-                        ok, msg, _ = compare_observations(g_old.outputs, ref_old.outputs, rtol=contract.rtol, atol=contract.atol)
+                        ok, msg, _ = compare_observations(g_old.outputs, baseline_old.outputs, rtol=contract.rtol, atol=contract.atol)
                         if not ok:
                             return CheckResult("fault_injection", "FAIL", f"{hook_name} left corrupted state after exception: {msg}")
                         outcomes[f"{cfg}:{hook_name}"] = "rolled_back_clean"
