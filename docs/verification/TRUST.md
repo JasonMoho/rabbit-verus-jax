@@ -18,7 +18,7 @@
 | **Model Dispatch, FP Execution & AD** | Wrong model selected, floating-point rounding/TF32 loss, or NaN gradients | `hepqual check` (`run` FP64 parity, Taylor `R1`/`R2`, Hessian symmetry, and AD-NaN corner fuzzing) | 7 |
 | **Cache, I/O & Serialization** | Binary ABI drift, stale cache reuse, or malformed HDF5/TFLite output | `boundary_guard.py` (C++17 ABI & sentinels) + round-trip / schema tests | 4 |
 | **FFI & Native Library Bridge** | C-ABI signature mismatch, missing shared library, or unhandled error code | Fail-closed `MissingArtifactError` / error-code tests + `boundary_guard.py` | 1 |
-| **CLI, Diagnostics & Wrappers** | Wrong CLI default, mislabeled plot/table output, or broken packaging | Unit tests, CLI regression tests, and PR review | 59 |
+| **CLI, Diagnostics & Wrappers** | Wrong CLI default, mislabeled plot/table output, or broken packaging | Unit tests, CLI regression tests, and PR review | 60 |
 
 ## Generated & Byte-Checked Files (Not Hand-Edited Glue)
 
@@ -73,6 +73,7 @@
 - `rabbit/snapshot.py`
 - `rabbit_jax/__init__.py`
 - `rabbit_jax/bbstat.py`
+- `rabbit_jax/bin_dgemm.py`
 - `rabbit_jax/diagnostics.py`
 - `rabbit_jax/gpu_trust_exact.py`
 - `rabbit_jax/hybrid_logk.py`

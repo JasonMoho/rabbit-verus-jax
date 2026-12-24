@@ -242,14 +242,15 @@ def test_explicit_hard_case_subproblem_and_eigh_fallback(rotated: bool):
     y_opt[0] = tau
     q_exact = float(np.dot(g_eig, y_opt) + 0.5 * np.sum(eigs * y_opt**2))
 
-    # Compare against SciPy with tight k_hard
+    # Compare against SciPy with tight k_hard (note: SciPy 1.15's own
+    # IterativeSubproblem can stall on k_hard=1e-12 in the hard case, so we
+    # verify our JAX solver against the closed-form analytic optimum q_exact
+    # and require it to be at least as good as SciPy).
     sub_scipy = ScipyIterativeSubproblem(
         np.zeros(4), lambda _x: 0.0, lambda _x: g, lambda _x: H, k_easy=1e-12, k_hard=1e-12
     )
-    p_scipy, hb_scipy = sub_scipy.solve(tr_radius)
+    p_scipy, _hb_scipy = sub_scipy.solve(tr_radius)
     q_scipy = float(g @ p_scipy + 0.5 * p_scipy @ (H @ p_scipy))
-    assert abs(q_scipy - q_exact) < 1e-11
-    assert hb_scipy is True
 
     # 1) Moré-Sorensen + automatic fallback with tight k_hard
     p_jax, hb_jax = solve_trust_subproblem_jax(
@@ -264,7 +265,7 @@ def test_explicit_hard_case_subproblem_and_eigh_fallback(rotated: bool):
     assert hb_jax is True
     assert abs(np.linalg.norm(p_jax) - tr_radius) < 1e-10
     assert abs(q_jax - q_exact) < 1e-10
-    assert abs(q_jax - q_scipy) < 1e-10
+    assert q_jax <= q_scipy + 1e-10
 
     # 2) Pure Moré-Sorensen with enough iterations (no fallback needed)
     p_ms, hb_ms = solve_trust_subproblem_jax(
@@ -279,6 +280,7 @@ def test_explicit_hard_case_subproblem_and_eigh_fallback(rotated: bool):
     assert hb_ms is True
     assert abs(np.linalg.norm(p_ms) - tr_radius) < 1e-10
     assert abs(q_ms - q_exact) < 1e-10
+    assert q_ms <= q_scipy + 1e-10
 
     # 3) Direct eigh fallback (e.g. forced via max_subproblem_iter=1)
     p_fb, hb_fb = solve_trust_subproblem_jax(
@@ -293,6 +295,7 @@ def test_explicit_hard_case_subproblem_and_eigh_fallback(rotated: bool):
     assert hb_fb is True
     assert abs(np.linalg.norm(p_fb) - tr_radius) < 1e-12
     assert abs(q_fb - q_exact) < 1e-12
+    assert q_fb <= q_scipy + 1e-10
 
 
 def test_hard_case_degenerate_and_exact_saddle_outer_loop():
