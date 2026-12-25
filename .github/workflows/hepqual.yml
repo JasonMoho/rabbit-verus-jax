@@ -30,8 +30,7 @@ jobs:
           VERUS_TAG: "release/0.2026.12.13.c2ee748"
         run: |
           rustup toolchain install 1.100.1
-          VERUS_URL=$(curl -fsSL "https://api.github.com/repos/verus-lang/verus/releases/tags/${VERUS_TAG}" \
-            | python3 -c "import json,sys; assets=json.load(sys.stdin)['assets']; print(next(a['browser_download_url'] for a in assets if 'x86-linux' in a['name'] and a['name'].endswith('.zip')))")
+          VERUS_URL="https://github.com/verus-lang/verus/releases/download/${VERUS_TAG}/verus-0.2026.12.13.c2ee748-x86-linux.zip"
           mkdir -p "$HOME/.local/verus"
           curl -fsSL "$VERUS_URL" -o /tmp/verus.zip
           unzip -q /tmp/verus.zip -d "$HOME/.local/verus"

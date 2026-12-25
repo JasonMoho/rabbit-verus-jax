@@ -66,11 +66,12 @@ $$
 t_{1} &= \begin{cases} 0, & \mathrm{betamask} \\ \frac{\mathrm{norm}_{\mathrm{profile}}^2}{k_{\mathrm{stat}}}, & \text{otherwise} \end{cases} \\
 t_{2} &= \sum \left(t_{1} - \beta_0 \cdot \mathrm{norm}_{\mathrm{profile}}\right) \\
 t_{3} &= \max\!\left(t_{2}^2 - 4 \cdot -n_{\mathrm{obs}} \cdot \sum \left(t_{1}\right), 0\right) \\
-f(\mathrm{norm}_{\mathrm{profile}}, n_{\mathrm{obs}}, k_{\mathrm{stat}}, \beta_0, \mathrm{betamask}) &= \begin{cases} \beta_0, & \mathrm{betamask} \\ \beta_0 + \frac{\left(\frac{n_{\mathrm{obs}}}{\frac{\frac{1}{2} \cdot \left(-t_{2} + \sqrt{t_{3}}\right)}{1}} - 1\right) \cdot \mathrm{norm}_{\mathrm{profile}}}{k_{\mathrm{stat}}}, & \text{otherwise} \end{cases}
+t_{4} &= \frac{\frac{1}{2} \cdot \left(-t_{2} + \sqrt{t_{3}}\right)}{1} \\
+f(\mathrm{norm}_{\mathrm{profile}}, n_{\mathrm{obs}}, k_{\mathrm{stat}}, \beta_0, \mathrm{betamask}) &= \begin{cases} \beta_0, & \mathrm{betamask} \\ \beta_0 + \frac{\left(\frac{n_{\mathrm{obs}}}{t_{4}} - 1\right) \cdot \mathrm{norm}_{\mathrm{profile}}}{k_{\mathrm{stat}}}, & \text{otherwise} \end{cases}
 \end{aligned}
 $$
 
-- **Edge-case / AD guards:** when $t_{3} \le 0$, returns $0$ (AD-safe)
+- **Edge-case / AD guards:** when $t_{4} \le 0$, returns $0$ (AD-safe); when $n_{\mathrm{obs}} \le 0$, returns $0$ (AD-safe); when $t_{3} \le 0$, returns $0$ (AD-safe)
 - **Structurally proved (Verus):** AD-safe (finite value and reverse-mode gradient on all inputs); well-scoped IR and valid op arity; mat2d array output; 5 inputs
 - **Navigate:** [`verus/src/kernels.rs::build_bb_profile_poisson_normal_mult_full`](../../../verus/src/kernels.rs) · tests: `tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts`, `tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback`
 
@@ -94,11 +95,12 @@ $$
 \begin{aligned}
 t_{1} &= \sum \left(\mathrm{varbeta} - \mathrm{sbeta} \cdot \beta_0 - \mathrm{norm}_{\mathrm{profile}}\right) \\
 t_{2} &= \max\!\left(t_{1}^2 - 4 \cdot -n_{\mathrm{obs}} \cdot \sum \left(\mathrm{varbeta}\right), 0\right) \\
-f(\mathrm{norm}_{\mathrm{profile}}, n_{\mathrm{obs}}, \mathrm{sbeta}, \mathrm{varbeta}, \beta_0) &= \beta_0 + \left(\frac{n_{\mathrm{obs}}}{\frac{\frac{1}{2} \cdot \left(-t_{1} + \sqrt{t_{2}}\right)}{1}} - 1\right) \cdot \mathrm{sbeta}
+t_{3} &= \frac{\frac{1}{2} \cdot \left(-t_{1} + \sqrt{t_{2}}\right)}{1} \\
+f(\mathrm{norm}_{\mathrm{profile}}, n_{\mathrm{obs}}, \mathrm{sbeta}, \mathrm{varbeta}, \beta_0) &= \beta_0 + \left(\frac{n_{\mathrm{obs}}}{t_{3}} - 1\right) \cdot \mathrm{sbeta}
 \end{aligned}
 $$
 
-- **Edge-case / AD guards:** when $t_{2} \le 0$, returns $0$ (AD-safe)
+- **Edge-case / AD guards:** when $t_{3} \le 0$, returns $0$ (AD-safe); when $n_{\mathrm{obs}} \le 0$, returns $0$ (AD-safe); when $t_{2} \le 0$, returns $0$ (AD-safe)
 - **Structurally proved (Verus):** AD-safe (finite value and reverse-mode gradient on all inputs); well-scoped IR and valid op arity; mat2d array output; 5 inputs
 - **Navigate:** [`verus/src/kernels.rs::build_bb_profile_poisson_normal_add_full`](../../../verus/src/kernels.rs) · tests: `tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts`, `tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback`
 
@@ -418,8 +420,10 @@ $$
 $$
 \begin{aligned}
 t_{1} &= \max\!\left(n_{\mathrm{exp}}, 1e-300\right) \\
-t_{2} &= \frac{t_{1} - n_{\mathrm{obs}}}{n_{\mathrm{obs}}} \\
-f(n_{\mathrm{exp}}, n_{\mathrm{obs}}) &= \begin{cases} n_{\mathrm{obs}} \cdot \begin{cases} t_{2}^2 \cdot \left(\frac{1}{2} - t_{2} \cdot \left(\frac{1}{3} - t_{2} \cdot \left(\frac{1}{4} - t_{2} \cdot \left(\frac{1}{5} - t_{2} \cdot \frac{1}{6}\right)\right)\right)\right), & \left|t_{2}\right| < 0.0001 \\ t_{2} - \ln\!\left(1 + t_{2}\right), & \text{otherwise} \end{cases}, & n_{\mathrm{obs}} > 0 \\ t_{1}, & \text{otherwise} \end{cases}
+t_{2} &= t_{1} - n_{\mathrm{obs}} \\
+t_{3} &= \frac{t_{2}}{n_{\mathrm{obs}}} \\
+t_{4} &= \neg\left(\left|t_{3}\right| < 0.0001\right) \\
+f(n_{\mathrm{exp}}, n_{\mathrm{obs}}) &= \begin{cases} \begin{cases} n_{\mathrm{obs}} \cdot t_{3}^2 \cdot \left(\frac{1}{2} - t_{3} \cdot \left(\frac{1}{3} - t_{3} \cdot \left(\frac{1}{4} - t_{3} \cdot \left(\frac{1}{5} - t_{3} \cdot \frac{1}{6}\right)\right)\right)\right), & \left|t_{3}\right| < 0.0001 \\ t_{2} - n_{\mathrm{obs}} \cdot \left(\ln\!\left(\begin{cases} t_{1}, & t_{4} \\ 1, & \text{otherwise} \end{cases}\right) - \ln\!\left(\begin{cases} n_{\mathrm{obs}}, & t_{4} \\ 1, & \text{otherwise} \end{cases}\right)\right), & \text{otherwise} \end{cases}, & n_{\mathrm{obs}} > 0 \\ n_{\mathrm{exp}}, & \text{otherwise} \end{cases}
 \end{aligned}
 $$
 
