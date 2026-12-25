@@ -12,7 +12,6 @@ TensorFlow dependency.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 import functools
 import importlib
 import itertools
@@ -26,6 +25,7 @@ jax.config.update("jax_enable_x64", True)
 import jax.numpy as jnp
 import numpy as np
 
+from . import _verified_kernels as _vk
 from .io_and_aux import initial_params_name, read_initial_params
 
 logger = logging.getLogger(__name__)
@@ -70,30 +70,6 @@ def _norm_dense(indata: Any) -> jax.Array:
 
 
 # =============================================================================
-# Log-linear Jacobian table for analytical ParamModel Hessian/Fisher DGEMM
-# =============================================================================
-
-
-@dataclass(frozen=True)
-class LogLinearJacobianTable:
-    """Sparse exact per-(bin, proc) log-rate Jacobian ``d(log r[b, p]) / d(x_pm)``.
-
-    For every parameter index ``j`` where ``covered_mask[j]`` is True, the
-    model satisfies::
-
-        log r[b, p](x) = const[b, p] + sum_r coeff[b, q, r] * x[lin_param_idxs[pidx[b, q, r]]]
-
-    identically (with ``p = pm_procs[q]`` and zero derivative for ``p not in pm_procs``).
-    """
-
-    covered_mask: np.ndarray    # bool[nparams]
-    lin_param_idxs: np.ndarray  # int32[n_lin]
-    pm_procs: np.ndarray        # int32[n_pm_procs]
-    pidx: np.ndarray            # int32[nbins, n_pm_procs, max_terms]
-    coeff: np.ndarray           # float64[nbins, n_pm_procs, max_terms]
-
-
-# =============================================================================
 # Base ParamModel
 # =============================================================================
 
@@ -121,13 +97,6 @@ class JaxParamModel:
 
     def compute(self, param: jax.Array, full: bool = False) -> jax.Array:
         raise NotImplementedError
-
-    def linear_log_jacobian_table(
-        self, full: bool = False
-    ) -> Optional[LogLinearJacobianTable]:
-        """Return exact sparse log-rate Jacobian for log-linear parameters, or None."""
-        del full
-        return None
 
     def compute_batched(self, params_mat: jax.Array, full: bool = False) -> jax.Array:
         """Evaluate ``compute`` at the ``B`` columns of ``params_mat [nparams, B]``.
@@ -329,109 +298,6 @@ class CompositeParamModel(JaxParamModel):
             pou_offset += m.npou
         return functools.reduce(lambda a, b: a * b, results)
 
-    def linear_log_jacobian_table(
-        self, full: bool = False
-    ) -> Optional[LogLinearJacobianTable]:
-        nbins = int(self.indata.nbinsfull if full else self.indata.nbins)
-        if self.nparams == 0:
-            return LogLinearJacobianTable(
-                covered_mask=np.zeros((0,), dtype=bool),
-                lin_param_idxs=np.zeros((0,), dtype=np.int32),
-                pm_procs=np.zeros((0,), dtype=np.int32),
-                pidx=np.zeros((nbins, 0, 0), dtype=np.int32),
-                coeff=np.zeros((nbins, 0, 0), dtype=np.float64),
-            )
-
-        covered_mask = np.zeros((self.nparams,), dtype=bool)
-        tables: list[tuple[LogLinearJacobianTable, np.ndarray]] = []
-        poi_offset = 0
-        pou_offset = self.npoi
-        for m in self.param_models:
-            fn = getattr(m, "linear_log_jacobian_table", None)
-            tbl = fn(full=full) if fn is not None else None
-            if tbl is not None and tbl.lin_param_idxs.size > 0:
-                local_idxs = np.asarray(tbl.lin_param_idxs, dtype=np.int32)
-                comp_idxs = np.where(
-                    local_idxs < m.npoi,
-                    poi_offset + local_idxs,
-                    pou_offset + (local_idxs - m.npoi),
-                ).astype(np.int32)
-                covered_mask[comp_idxs] = True
-                tables.append((tbl, comp_idxs))
-            poi_offset += m.npoi
-            pou_offset += m.npou
-
-        if not tables:
-            return None
-
-        lin_param_idxs = np.where(covered_mask)[0].astype(np.int32)
-        global_to_local = np.full((self.nparams,), -1, dtype=np.int32)
-        global_to_local[lin_param_idxs] = np.arange(lin_param_idxs.size, dtype=np.int32)
-
-        proc_parts = [t.pm_procs for t, _ in tables if t.pm_procs.size > 0]
-        if not proc_parts:
-            return LogLinearJacobianTable(
-                covered_mask=covered_mask,
-                lin_param_idxs=lin_param_idxs,
-                pm_procs=np.zeros((0,), dtype=np.int32),
-                pidx=np.zeros((nbins, 0, 0), dtype=np.int32),
-                coeff=np.zeros((nbins, 0, 0), dtype=np.float64),
-            )
-        pm_procs = np.unique(np.concatenate(proc_parts)).astype(np.int32)
-        n_pm_procs = int(pm_procs.size)
-
-        # Compact nonzero terms per (bin, proc) across all submodels
-        tot_cnt = np.zeros((nbins, n_pm_procs), dtype=np.int32)
-        for tbl, _ in tables:
-            if tbl.pm_procs.size == 0 or tbl.coeff.shape[-1] == 0:
-                continue
-            q_map = np.searchsorted(pm_procs, tbl.pm_procs)
-            nz_cnt = np.sum(tbl.coeff != 0.0, axis=-1).astype(np.int32)
-            for q_in, q_out in enumerate(q_map):
-                tot_cnt[:, int(q_out)] += nz_cnt[:, q_in]
-
-        max_terms = int(tot_cnt.max()) if tot_cnt.size > 0 else 0
-        out_pidx = np.zeros((nbins, n_pm_procs, max_terms), dtype=np.int32)
-        out_coeff = np.zeros((nbins, n_pm_procs, max_terms), dtype=np.float64)
-        if max_terms == 0:
-            return LogLinearJacobianTable(
-                covered_mask=covered_mask,
-                lin_param_idxs=lin_param_idxs,
-                pm_procs=pm_procs,
-                pidx=out_pidx,
-                coeff=out_coeff,
-            )
-
-        cursor = np.zeros((nbins, n_pm_procs), dtype=np.int32)
-        for tbl, comp_idxs in tables:
-            if tbl.pm_procs.size == 0 or tbl.coeff.shape[-1] == 0:
-                continue
-            local_map = global_to_local[comp_idxs]
-            q_map = np.searchsorted(pm_procs, tbl.pm_procs)
-            for q_in, q_out_raw in enumerate(q_map):
-                q_out = int(q_out_raw)
-                c_sub = tbl.coeff[:, q_in, :]
-                nz = c_sub != 0.0
-                if not np.any(nz):
-                    continue
-                p_sub = local_map[tbl.pidx[:, q_in, :]]
-                b_idx, k_idx = np.nonzero(nz)
-                cnt_b = np.sum(nz, axis=1, dtype=np.int32)
-                cum_start = np.cumsum(cnt_b, dtype=np.int32) - cnt_b
-                local_rank = np.arange(b_idx.size, dtype=np.int32) - cum_start[b_idx]
-                slot = cursor[b_idx, q_out] + local_rank
-                out_pidx[b_idx, q_out, slot] = p_sub[b_idx, k_idx]
-                out_coeff[b_idx, q_out, slot] = c_sub[b_idx, k_idx]
-                cursor[:, q_out] += cnt_b
-
-        return LogLinearJacobianTable(
-            covered_mask=covered_mask,
-            lin_param_idxs=lin_param_idxs,
-            pm_procs=pm_procs,
-            pidx=out_pidx,
-            coeff=out_coeff,
-        )
-
 
 # =============================================================================
 # Core models: Ones, Mu, SharedMu, Mixture, SaturatedProjectModel
@@ -454,18 +320,6 @@ class Ones(JaxParamModel):
     def compute(self, param: jax.Array, full: bool = False) -> jax.Array:
         del param, full
         return jnp.ones((1, self.indata.nproc), dtype=self.indata.dtype)
-
-    def linear_log_jacobian_table(
-        self, full: bool = False
-    ) -> LogLinearJacobianTable:
-        nbins = int(self.indata.nbinsfull if full else self.indata.nbins)
-        return LogLinearJacobianTable(
-            covered_mask=np.zeros((0,), dtype=bool),
-            lin_param_idxs=np.zeros((0,), dtype=np.int32),
-            pm_procs=np.zeros((0,), dtype=np.int32),
-            pidx=np.zeros((nbins, 0, 0), dtype=np.int32),
-            coeff=np.zeros((nbins, 0, 0), dtype=np.float64),
-        )
 
 
 class Mu(JaxParamModel):
@@ -543,7 +397,7 @@ class SharedMu(JaxParamModel):
     def compute(self, param: jax.Array, full: bool = False) -> jax.Array:
         del full
         param = jnp.asarray(param, dtype=self.indata.dtype)
-        rnorm = 1.0 + (param[0] - 1.0) * self.mask
+        rnorm = _vk.shared_mu_scale(param[0], self.mask)
         return jnp.reshape(rnorm, (1, -1))
 
 
@@ -615,7 +469,7 @@ class Mixture(JaxParamModel):
     def compute(self, param: jax.Array, full: bool = False) -> jax.Array:
         del full
         param = jnp.asarray(param, dtype=self.indata.dtype)
-        updates = jnp.concatenate([param, 1.0 - param], axis=0)
+        updates = _vk.mixture_weights(param)
         rnorm = jnp.ones((self.indata.nproc,), dtype=self.indata.dtype)
         rnorm = rnorm.at[self._all_idx_j].set(updates)
         return jnp.reshape(rnorm, (1, -1))
@@ -925,10 +779,8 @@ class AxisExpModel(JaxParamModel):
                 names.append(f"slope_{proc_name}_{label}".encode("utf-8"))
         self.params = np.array(names)
 
-        centers = np.asarray(axis_by_name[shape_axis].centers, dtype=np.float64)
-        span = max(float(centers[-1] - centers[0]), 1e-6)
-        x_m = (centers - centers[0]) / span
-        self.x_m = jnp.asarray(x_m, dtype=indata.dtype)
+        centers = jnp.asarray(axis_by_name[shape_axis].centers, dtype=indata.dtype)
+        self.x_m = _vk.axis_coord_unit(centers, centers[0], centers[-1])
 
         self.full_shape = tuple(a.size for a in channel_axes)
         self.cell_reshape = tuple(
@@ -964,7 +816,7 @@ class AxisExpModel(JaxParamModel):
                     a = jnp.reshape(a_poi, self.cell_reshape)
                     b = jnp.reshape(b_poi, self.slope_cell_reshape)
                     scaling = jnp.reshape(
-                        jnp.broadcast_to(jnp.exp(a + b * x_reshaped), self.full_shape),
+                        jnp.broadcast_to(_vk.axis_exp_eval(a, b, x_reshaped), self.full_shape),
                         (-1, 1),
                     )
                     is_proc = jnp.reshape(proc_range == proc_idx, (1, -1))
@@ -972,177 +824,10 @@ class AxisExpModel(JaxParamModel):
             rnorms.append(irnorm)
         return jnp.concatenate(rnorms, axis=0)
 
-    def linear_log_jacobian_table(
-        self, full: bool = False
-    ) -> LogLinearJacobianTable:
-        nbins = sum(
-            int(np.prod([a.size for a in v["axes"]]))
-            for v in self.indata.channel_info.values()
-            if full or not v.get("masked", False)
-        )
-        pm_procs = np.array(sorted(set(self.proc_idxs)), dtype=np.int32)
-        proc_to_q = {int(p): q for q, p in enumerate(pm_procs)}
-        pidx = np.zeros((nbins, len(pm_procs), 2), dtype=np.int32)
-        coeff = np.zeros((nbins, len(pm_procs), 2), dtype=np.float64)
-
-        stride = self.n_cell + self.n_slope_groups
-        cell_idx_map = np.broadcast_to(
-            np.arange(self.n_cell, dtype=np.int32).reshape(self.cell_reshape),
-            self.full_shape,
-        ).reshape(-1)
-        slope_idx_map = np.broadcast_to(
-            np.arange(self.n_slope_groups, dtype=np.int32).reshape(
-                self.slope_cell_reshape
-            ),
-            self.full_shape,
-        ).reshape(-1)
-        x_map = np.broadcast_to(
-            np.asarray(self.x_m, dtype=np.float64).reshape(self.shape_reshape),
-            self.full_shape,
-        ).reshape(-1)
-
-        b_off = 0
-        for k, v in self.indata.channel_info.items():
-            if v.get("masked", False) and not full:
-                continue
-            nbins_ch = int(np.prod([a.size for a in v["axes"]]))
-            if k == self.channel:
-                for i, proc_idx in enumerate(self.proc_idxs):
-                    q = proc_to_q[int(proc_idx)]
-                    off = i * stride
-                    pidx[b_off : b_off + nbins_ch, q, 0] = off + cell_idx_map
-                    coeff[b_off : b_off + nbins_ch, q, 0] = 1.0
-                    pidx[b_off : b_off + nbins_ch, q, 1] = (
-                        off + self.n_cell + slope_idx_map
-                    )
-                    coeff[b_off : b_off + nbins_ch, q, 1] = x_map
-            b_off += nbins_ch
-
-        return LogLinearJacobianTable(
-            covered_mask=np.ones((self.nparams,), dtype=bool),
-            lin_param_idxs=np.arange(self.nparams, dtype=np.int32),
-            pm_procs=pm_procs,
-            pidx=pidx,
-            coeff=coeff,
-        )
-
-
-def _parse_axis_csv(csv: str) -> list[str]:
-    raw = csv.strip()
-    if not raw or raw.lower() == "none":
-        return []
-    return [n.strip() for n in raw.split(",") if n.strip()]
-
-
-def _parse_group_token(
-    token: str,
-) -> tuple[str, Optional[str], Optional[np.ndarray]]:
-    """Parse a grouping token for AxisExpPolyModel order_axes_csv.
-
-    Supported forms:
-      - ``<axis>``: full binning of ``<axis>`` from the reference channel
-      - ``<axis>:abs:<e0>:<e1>:...``: group by ``|center|`` into edge intervals
-      - ``<axis>:bins:<e0>:<e1>:...``: group by signed ``center`` into edge intervals
-    """
-    if ":" not in token:
-        return token, None, None
-    parts = [p.strip() for p in token.split(":")]
-    if len(parts) < 4 or parts[1] not in ("abs", "bins"):
-        raise ValueError(
-            f"Invalid AxisExpPolyModel grouping token '{token}'. Expected "
-            "'<axis>', '<axis>:abs:<e0>:<e1>:...', or '<axis>:bins:<e0>:<e1>:...'."
-        )
-    ax_name, mode = parts[0], parts[1]
-    edges = np.array([float(x) for x in parts[2:]], dtype=np.float64)
-    if np.any(np.diff(edges) <= 0):
-        raise ValueError(
-            f"Grouping edges for '{token}' must be strictly increasing, got {edges.tolist()}."
-        )
-    if mode == "abs" and edges[0] < 0.0:
-        raise ValueError(
-            f"Absolute grouping edges for '{token}' must be >= 0, got {edges.tolist()}."
-        )
-    return ax_name, mode, edges
-
-
-def _map_axis_to_edges(
-    ax_ch: Any, edges: np.ndarray, mode: str, ch_name: str
-) -> np.ndarray:
-    """Map bin centers (or |centers| when mode=='abs') of ``ax_ch`` into edge bins."""
-    centers_ch = getattr(ax_ch, "centers", None)
-    if centers_ch is None:
-        raise ValueError(
-            f"Axis '{ax_ch.name}' in channel '{ch_name}' has no numeric centers for "
-            f"'{mode}' edge grouping."
-        )
-    vals = np.asarray(centers_ch, dtype=np.float64)
-    if mode == "abs":
-        vals = np.abs(vals)
-    lo, hi = float(edges[0]), float(edges[-1])
-    tol = 1e-6 * max(1.0, abs(hi - lo))
-    if vals.min() < lo - tol or vals.max() > hi + tol:
-        raise ValueError(
-            f"Axis '{ax_ch.name}' ({mode}) in channel '{ch_name}' has values "
-            f"[{vals.min()}, {vals.max()}] outside grouping edges [{lo}, {hi}]."
-        )
-    idx = np.searchsorted(edges, vals, side="right") - 1
-    return np.clip(idx, 0, len(edges) - 2).astype(np.int32)
-
-
-def _map_axis_to_ref(
-    ax_ch: Any, ax_ref: Any, ch_name: str, ref_name: str
-) -> Optional[np.ndarray]:
-    """Return int32 gather indices mapping each bin of ``ax_ch`` to its parent
-    bin in ``ax_ref``, or ``None`` if the two axes have identical binning."""
-    if ax_ch == ax_ref:
-        return None
-
-    edges_ref = getattr(ax_ref, "edges", None)
-    edges_ch = getattr(ax_ch, "edges", None)
-    centers_ch = getattr(ax_ch, "centers", None)
-    if edges_ref is not None and edges_ch is not None and centers_ch is not None:
-        edges_ref = np.asarray(edges_ref, dtype=np.float64)
-        edges_ch = np.asarray(edges_ch, dtype=np.float64)
-        if edges_ch.shape == edges_ref.shape and np.allclose(
-            edges_ch, edges_ref, rtol=1e-6, atol=1e-9
-        ):
-            return None
-        centers_ch = np.asarray(centers_ch, dtype=np.float64)
-        lo, hi = float(edges_ref[0]), float(edges_ref[-1])
-        tol = 1e-6 * max(1.0, abs(hi - lo))
-        if centers_ch.min() < lo - tol or centers_ch.max() > hi + tol:
-            raise ValueError(
-                f"Axis '{ax_ch.name}' in channel '{ch_name}' has bin centers "
-                f"[{centers_ch.min()}, {centers_ch.max()}] outside reference "
-                f"channel '{ref_name}' range [{lo}, {hi}]."
-            )
-        idx = np.searchsorted(edges_ref, centers_ch, side="right") - 1
-        return np.clip(idx, 0, len(edges_ref) - 2).astype(np.int32)
-
-    ref_vals = list(ax_ref)
-    ch_vals = list(ax_ch)
-    if ch_vals == ref_vals:
-        return None
-    try:
-        idx = np.array([ref_vals.index(v) for v in ch_vals], dtype=np.int32)
-    except ValueError as exc:
-        raise ValueError(
-            f"Axis '{ax_ch.name}' in channel '{ch_name}' has values {ch_vals} "
-            f"not contained in reference channel '{ref_name}' values {ref_vals}."
-        ) from exc
-    return idx
-
 
 class AxisExpPolyModel(JaxParamModel):
-    """Per-(process, cell) exponential-polynomial background model, general order.
-
-    1:1 with upstream TF ``AxisExpPolyModel``: supports multi-channel sharing
-    (``ch_ref,ch2,...``), process tags (``Fake@failIso``), multi-axis tensor
-    product orthonormal Gram-Schmidt shape bases (``pt,recoUT_quantile``),
-    order specs with optional total-degree cap (``1,2:2`` or ``2``), ``none``
-    global grouping, and per-axis ``abs``/``bins`` edge grouping
-    (``eta:abs:0:1.2:2.4``).
-    """
+    """Per-(process, cell) exponential-polynomial background model with
+    modified Gram-Schmidt orthonormal basis ``p_k`` on the shape-axis bin grid."""
 
     @classmethod
     def parse_args(cls, indata: Any, *args: Any, **kwargs: Any) -> "AxisExpPolyModel":
@@ -1159,45 +844,10 @@ class AxisExpPolyModel(JaxParamModel):
             proc_spec,
             shape_axis,
             cell_axes_csv,
-            order,
+            int(order),
             order_axes_csv=list(args[5:]) or None,
             **kwargs,
         )
-
-    @staticmethod
-    def _build_1d_basis(
-        axis_obj: Any, max_order: int, axis_name: str
-    ) -> tuple[np.ndarray, float, float, list[np.ndarray], list[np.ndarray]]:
-        centers = np.asarray(axis_obj.centers, dtype=np.float64)
-        edges = np.asarray(axis_obj.edges, dtype=np.float64)
-        lo, hi = float(edges[0]), float(edges[-1])
-        if not hi > lo:
-            raise ValueError(
-                f"Shape axis '{axis_name}' has zero width: edges {lo} to {hi}."
-            )
-        t = 2.0 * (centers - lo) / (hi - lo) - 1.0
-        basis: list[np.ndarray] = []
-        basis_coeffs: list[np.ndarray] = []
-        for k in range(1, max_order + 1):
-            v = t.astype(np.float64) ** k
-            c = np.zeros(max_order + 1, dtype=np.float64)
-            c[k] = 1.0
-            mean_v = float(v.mean())
-            v = v - mean_v
-            c[0] -= mean_v
-            for u, cu in zip(basis, basis_coeffs):
-                proj = float(v @ u) / float(u @ u)
-                v = v - proj * u
-                c = c - proj * cu
-            nrm = float(np.sqrt(np.mean(v * v)))
-            if nrm < 1e-12:
-                raise ValueError(
-                    f"Order {k} is degenerate on shape axis '{axis_name}' "
-                    f"({len(centers)} bins): the basis collapsed. Lower the order."
-                )
-            basis.append(v / nrm)
-            basis_coeffs.append(c / nrm)
-        return edges, lo, hi, basis, basis_coeffs
 
     def __init__(
         self,
@@ -1206,7 +856,7 @@ class AxisExpPolyModel(JaxParamModel):
         proc_spec: str,
         shape_axis: str,
         cell_axes_csv: str,
-        order: Any,
+        order: int,
         order_axes_csv: Optional[Sequence[str]] = None,
         expectSignal: Optional[Sequence[tuple[str, float]]] = None,
         allowNegativeParam: bool = False,
@@ -1219,140 +869,63 @@ class AxisExpPolyModel(JaxParamModel):
                 "AxisExpPolyModel does not support expectSignal; its parameters "
                 "start at zero, a flat unit background."
             )
+        if order < 1:
+            raise ValueError(f"AxisExpPolyModel order must be >= 1, got {order}")
+        self.order = int(order)
 
-        channels = [c.strip() for c in channel.split(",") if c.strip()]
-        if not channels:
-            raise ValueError("AxisExpPolyModel requires at least one channel.")
-        if len(set(channels)) != len(channels):
-            raise ValueError(f"Channel listed more than once in '{channel}'.")
-        for ch in channels:
-            if ch not in indata.channel_info:
-                raise ValueError(
-                    f"Channel '{ch}' not found in tensor. "
-                    f"Available: {list(indata.channel_info.keys())}"
-                )
-        self.channels = channels
-        self.channel = channels[0]
-
-        channel_axes = indata.channel_info[self.channel]["axes"]
+        if channel not in indata.channel_info:
+            raise ValueError(
+                f"Channel '{channel}' not found in tensor. "
+                f"Available: {list(indata.channel_info.keys())}"
+            )
+        self.channel = channel
+        channel_axes = indata.channel_info[channel]["axes"]
         axis_by_name = {a.name: a for a in channel_axes}
 
-        shape_names = [s.strip() for s in shape_axis.split(",") if s.strip()]
-        if not shape_names:
-            raise ValueError("AxisExpPolyModel requires at least one shape axis.")
-        if len(set(shape_names)) != len(shape_names):
-            raise ValueError(f"Shape axis listed more than once in '{shape_axis}'.")
-        for sname in shape_names:
-            if sname not in axis_by_name:
-                raise ValueError(
-                    f"Shape axis '{sname}' not found in channel '{self.channel}'. "
-                    f"Available: {list(axis_by_name.keys())}"
-                )
-        self.shape_axes = shape_names
-        self.shape_axis = shape_names[0] if len(shape_names) == 1 else shape_axis
-
-        # Parse order specification: int, "N", "N1,N2", or "N1,N2:M"
-        max_total_order: Optional[int] = None
-        if isinstance(order, (int, np.integer)):
-            orders = [int(order)] * len(shape_names)
-        else:
-            order_str = str(order).strip()
-            if ":" in order_str:
-                ord_part, tot_part = order_str.split(":", 1)
-                max_total_order = int(tot_part.strip())
-                if max_total_order < 1:
-                    raise ValueError(
-                        f"AxisExpPolyModel max total order must be >= 1, got {max_total_order}"
-                    )
-            else:
-                ord_part = order_str
-            orders = [int(x.strip()) for x in ord_part.split(",") if x.strip()]
-            if len(orders) == 1 and len(shape_names) > 1:
-                orders = orders * len(shape_names)
-        if len(orders) != len(shape_names):
+        if shape_axis not in axis_by_name:
             raise ValueError(
-                f"AxisExpPolyModel got {len(orders)} orders {orders} for "
-                f"{len(shape_names)} shape axes {shape_names}."
+                f"Shape axis '{shape_axis}' not found in channel '{channel}'. "
+                f"Available: {list(axis_by_name.keys())}"
             )
-        if any(o < 1 for o in orders):
-            raise ValueError(
-                f"AxisExpPolyModel orders must all be >= 1, got {orders}"
-            )
-        self.orders = tuple(orders)
-        self.max_total_order = max_total_order
-        self.order: Any = orders[0] if len(shape_names) == 1 else self.orders
 
-        # Enumerate multi-index terms (k_0, ..., k_{D-1}) != (0, ..., 0),
-        # ordered by (total_degree, ks) so lower degrees nest cleanly.
-        terms = [
-            ks
-            for ks in itertools.product(*[range(o + 1) for o in orders])
-            if any(k > 0 for k in ks)
-            and (max_total_order is None or sum(ks) <= max_total_order)
-        ]
-        terms.sort(key=lambda ks: (sum(ks), ks))
-        self.poly_terms = terms
-        self.n_terms = len(terms)
-
-        cell_names = _parse_axis_csv(cell_axes_csv)
-        shape_name_set = set(shape_names)
+        cell_names = [n.strip() for n in cell_axes_csv.split(",")]
         for name in cell_names:
             if name not in axis_by_name:
                 raise ValueError(
-                    f"Cell axis '{name}' not found in channel '{self.channel}'. "
+                    f"Cell axis '{name}' not found in channel '{channel}'. "
                     f"Available: {list(axis_by_name.keys())}"
                 )
-            if name in shape_name_set:
+            if name == shape_axis:
                 raise ValueError(
                     f"Axis '{name}' appears in both shape_axis and cell_axes."
                 )
         self.cell_axis_names = set(cell_names)
         self.cell_axes = axes_in_channel_order(cell_names, channel_axes)
+        self.shape_axis = shape_axis
 
-        order_axes_list = [cell_axes_csv] if order_axes_csv is None else list(order_axes_csv)
-        groupings: list[list[str]] = []
-        group_specs: list[list[tuple[Any, Optional[str], Optional[np.ndarray], str, int]]] = []
-        for m in range(self.n_terms):
-            csv = order_axes_list[min(m, len(order_axes_list) - 1)]
-            tokens = _parse_axis_csv(csv)
-            parsed = [_parse_group_token(tok) for tok in tokens]
-            names = [ax_name for ax_name, _, _ in parsed]
-            if len(set(names)) != len(names):
-                raise ValueError(
-                    f"Term-{m+1} ({terms[m]}) lists an axis more than once in '{csv}'."
-                )
+        if order_axes_csv is None:
+            order_axes_list = [cell_axes_csv]
+        else:
+            order_axes_list = list(order_axes_csv)
+
+        groupings = []
+        for k in range(self.order):
+            csv = order_axes_list[min(k, len(order_axes_list) - 1)]
+            names = [n.strip() for n in csv.split(",")]
             bad = [n for n in names if n not in self.cell_axis_names]
             if bad:
                 raise ValueError(
-                    f"Term-{m+1} ({terms[m]}) axes {bad} are not in cell_axes "
+                    f"Order-{k+1} axes {bad} are not in cell_axes "
                     f"'{cell_axes_csv}'. They must be a subset of cell_axes."
                 )
-            spec_by_name = {ax_name: (mode, edges) for ax_name, mode, edges in parsed}
-            ordered_axes = axes_in_channel_order(names, channel_axes)
-            term_spec: list[tuple[Any, Optional[str], Optional[np.ndarray], str, int]] = []
-            for a in ordered_axes:
-                mode, edges = spec_by_name[a.name]
-                if mode is None:
-                    term_spec.append((a, None, None, a.name, a.size))
-                else:
-                    assert edges is not None
-                    lbl = f"abs{a.name}" if mode == "abs" else f"{a.name}bin"
-                    term_spec.append((a, mode, edges, lbl, len(edges) - 1))
             groupings.append(names)
-            group_specs.append(term_spec)
         self.order_axis_names = [set(g) for g in groupings]
-        self.order_axes = [[entry[0] for entry in spec] for spec in group_specs]
-        self.order_group_specs = group_specs
+        self.order_axes = [axes_in_channel_order(g, channel_axes) for g in groupings]
         self.n_order_groups = [
-            int(np.prod([entry[4] for entry in spec])) for spec in group_specs
+            int(np.prod([a.size for a in axes])) for axes in self.order_axes
         ]
 
-        if "@" in proc_spec:
-            proc_spec_match, param_tag = proc_spec.split("@", 1)
-            param_tag = param_tag.strip()
-        else:
-            proc_spec_match, param_tag = proc_spec, ""
-        target_encoded = _resolve_target_procs(indata, proc_spec_match)
+        target_encoded = _resolve_target_procs(indata, proc_spec)
         if len(set(target_encoded)) != len(target_encoded):
             raise ValueError(f"Process listed more than once in '{proc_spec}'.")
         self.proc_idxs = [int(np.where(indata.procs == p)[0][0]) for p in target_encoded]
@@ -1363,228 +936,82 @@ class AxisExpPolyModel(JaxParamModel):
         self.npoi = 0
         self.npou = len(self.proc_idxs) * self.stride
 
-        names_out: list[bytes] = []
+        names = []
         for proc_encoded in target_encoded:
             proc_name = _decode_name(proc_encoded)
-            param_proc = f"{proc_name}_{param_tag}" if param_tag else proc_name
-            if self.cell_axes:
-                for idxs in itertools.product(*[range(s) for s in cell_shape]):
-                    label = "_".join(
-                        f"{a.name}{i}" for a, i in zip(self.cell_axes, idxs)
-                    )
-                    names_out.append(f"lnAmpl_{param_proc}_{label}".encode("utf-8"))
-            else:
-                names_out.append(f"lnAmpl_{param_proc}_global".encode("utf-8"))
-            for m, ks in enumerate(self.poly_terms):
-                term_tag = (
-                    f"poly{ks[0]}"
-                    if len(ks) == 1
-                    else "poly" + "x".join(str(k) for k in ks)
+            for idxs in itertools.product(*[range(s) for s in cell_shape]):
+                label = "_".join(f"{a.name}{i}" for a, i in zip(self.cell_axes, idxs))
+                names.append(f"lnAmpl_{proc_name}_{label}".encode("utf-8"))
+            for k in range(self.order):
+                axes = self.order_axes[k]
+                shp = [a.size for a in axes]
+                for idxs in itertools.product(*[range(s) for s in shp]):
+                    label = "_".join(f"{a.name}{i}" for a, i in zip(axes, idxs))
+                    names.append(f"poly{k+1}_{proc_name}_{label}".encode("utf-8"))
+        self.params = np.array(names)
+
+        centers = np.asarray(axis_by_name[shape_axis].centers, dtype=np.float64)
+        edges = np.asarray(axis_by_name[shape_axis].edges, dtype=np.float64)
+        lo, hi = float(edges[0]), float(edges[-1])
+        if not hi > lo:
+            raise ValueError(
+                f"Shape axis '{shape_axis}' has zero width: edges {lo} to {hi}."
+            )
+        t = np.asarray(
+            _vk.axis_coord_sym(jnp.asarray(centers, dtype=jnp.float64), lo, hi),
+            dtype=np.float64,
+        )
+
+        basis: list[np.ndarray] = []
+        for k in range(1, self.order + 1):
+            v = t.astype(np.float64) ** k
+            v = v - v.mean()
+            for u in basis:
+                v = np.asarray(
+                    _vk.gram_schmidt_project_step(
+                        jnp.asarray(v, dtype=jnp.float64),
+                        jnp.asarray(u, dtype=jnp.float64),
+                    ),
+                    dtype=np.float64,
                 )
-                spec = self.order_group_specs[m]
-                if spec:
-                    shp = [entry[4] for entry in spec]
-                    for idxs in itertools.product(*[range(s) for s in shp]):
-                        label = "_".join(
-                            f"{entry[3]}{i}" for entry, i in zip(spec, idxs)
-                        )
-                        names_out.append(
-                            f"{term_tag}_{param_proc}_{label}".encode("utf-8")
-                        )
-                else:
-                    names_out.append(f"{term_tag}_{param_proc}_global".encode("utf-8"))
-        self.params = np.array(names_out)
+            nrm = float(np.sqrt(np.mean(v * v)))
+            if nrm < 1e-12:
+                raise ValueError(
+                    f"Order {k} is degenerate on this shape axis "
+                    f"({len(centers)} bins): the basis collapsed. Lower the order."
+                )
+            basis.append(v / nrm)
+        self.p_k = [jnp.asarray(v, dtype=indata.dtype) for v in basis]
 
-        # Build per-shape-axis 1D orthonormal bases on the reference channel
-        ref_bases: dict[
-            str, tuple[np.ndarray, float, float, list[np.ndarray], list[np.ndarray]]
-        ] = {}
-        overlaps = [0.0]
-        for sname, max_o in zip(shape_names, orders):
-            edges, lo, hi, basis, basis_coeffs = self._build_1d_basis(
-                axis_by_name[sname], max_o, sname
-            )
-            ref_bases[sname] = (edges, lo, hi, basis, basis_coeffs)
-            overlaps.extend(abs(float(v.mean())) for v in basis)
-            n_pts = len(basis[0])
-            for i in range(len(basis)):
-                for j in range(i + 1, len(basis)):
-                    overlaps.append(abs(float(basis[i] @ basis[j]) / n_pts))
-        self.basis_max_overlap = max(overlaps)
-        if len(shape_names) == 1:
-            _, _, _, b0, c0 = ref_bases[shape_names[0]]
-            self.basis_coeffs: Any = c0
-            self.p_k: list[jax.Array] = [jnp.asarray(v, dtype=indata.dtype) for v in b0]
-        else:
-            self.basis_coeffs = {s: ref_bases[s][4] for s in shape_names}
+        self.basis_max_overlap = max(
+            [abs(float(v.mean())) for v in basis]
+            + [
+                abs(float(basis[i] @ basis[j]) / len(t))
+                for i in range(len(basis))
+                for j in range(i + 1, len(basis))
+            ]
+            or [0.0]
+        )
 
-        self.channel_plans: dict[str, dict[str, Any]] = {}
-        for ch in self.channels:
-            ch_axes = indata.channel_info[ch]["axes"]
-            ch_axis_by_name = {a.name: a for a in ch_axes}
-            ch_1d: dict[str, list[np.ndarray]] = {}
-            for sname in shape_names:
-                if sname not in ch_axis_by_name:
-                    raise ValueError(
-                        f"Shape axis '{sname}' not found in channel '{ch}'. "
-                        f"Available: {list(ch_axis_by_name.keys())}"
-                    )
-                ref_edges, lo, hi, ref_basis, ref_coeffs = ref_bases[sname]
-                ch_shape_axis = ch_axis_by_name[sname]
-                ch_edges = np.asarray(ch_shape_axis.edges, dtype=np.float64)
-                n_ch_s = ch_shape_axis.size
-                ones = np.ones(n_ch_s, dtype=np.float64)
-                if ch == self.channel or (
-                    ch_edges.shape == ref_edges.shape
-                    and np.allclose(ch_edges, ref_edges, rtol=1e-6, atol=1e-9)
-                ):
-                    ch_1d[sname] = [ones, *ref_basis]
-                else:
-                    ch_centers = np.asarray(ch_shape_axis.centers, dtype=np.float64)
-                    tol_shape = 1e-6 * max(1.0, abs(hi - lo))
-                    if (
-                        ch_centers.min() < lo - tol_shape
-                        or ch_centers.max() > hi + tol_shape
-                    ):
-                        raise ValueError(
-                            f"Shape axis '{sname}' in channel '{ch}' has bin centers "
-                            f"[{ch_centers.min()}, {ch_centers.max()}] outside reference "
-                            f"channel '{self.channel}' range [{lo}, {hi}]."
-                        )
-                    t_ch = 2.0 * (ch_centers - lo) / (hi - lo) - 1.0
-                    ch_1d[sname] = [
-                        ones,
-                        *[np.polyval(c[::-1], t_ch) for c in ref_coeffs],
-                    ]
-
-            shape_reshape = tuple(
-                a.size if a.name in shape_name_set else 1 for a in ch_axes
-            )
-            p_reshaped_np: list[np.ndarray] = []
-            p_reshaped: list[jax.Array] = []
-            for ks in self.poly_terms:
-                prod_arr = np.ones(shape_reshape, dtype=np.float64)
-                for sname, k_val in zip(shape_names, ks):
-                    if k_val == 0:
-                        continue
-                    vec = ch_1d[sname][k_val]
-                    v_shp = tuple(
-                        a.size if a.name == sname else 1 for a in ch_axes
-                    )
-                    prod_arr = prod_arr * vec.reshape(v_shp)
-                p_reshaped_np.append(prod_arr)
-                p_reshaped.append(jnp.asarray(prod_arr, dtype=indata.dtype))
-
-            self.channel_plans[ch] = {
-                "full_shape": tuple(a.size for a in ch_axes),
-                "cell": self._build_group_plan(
-                    [(a, None, None, a.name, a.size) for a in self.cell_axes],
-                    ch,
-                    ch_axes,
-                    ch_axis_by_name,
-                ),
-                "orders": [
-                    self._build_group_plan(
-                        self.order_group_specs[m], ch, ch_axes, ch_axis_by_name
-                    )
-                    for m in range(self.n_terms)
-                ],
-                "p_reshaped": p_reshaped,
-                "p_reshaped_np": p_reshaped_np,
-                "shape_reshape": shape_reshape,
-            }
-
-        ref_plan = self.channel_plans[self.channel]
-        self.full_shape = ref_plan["full_shape"]
-        self.cell_reshape = ref_plan["cell"]["broadcast_shape"]
-        self.order_reshape = [p["broadcast_shape"] for p in ref_plan["orders"]]
-        self.shape_reshape = ref_plan["shape_reshape"]
-        if len(shape_names) > 1:
-            self.p_k = ref_plan["p_reshaped"]
+        self.full_shape = tuple(a.size for a in channel_axes)
+        self.cell_reshape = tuple(
+            a.size if a.name in self.cell_axis_names else 1 for a in channel_axes
+        )
+        self.order_reshape = [
+            tuple(a.size if a.name in self.order_axis_names[k] else 1 for a in channel_axes)
+            for k in range(self.order)
+        ]
+        self.shape_reshape = tuple(
+            a.size if a.name == shape_axis else 1 for a in channel_axes
+        )
 
         self.allowNegativeParam = True
         self.is_linear = False
         self.xparamdefault = jnp.zeros((self.npou,), dtype=indata.dtype)
 
-    def _build_group_plan(
-        self,
-        ref_group_specs: list[tuple[Any, Optional[str], Optional[np.ndarray], str, int]],
-        ch_name: str,
-        ch_axes: Sequence[Any],
-        ch_axis_by_name: dict[str, Any],
-    ) -> dict[str, Any]:
-        if not ref_group_specs:
-            return {
-                "ref_shape": None,
-                "gathers": [],
-                "gathers_np": [],
-                "perm": None,
-                "broadcast_shape": tuple(1 for _ in ch_axes),
-            }
-        ref_shape = tuple(entry[4] for entry in ref_group_specs)
-        gathers_np: list[tuple[int, np.ndarray]] = []
-        gathers: list[tuple[int, jax.Array]] = []
-        ch_pos: list[int] = []
-        ch_name_to_idx = {a.name: i for i, a in enumerate(ch_axes)}
-        for d, (ax_ref, mode, edges, _, _) in enumerate(ref_group_specs):
-            if ax_ref.name not in ch_axis_by_name:
-                raise ValueError(
-                    f"Axis '{ax_ref.name}' from reference channel '{self.channel}' "
-                    f"not found in channel '{ch_name}'. "
-                    f"Available: {list(ch_axis_by_name.keys())}"
-                )
-            ax_ch = ch_axis_by_name[ax_ref.name]
-            if mode is None:
-                gidx = _map_axis_to_ref(ax_ch, ax_ref, ch_name, self.channel)
-            else:
-                assert edges is not None
-                gidx = _map_axis_to_edges(ax_ch, edges, mode, ch_name)
-            if gidx is not None:
-                gathers_np.append((d, gidx))
-                gathers.append((d, jnp.asarray(gidx, dtype=jnp.int32)))
-            ch_pos.append(ch_name_to_idx[ax_ref.name])
-
-        perm_list = [int(i) for i in np.argsort(ch_pos)]
-        perm: Optional[tuple[int, ...]] = (
-            None if perm_list == list(range(len(perm_list))) else tuple(perm_list)
-        )
-
-        group_names = {entry[0].name for entry in ref_group_specs}
-        broadcast_shape = tuple(
-            a.size if a.name in group_names else 1 for a in ch_axes
-        )
-        return {
-            "ref_shape": ref_shape,
-            "gathers": gathers,
-            "gathers_np": gathers_np,
-            "perm": perm,
-            "broadcast_shape": broadcast_shape,
-        }
-
-    @staticmethod
-    def _apply_group_plan(param_slice: jax.Array, plan: dict[str, Any]) -> jax.Array:
-        if not plan["gathers"] and plan["perm"] is None:
-            return jnp.reshape(param_slice, plan["broadcast_shape"])
-        t = jnp.reshape(param_slice, plan["ref_shape"])
-        for axis, gidx in plan["gathers"]:
-            t = jnp.take(t, gidx, axis=axis)
-        if plan["perm"] is not None:
-            t = jnp.transpose(t, plan["perm"])
-        return jnp.reshape(t, plan["broadcast_shape"])
-
-    @staticmethod
-    def _apply_group_plan_np(param_slice: np.ndarray, plan: dict[str, Any]) -> np.ndarray:
-        if not plan["gathers_np"] and plan["perm"] is None:
-            return np.reshape(param_slice, plan["broadcast_shape"])
-        t = np.reshape(param_slice, plan["ref_shape"])
-        for axis, gidx in plan["gathers_np"]:
-            t = np.take(t, gidx, axis=axis)
-        if plan["perm"] is not None:
-            t = np.transpose(t, plan["perm"])
-        return np.reshape(t, plan["broadcast_shape"])
-
     def compute(self, param: jax.Array, full: bool = False) -> jax.Array:
         param = jnp.asarray(param, dtype=self.indata.dtype)
+        p_reshaped = [jnp.reshape(self.p_k[k], self.shape_reshape) for k in range(self.order)]
         proc_range = jnp.arange(self.indata.nproc)
 
         rnorms = []
@@ -1593,92 +1020,24 @@ class AxisExpPolyModel(JaxParamModel):
                 continue
             nbins_channel = int(np.prod([a.size for a in v["axes"]]))
             irnorm = jnp.ones((nbins_channel, self.indata.nproc), dtype=self.indata.dtype)
-            plan = self.channel_plans.get(key)
-            if plan is not None:
-                p_reshaped = plan["p_reshaped"]
+            if key == self.channel:
                 for i, proc_idx in enumerate(self.proc_idxs):
                     off = i * self.stride
-                    a = self._apply_group_plan(
-                        param[off : off + self.n_cell], plan["cell"]
-                    )
+                    a = jnp.reshape(param[off : off + self.n_cell], self.cell_reshape)
                     expo = a
                     pos = off + self.n_cell
-                    for m in range(self.n_terms):
-                        n = self.n_order_groups[m]
-                        cm = self._apply_group_plan(
-                            param[pos : pos + n], plan["orders"][m]
-                        )
-                        expo = expo + cm * p_reshaped[m]
+                    for k in range(self.order):
+                        n = self.n_order_groups[k]
+                        ck = jnp.reshape(param[pos : pos + n], self.order_reshape[k])
+                        expo = _vk.axis_exp_poly_accum(expo, ck, p_reshaped[k])
                         pos += n
                     scaling = jnp.reshape(
-                        jnp.broadcast_to(jnp.exp(expo), plan["full_shape"]), (-1, 1)
+                        jnp.broadcast_to(_vk.axis_exp_poly_rate(expo), self.full_shape), (-1, 1)
                     )
                     is_proc = jnp.reshape(proc_range == proc_idx, (1, -1))
                     irnorm = jnp.where(is_proc, scaling, irnorm)
             rnorms.append(irnorm)
         return jnp.concatenate(rnorms, axis=0)
-
-    def linear_log_jacobian_table(
-        self, full: bool = False
-    ) -> LogLinearJacobianTable:
-        nbins = sum(
-            int(np.prod([a.size for a in v["axes"]]))
-            for v in self.indata.channel_info.values()
-            if full or not v.get("masked", False)
-        )
-        pm_procs = np.array(sorted(set(self.proc_idxs)), dtype=np.int32)
-        proc_to_q = {int(p): q for q, p in enumerate(pm_procs)}
-        max_terms = 1 + self.n_terms
-        pidx = np.zeros((nbins, len(pm_procs), max_terms), dtype=np.int32)
-        coeff = np.zeros((nbins, len(pm_procs), max_terms), dtype=np.float64)
-
-        b_off = 0
-        for key, v in self.indata.channel_info.items():
-            if v.get("masked", False) and not full:
-                continue
-            nbins_ch = int(np.prod([a.size for a in v["axes"]]))
-            plan = self.channel_plans.get(key)
-            if plan is not None:
-                full_shape = plan["full_shape"]
-                cell_idx_map = np.broadcast_to(
-                    self._apply_group_plan_np(
-                        np.arange(self.n_cell, dtype=np.int32), plan["cell"]
-                    ),
-                    full_shape,
-                ).reshape(-1)
-                order_idx_maps = [
-                    np.broadcast_to(
-                        self._apply_group_plan_np(
-                            np.arange(self.n_order_groups[m], dtype=np.int32),
-                            plan["orders"][m],
-                        ),
-                        full_shape,
-                    ).reshape(-1)
-                    for m in range(self.n_terms)
-                ]
-                basis_flats = [
-                    np.broadcast_to(plan["p_reshaped_np"][m], full_shape).reshape(-1)
-                    for m in range(self.n_terms)
-                ]
-                for i, proc_idx in enumerate(self.proc_idxs):
-                    q = proc_to_q[int(proc_idx)]
-                    off = i * self.stride
-                    pidx[b_off : b_off + nbins_ch, q, 0] = off + cell_idx_map
-                    coeff[b_off : b_off + nbins_ch, q, 0] = 1.0
-                    pos = off + self.n_cell
-                    for m in range(self.n_terms):
-                        pidx[b_off : b_off + nbins_ch, q, 1 + m] = pos + order_idx_maps[m]
-                        coeff[b_off : b_off + nbins_ch, q, 1 + m] = basis_flats[m]
-                        pos += self.n_order_groups[m]
-            b_off += nbins_ch
-
-        return LogLinearJacobianTable(
-            covered_mask=np.ones((self.nparams,), dtype=bool),
-            lin_param_idxs=np.arange(self.nparams, dtype=np.int32),
-            pm_procs=pm_procs,
-            pidx=pidx,
-            coeff=coeff,
-        )
 
 
 class AxisBernsteinModel(JaxParamModel):
@@ -1760,10 +1119,8 @@ class AxisBernsteinModel(JaxParamModel):
                     names.append(f"{prefix}_{proc_name}_{label}".encode("utf-8"))
         self.params = np.array(names)
 
-        centers = np.asarray(axis_by_name[shape_axis].centers, dtype=np.float64)
-        span = max(float(centers[-1] - centers[0]), 1e-6)
-        x_m = (centers - centers[0]) / span
-        self.x_m = jnp.asarray(x_m, dtype=indata.dtype)
+        centers = jnp.asarray(axis_by_name[shape_axis].centers, dtype=indata.dtype)
+        self.x_m = _vk.axis_coord_unit(centers, centers[0], centers[-1])
 
         self.full_shape = tuple(a.size for a in channel_axes)
         self.cell_reshape = tuple(
@@ -1795,11 +1152,11 @@ class AxisBernsteinModel(JaxParamModel):
                     c1_poi = param[
                         i * 2 * self.n_cell + self.n_cell : (i + 1) * 2 * self.n_cell
                     ]
-                    c0 = jnp.reshape(jax.nn.softplus(c0_poi), self.cell_reshape)
-                    c1 = jnp.reshape(jax.nn.softplus(c1_poi), self.cell_reshape)
+                    c0 = jnp.reshape(c0_poi, self.cell_reshape)
+                    c1 = jnp.reshape(c1_poi, self.cell_reshape)
                     scaling = jnp.reshape(
                         jnp.broadcast_to(
-                            c0 * (1.0 - x_reshaped) + c1 * x_reshaped, self.full_shape
+                            _vk.axis_bernstein_eval(c0, c1, x_reshaped), self.full_shape
                         ),
                         (-1, 1),
                     )
@@ -2116,22 +1473,15 @@ def _parse_one_abcd_region(tokens: list[str], region_name: str) -> dict[str, dic
 
 
 def _chebyshev_basis(smooth_ax: Any, order: int, dtype: Any) -> jax.Array:
-    x_centers = np.asarray(smooth_ax.centers, dtype=np.float64)
+    x_centers = jnp.asarray(smooth_ax.centers, dtype=dtype)
     edges = np.asarray(smooth_ax.edges, dtype=np.float64)
-    x_min, x_max = float(edges[0]), float(edges[-1])
-    x_cheby = (
-        2.0 * (x_centers - x_min) / (x_max - x_min) - 1.0
-        if x_max > x_min
-        else np.zeros_like(x_centers)
-    )
-    n_smooth = smooth_ax.size
-    basis = np.zeros((order + 1, n_smooth), dtype=np.float64)
-    basis[0, :] = 1.0
+    x_cheby = _vk.axis_coord_sym(x_centers, float(edges[0]), float(edges[-1]))
+    rows = [jnp.ones_like(x_cheby)]
     if order >= 1:
-        basis[1, :] = x_cheby
-    for k in range(2, order + 1):
-        basis[k, :] = 2.0 * x_cheby * basis[k - 1, :] - basis[k - 2, :]
-    return jnp.asarray(basis, dtype=dtype)
+        rows.append(x_cheby)
+    for _ in range(2, order + 1):
+        rows.append(_vk.chebyshev_recurrence_step(x_cheby, rows[-1], rows[-2]))
+    return jnp.stack(rows, axis=0)
 
 
 # =============================================================================
@@ -2178,13 +1528,9 @@ class ABCD(JaxParamModel):
         self.n_bins = n
 
         norm_proc = _norm_dense(indata)[:, proc_idx]
-        mc_A = norm_proc[idx_A]
-        mc_B = norm_proc[idx_B]
-        mc_C = norm_proc[idx_C]
-        mc_D = norm_proc[idx_D]
-        mc_B_safe = jnp.where(mc_B == 0.0, 1.0, mc_B)
-        mc_D_safe = jnp.where(mc_D == 0.0, 1.0, mc_D)
-        self.mc_factor_D = mc_A * mc_C / (mc_B_safe * mc_D_safe)
+        self.mc_factor_D = _vk.abcd_mc_factor_d(
+            norm_proc[idx_A], norm_proc[idx_B], norm_proc[idx_C], norm_proc[idx_D]
+        )
 
         self._idx = {
             "A": [[int(i), proc_idx] for i in idx_A],
@@ -2255,8 +1601,7 @@ class ABCD(JaxParamModel):
         b = jnp.square(param[n : 2 * n])
         c = jnp.square(param[2 * n :])
 
-        b_safe = jnp.where(b == 0.0, 1e-10, b)
-        d = a * c / b_safe
+        d = _vk.abcd_predict_d(a, b, c)
         if self.yield_correction:
             d = d * self.mc_factor_D
 
@@ -2334,18 +1679,13 @@ class ExtendedABCD(JaxParamModel):
         self.n_bins = n
 
         norm_proc = _norm_dense(indata)[:, proc_idx]
-        mc_A = norm_proc[idx_A]
-        mc_B = norm_proc[idx_B]
-        mc_C = norm_proc[idx_C]
-        mc_D = norm_proc[idx_D]
-        mc_Ax = norm_proc[idx_Ax]
-        mc_Bx = norm_proc[idx_Bx]
-
-        mc_A_safe = jnp.where(mc_A == 0.0, 1.0, mc_A)
-        mc_Bx_safe = jnp.where(mc_Bx == 0.0, 1.0, mc_Bx)
-        mc_D_safe = jnp.where(mc_D == 0.0, 1.0, mc_D)
-        self.mc_factor_D = (
-            mc_C * mc_Ax * jnp.square(mc_B) / (mc_Bx_safe * jnp.square(mc_A_safe) * mc_D_safe)
+        self.mc_factor_D = _vk.extended_abcd_mc_factor_d(
+            norm_proc[idx_A],
+            norm_proc[idx_B],
+            norm_proc[idx_C],
+            norm_proc[idx_D],
+            norm_proc[idx_Ax],
+            norm_proc[idx_Bx],
         )
 
         self._idx = {
@@ -2436,9 +1776,7 @@ class ExtendedABCD(JaxParamModel):
         ax = jnp.square(param[3 * n : 4 * n])
         bx = jnp.square(param[4 * n :])
 
-        a_safe = jnp.where(a == 0.0, 1e-10, a)
-        bx_safe = jnp.where(bx == 0.0, 1e-10, bx)
-        d = c * ax * jnp.square(b) / (bx_safe * jnp.square(a_safe))
+        d = _vk.extended_abcd_predict_d(a, b, c, ax, bx)
         if self.yield_correction:
             d = d * self.mc_factor_D
 
@@ -2576,13 +1914,12 @@ class SmoothABCD(JaxParamModel):
         self.basis = _chebyshev_basis(smooth_ax_A, self.order, indata.dtype)
 
         norm_proc = _norm_dense(indata)[:, proc_idx]
-        mc_A = norm_proc[np.concatenate(outer_global_indices["A"])]
-        mc_B = norm_proc[np.concatenate(outer_global_indices["B"])]
-        mc_C = norm_proc[np.concatenate(outer_global_indices["C"])]
-        mc_D = norm_proc[np.concatenate(outer_global_indices["D"])]
-        mc_B_safe = jnp.where(mc_B == 0.0, 1.0, mc_B)
-        mc_D_safe = jnp.where(mc_D == 0.0, 1.0, mc_D)
-        self.mc_factor_D = mc_A * mc_C / (mc_B_safe * mc_D_safe)
+        self.mc_factor_D = _vk.abcd_mc_factor_d(
+            norm_proc[np.concatenate(outer_global_indices["A"])],
+            norm_proc[np.concatenate(outer_global_indices["B"])],
+            norm_proc[np.concatenate(outer_global_indices["C"])],
+            norm_proc[np.concatenate(outer_global_indices["D"])],
+        )
 
         def _build_scatter_idx(region_outer_idx: list[np.ndarray]) -> list[list[int]]:
             return [
@@ -2704,12 +2041,11 @@ class SmoothABCD(JaxParamModel):
         param = jnp.asarray(param, dtype=self.indata.dtype)
         params_all = jnp.reshape(param, (3 * self.n_outer, self.order + 1))
         vals_all = jnp.reshape(
-            jnp.exp(jnp.matmul(params_all, self.basis)),
+            _vk.smooth_abcd_exp_eval(params_all, self.basis),
             (3, self.n_outer * self.n_smooth),
         )
         a_flat, b_flat, c_flat = vals_all[0], vals_all[1], vals_all[2]
-        b_safe = jnp.where(b_flat == 0.0, 1e-10, b_flat)
-        d_flat = a_flat * c_flat / b_safe
+        d_flat = _vk.abcd_predict_d(a_flat, b_flat, c_flat)
         if self.yield_correction:
             d_flat = d_flat * self.mc_factor_D
 
@@ -2734,47 +2070,6 @@ class SmoothABCD(JaxParamModel):
             self.indata.nproc,
             self.indata.dtype,
             bool(full),
-        )
-
-    def linear_log_jacobian_table(
-        self, full: bool = False
-    ) -> LogLinearJacobianTable:
-        nbins = int(self.indata.nbinsfull if full else self.indata.nbins)
-        n_ord = self.order + 1
-        basis_np = np.asarray(self.basis, dtype=np.float64)
-        max_terms = 3 * n_ord
-        pidx = np.zeros((nbins, 1, max_terms), dtype=np.int32)
-        coeff = np.zeros((nbins, 1, max_terms), dtype=np.float64)
-
-        m_idx = np.repeat(np.arange(self.n_outer, dtype=np.int32), self.n_smooth)
-        s_idx = np.tile(np.arange(self.n_smooth, dtype=np.int32), self.n_outer)
-        k_arr = np.arange(n_ord, dtype=np.int32)
-        c_vals = basis_np[:, s_idx].T  # (n_outer * n_smooth, n_ord)
-
-        for r_name, r_block in (("A", 0), ("B", 1), ("C", 2)):
-            if full or self._active_nonfull[r_name]:
-                bins_r = np.array([bp[0] for bp in self._idx[r_name]], dtype=np.int32)
-                p_base = ((r_block * self.n_outer + m_idx) * n_ord)[:, None] + k_arr[None, :]
-                pidx[bins_r, 0, :] = 0
-                coeff[bins_r, 0, :] = 0.0
-                pidx[bins_r, 0, :n_ord] = p_base
-                coeff[bins_r, 0, :n_ord] = c_vals
-
-        if full or self._active_nonfull["D"]:
-            bins_d = np.array([bp[0] for bp in self._idx["D"]], dtype=np.int32)
-            pidx[bins_d, 0, :] = 0
-            coeff[bins_d, 0, :] = 0.0
-            for slot_i, (r_block, sign) in enumerate(((0, 1.0), (1, -1.0), (2, 1.0))):
-                p_base = ((r_block * self.n_outer + m_idx) * n_ord)[:, None] + k_arr[None, :]
-                pidx[bins_d, 0, slot_i * n_ord : (slot_i + 1) * n_ord] = p_base
-                coeff[bins_d, 0, slot_i * n_ord : (slot_i + 1) * n_ord] = sign * c_vals
-
-        return LogLinearJacobianTable(
-            covered_mask=np.ones((self.nparams,), dtype=bool),
-            lin_param_idxs=np.arange(self.nparams, dtype=np.int32),
-            pm_procs=np.array([self._proc_idx], dtype=np.int32),
-            pidx=pidx,
-            coeff=coeff,
         )
 
 
@@ -2875,18 +2170,13 @@ class SmoothExtendedABCD(JaxParamModel):
         self.basis = _chebyshev_basis(smooth_ax_A, self.order, indata.dtype)
 
         norm_proc = _norm_dense(indata)[:, proc_idx]
-        mc_A = norm_proc[np.concatenate(outer_global_indices["A"])]
-        mc_B = norm_proc[np.concatenate(outer_global_indices["B"])]
-        mc_C = norm_proc[np.concatenate(outer_global_indices["C"])]
-        mc_D = norm_proc[np.concatenate(outer_global_indices["D"])]
-        mc_Ax = norm_proc[np.concatenate(outer_global_indices["Ax"])]
-        mc_Bx = norm_proc[np.concatenate(outer_global_indices["Bx"])]
-
-        mc_A_safe = jnp.where(mc_A == 0.0, 1.0, mc_A)
-        mc_Bx_safe = jnp.where(mc_Bx == 0.0, 1.0, mc_Bx)
-        mc_D_safe = jnp.where(mc_D == 0.0, 1.0, mc_D)
-        self.mc_factor_D = (
-            mc_C * mc_Ax * jnp.square(mc_B) / (mc_Bx_safe * jnp.square(mc_A_safe) * mc_D_safe)
+        self.mc_factor_D = _vk.extended_abcd_mc_factor_d(
+            norm_proc[np.concatenate(outer_global_indices["A"])],
+            norm_proc[np.concatenate(outer_global_indices["B"])],
+            norm_proc[np.concatenate(outer_global_indices["C"])],
+            norm_proc[np.concatenate(outer_global_indices["D"])],
+            norm_proc[np.concatenate(outer_global_indices["Ax"])],
+            norm_proc[np.concatenate(outer_global_indices["Bx"])],
         )
 
         def _build_scatter_idx(region_outer_idx: list[np.ndarray]) -> list[list[int]]:
@@ -3022,7 +2312,7 @@ class SmoothExtendedABCD(JaxParamModel):
         param = jnp.asarray(param, dtype=self.indata.dtype)
         params_all = jnp.reshape(param, (5 * self.n_outer, self.order + 1))
         vals_all = jnp.reshape(
-            jnp.exp(jnp.matmul(params_all, self.basis)),
+            _vk.smooth_abcd_exp_eval(params_all, self.basis),
             (5, self.n_outer * self.n_smooth),
         )
         a_flat, b_flat, c_flat, ax_flat, bx_flat = (
@@ -3032,9 +2322,7 @@ class SmoothExtendedABCD(JaxParamModel):
             vals_all[3],
             vals_all[4],
         )
-        a_safe = jnp.where(a_flat == 0.0, 1e-10, a_flat)
-        bx_safe = jnp.where(bx_flat == 0.0, 1e-10, bx_flat)
-        d_flat = c_flat * ax_flat * jnp.square(b_flat) / (bx_safe * jnp.square(a_safe))
+        d_flat = _vk.extended_abcd_predict_d(a_flat, b_flat, c_flat, ax_flat, bx_flat)
         if self.yield_correction:
             d_flat = d_flat * self.mc_factor_D
 
@@ -3066,49 +2354,6 @@ class SmoothExtendedABCD(JaxParamModel):
             self.indata.nproc,
             self.indata.dtype,
             bool(full),
-        )
-
-    def linear_log_jacobian_table(
-        self, full: bool = False
-    ) -> LogLinearJacobianTable:
-        nbins = int(self.indata.nbinsfull if full else self.indata.nbins)
-        n_ord = self.order + 1
-        basis_np = np.asarray(self.basis, dtype=np.float64)
-        max_terms = 5 * n_ord
-        pidx = np.zeros((nbins, 1, max_terms), dtype=np.int32)
-        coeff = np.zeros((nbins, 1, max_terms), dtype=np.float64)
-
-        m_idx = np.repeat(np.arange(self.n_outer, dtype=np.int32), self.n_smooth)
-        s_idx = np.tile(np.arange(self.n_smooth, dtype=np.int32), self.n_outer)
-        k_arr = np.arange(n_ord, dtype=np.int32)
-        c_vals = basis_np[:, s_idx].T  # (n_outer * n_smooth, n_ord)
-
-        for r_name, r_block in (("A", 0), ("B", 1), ("C", 2), ("Ax", 3), ("Bx", 4)):
-            if full or self._active_nonfull[r_name]:
-                bins_r = np.array([bp[0] for bp in self._idx[r_name]], dtype=np.int32)
-                p_base = ((r_block * self.n_outer + m_idx) * n_ord)[:, None] + k_arr[None, :]
-                pidx[bins_r, 0, :] = 0
-                coeff[bins_r, 0, :] = 0.0
-                pidx[bins_r, 0, :n_ord] = p_base
-                coeff[bins_r, 0, :n_ord] = c_vals
-
-        if full or self._active_nonfull["D"]:
-            bins_d = np.array([bp[0] for bp in self._idx["D"]], dtype=np.int32)
-            pidx[bins_d, 0, :] = 0
-            coeff[bins_d, 0, :] = 0.0
-            for slot_i, (r_block, sign) in enumerate(
-                ((0, -2.0), (1, 2.0), (2, 1.0), (3, 1.0), (4, -1.0))
-            ):
-                p_base = ((r_block * self.n_outer + m_idx) * n_ord)[:, None] + k_arr[None, :]
-                pidx[bins_d, 0, slot_i * n_ord : (slot_i + 1) * n_ord] = p_base
-                coeff[bins_d, 0, slot_i * n_ord : (slot_i + 1) * n_ord] = sign * c_vals
-
-        return LogLinearJacobianTable(
-            covered_mask=np.ones((self.nparams,), dtype=bool),
-            lin_param_idxs=np.arange(self.nparams, dtype=np.int32),
-            pm_procs=np.array([self._proc_idx], dtype=np.int32),
-            pidx=pidx,
-            coeff=coeff,
         )
 
 
@@ -3418,7 +2663,6 @@ def load_models(
 
 
 __all__ = [
-    "LogLinearJacobianTable",
     "JaxParamModel",
     "ParamModel",
     "CompositeParamModel",

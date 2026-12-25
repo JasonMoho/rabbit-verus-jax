@@ -23,13 +23,6 @@ from pathlib import Path
 from typing import Any, Iterable, Optional, Sequence, Union
 
 import h5py
-
-os.environ.setdefault("JAX_USE_SIMPLIFIED_JAXPR_CONSTANTS", "1")
-os.environ.setdefault("XLA_PYTHON_CLIENT_PREALLOCATE", "false")
-if "xla_gpu_autotune_level" not in os.environ.get("XLA_FLAGS", ""):
-    _cur_xla = os.environ.get("XLA_FLAGS", "").strip()
-    os.environ["XLA_FLAGS"] = (f"{_cur_xla} --xla_gpu_autotune_level=0").strip()
-
 import jax
 
 jax.config.update("jax_enable_x64", True)
@@ -38,7 +31,7 @@ import jax.numpy as jnp
 import numpy as np
 from scipy import sparse as sp_sparse
 
-from . import _verus_native as _vn
+from . import _verified_kernels as _vk
 
 try:
     import hdf5plugin  # type: ignore[import-not-found]
@@ -1042,7 +1035,21 @@ def compute_external_nll(
     x = jnp.asarray(x, dtype=dtype)
     batched = x.ndim == 2
     if not batched:
-        x = x[:, None]
+        total0 = jnp.asarray(offset, dtype=dtype)
+        for term in terms:
+            x_sub = x[term["indices"]]
+            if "center" in term and term["center"] is not None:
+                x_sub = x_sub - jnp.asarray(term["center"], dtype=dtype)
+            if term["hess_dense"] is not None:
+                g_vec = term["grad"] if term["grad"] is not None else jnp.zeros_like(x_sub)
+                total0 = total0 + _vk.external_quad_nll(x_sub, term["hess_dense"], g_vec)
+            else:
+                if term["grad"] is not None:
+                    total0 = total0 + jnp.sum(term["grad"] * x_sub)
+                if term.get("hess_sparse") is not None:
+                    Hx = term["hess_sparse"].matvec(x_sub[:, None])[:, 0]
+                    total0 = total0 + 0.5 * jnp.sum(x_sub * Hx)
+        return total0
     total = jnp.full((x.shape[1],), offset, dtype=dtype)
     for term in terms:
         x_sub = x[term["indices"]]  # [k, B]
@@ -1057,7 +1064,7 @@ def compute_external_nll(
         elif term.get("hess_sparse") is not None:
             Hx = term["hess_sparse"].matvec(x_sub)
             total = total + 0.5 * jnp.sum(x_sub * Hx, axis=0)
-    return total if batched else total[0]
+    return total
 
 
 # =============================================================================
@@ -1347,10 +1354,7 @@ class JaxFitInputData:
                 )
             else:
                 self.norm = jnp.asarray(read_h5_array(f["hnorm"]))
-                # Keep dense logk on host CPU memory until JaxFitter performs
-                # any fold preprocessing / reshaping and uploads a single copy
-                # to GPU (prevents 2x-3x multi-GB GPU OOM on 18k-bin fits).
-                self.logk = read_h5_array(f["hlogk"])
+                self.logk = jnp.asarray(read_h5_array(f["hlogk"]))
                 self.logk_csr = None
 
             if "hbetavariations" in f.keys():
@@ -1413,9 +1417,7 @@ class JaxFitInputData:
                 )
 
             if "hnorm_folds" in f.keys():
-                # Keep fold tensors in host NumPy memory so opt-out and noisy-template
-                # sharing run in-place on CPU with zero GPU spike before a single upload.
-                self.norm_folds = read_h5_array(f["hnorm_folds"])
+                self.norm_folds = jnp.asarray(read_h5_array(f["hnorm_folds"]))
                 self.mcstat_fold_k = int(
                     f.attrs.get("mcstat_fold_k", self.norm_folds.shape[0])
                 )
@@ -1425,48 +1427,29 @@ class JaxFitInputData:
                         "variances (hsumw2_folds); rewrite it with the current "
                         "TensorWriter."
                     )
-                self.sumw2_folds = read_h5_array(f["hsumw2_folds"])
+                self.sumw2_folds = jnp.asarray(read_h5_array(f["hsumw2_folds"]))
             else:
                 self.norm_folds = None
                 self.sumw2_folds = None
                 self.mcstat_fold_k = None
 
             if "hlogk_folds" in f.keys():
-                self.logk_folds = read_h5_array(f["hlogk_folds"])
+                self.logk_folds = jnp.asarray(read_h5_array(f["hlogk_folds"]))
             else:
                 self.logk_folds = None
 
             if "hlogk_folds_delta" in f.keys():
-                self.logk_folds_delta = read_h5_array(f["hlogk_folds_delta"])
-                self.mcstat_folded_syst_idx = read_h5_array(
-                    f["hmcstat_folded_syst_idx"]
+                self.logk_folds_delta = jnp.asarray(
+                    read_h5_array(f["hlogk_folds_delta"])
+                )
+                self.mcstat_folded_syst_idx = jnp.asarray(
+                    read_h5_array(f["hmcstat_folded_syst_idx"])
                 )
             else:
                 self.logk_folds_delta = None
                 self.mcstat_folded_syst_idx = None
 
             self._finalize_channel_offsets()
-            has_dense_lk = (not self.sparse) and (self.nsyst > 0) and (self.logk is not None)
-            layout_err = _vn.validate_hdf5_layout(
-                nbins=self.nbins,
-                nbinsfull=self.nbinsfull,
-                nproc=self.nproc,
-                nsyst=self.nsyst,
-                nsystnoconstraint=self.nsystnoconstraint,
-                nsignals=self.nsignals,
-                logk_dim0=int(self.logk.shape[0]) if has_dense_lk else 0,
-                logk_dim1=int(self.logk.shape[1]) if has_dense_lk else 0,
-                has_logk=has_dense_lk,
-                has_folds=self.norm_folds is not None,
-                k_folds=int(self.mcstat_fold_k or 0),
-                fold_nbins=int(self.norm_folds.shape[1]) if self.norm_folds is not None else 0,
-            )
-            if layout_err != 0:
-                raise ValueError(f"Invalid Rabbit HDF5 layout (Verus layout code {layout_err})")
-            if self.nsyst > 0 and self.systgroupidxs is not None and len(self.systgroupidxs):
-                flat_g = np.concatenate([np.asarray(g, dtype=np.int64).ravel() for g in self.systgroupidxs if len(g)]) if any(len(g) for g in self.systgroupidxs) else np.zeros((0,), dtype=np.int64)
-                if flat_g.size and not _vn.validate_index_bounds(flat_g, self.nsyst):
-                    raise ValueError("Invalid systgroupidxs: systematic index out of bounds")
             self.axis_procs = SimpleAxis.str_category(self.procs, name="processes")
 
             self.external_terms = read_external_terms_from_h5(f.get("external_terms"))

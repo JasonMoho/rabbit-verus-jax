@@ -30,6 +30,8 @@ import scipy.linalg
 from scipy.optimize import brentq
 from scipy.special import log_ndtr, ndtri
 
+from . import _verified_kernels as _vk
+
 logger = logging.getLogger(__name__)
 
 #: Relative cutoff of :func:`chi2_pseudo_inverse`.
@@ -292,15 +294,12 @@ def chi2_fit_response(
             kb_nb = kb[:nbins]
             kb2 = np.square(kb_nb * sd.reshape((nbins,) + (1,) * (kb_nb.ndim - 1)))
             curv_nb = curv[:nbins]
-            ratio = np.where(
-                (kb2 > 0.0) & (curv_nb > 0.0),
-                kb2 / np.where(curv_nb > 0.0, curv_nb, 1.0),
-                0.0,
-            )
-            free = (kb2 > 0.0) & ~(curv_nb > 0.0)
-            if kb2.ndim > 1:
-                ratio, free = ratio.sum(axis=-1), free.any(axis=-1)
-            share = np.where(free, 0.0, 1.0 / (1.0 + ratio))
+            if kb2.ndim == 1:
+                share = np.asarray(_vk.chi2_fit_response_bb_share(jnp.asarray(kb2, dtype=jnp.float64), jnp.asarray(curv_nb, dtype=jnp.float64)), dtype=np.float64)
+            else:
+                ratio = np.where((kb2 > 0.0) & (curv_nb > 0.0), kb2 / np.where(curv_nb > 0.0, curv_nb, 1.0), 0.0)
+                free = (kb2 > 0.0) & ~(curv_nb > 0.0)
+                share = np.where(free.any(axis=-1), 0.0, 1.0 / (1.0 + ratio.sum(axis=-1)))
             blocks_b[1] = blocks_b[1] * np.sqrt(share)
             blocks_k[1] = blocks_k[1] * np.sqrt(share)
 
@@ -499,14 +498,11 @@ def check_limit_covariance(
 
 
 def _log_cls(qmu: float, q_asimov: float) -> float:
-    """Log CLs for the bounded one-sided profile statistic (CCGV, Eq. 16)."""
-    sqrt_qa = float(np.sqrt(q_asimov))
-    if qmu > q_asimov:
-        if sqrt_qa == 0.0:
-            raise ValueError("Background Asimov profile has zero sensitivity")
-        z = (qmu + q_asimov) / (2.0 * sqrt_qa)
-    else:
-        z = float(np.sqrt(qmu))
+    """Log CLs for the bounded one-sided profile statistic (CCGV, Eq. 16; Verus-verified z)."""
+    sqrt_qa = float(np.sqrt(max(q_asimov, 0.0)))
+    if qmu > q_asimov and sqrt_qa == 0.0:
+        raise ValueError("Background Asimov profile has zero sensitivity")
+    z = float(_vk.asymptotic_cls_z(jnp.asarray(qmu, dtype=jnp.float64), jnp.asarray(q_asimov, dtype=jnp.float64)))
     return float(log_ndtr(-z) - log_ndtr(sqrt_qa - z))
 
 
@@ -566,7 +562,7 @@ def _profile_q(
         raise ValueError(
             f"Conditional NLL below the reference minimum for {param} at {mu}"
         )
-    return float(factor * max(0.0, 2.0 * difference))
+    return float(_vk.profile_q_stat(jnp.asarray(nll, dtype=jnp.float64), jnp.asarray(nll_min, dtype=jnp.float64), jnp.asarray(factor, dtype=jnp.float64)))
 
 
 def compute_expected_likelihood_limit(
@@ -665,10 +661,7 @@ def compute_gaussian_limit(
         raise ValueError("Observed Gaussian uncertainty must be finite and positive")
 
     def residual(mu: float) -> float:
-        if xobs < mu0:
-            qmu = (mu - mu0) * ((mu - mu0) + 2.0 * (mu0 - xobs)) / (xobs_err**2)
-        else:
-            qmu = (max(0.0, mu - xobs) / xobs_err) ** 2
+        qmu = float(_vk.gaussian_profile_qmu(jnp.asarray(mu, dtype=jnp.float64), jnp.asarray(mu0, dtype=jnp.float64), jnp.asarray(xobs, dtype=jnp.float64), jnp.asarray(xobs_err, dtype=jnp.float64)))
         qa = ((mu - mu0) / xerr) ** 2
         return _log_cls(qmu, qa) - log_alpha
 
@@ -710,14 +703,12 @@ def external_gaussian_nll(
         x_sub = jnp.take(x_arr, idx)
         H = jnp.asarray(t["hess"], dtype=jnp.float64)
         center = t.get("center")
-        if center is not None:
-            dx = x_sub - jnp.asarray(center, dtype=jnp.float64)
-            total = total + 0.5 * jnp.dot(dx, H @ dx)
-        else:
-            total = total + 0.5 * jnp.dot(x_sub, H @ x_sub)
+        dx = x_sub - jnp.asarray(center, dtype=jnp.float64) if center is not None else x_sub
         grad = t.get("grad")
-        if grad is not None:
-            total = total + jnp.dot(jnp.asarray(grad, dtype=jnp.float64), x_sub)
+        g_vec = jnp.asarray(grad, dtype=jnp.float64) if grad is not None else jnp.zeros_like(dx)
+        total = total + _vk.external_quad_nll(dx, H, g_vec)
+        if grad is not None and center is not None:
+            total = total + jnp.dot(g_vec, jnp.asarray(center, dtype=jnp.float64))
         const = t.get("const", 0.0)
         if const:
             total = total + jnp.asarray(const, dtype=jnp.float64)

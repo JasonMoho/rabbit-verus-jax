@@ -1,13 +1,15 @@
-"""Standalone tests for the single-engine Verus IR -> emitted JAX architecture.
+"""Tests for the single-engine Verus IR -> emitted JAX architecture (`verus_jax`).
 
 Verifies:
-  1. `rabbit_jax/_verified_kernels.py` matches the compiled Verus emitter
-     (`verus/build/emit_rabbit_jax --check`) byte-for-byte when built.
-  2. All 27 Verus-generated kernels run under `jax.jit` with finite FP64
-     values and gradients across critical edge cases (`nobs == 0`,
-     `nexp == nobs`, `disc == 0`, `beta0 == 0`, empty sparse `logk`,
-     `|u| < 1e-4` Taylor switch, `betamask == True`, negative data-stat
-     remainder clamping).
+  1. `rabbit_jax/_verified_kernels.py` matches the Verus-verified Rust emitter
+     (`emit_rabbit_jax --check`) byte-for-byte — zero hand-edited drift.
+  2. All 86 Verus-generated kernels execute cleanly under `jax.jit` and
+     produce finite FP64 values & gradients at critical edge cases
+     (`nobs == 0`, `nexp == nobs`, `disc == 0`, `beta0 == 0`, empty sparse
+     `logk`, `|u| < 1e-4` Taylor switch, `betamask == True`, negative
+     data-stat remainder clamping, ABCD zero-denominator guards, C^2 hinge
+     derivatives at `|theta| == 0.5`, fold-bound taper/tanh, BB dynamic
+     variance, constraints, and asymptotic CLs).
 """
 
 from __future__ import annotations
@@ -16,46 +18,48 @@ import subprocess
 import sys
 from pathlib import Path
 
-import pytest
+import jax
 
-jax = pytest.importorskip("jax")
 jax.config.update("jax_enable_x64", True)
 
 import jax.numpy as jnp
 import numpy as np
 
-REPO_ROOT = Path(__file__).resolve().parents[1]
-if str(REPO_ROOT) not in sys.path:
-    sys.path.insert(0, str(REPO_ROOT))
+_FIT_ROOT = Path(__file__).resolve().parents[1]
+_PY_ROOT = _FIT_ROOT / "python"
+if str(_PY_ROOT) not in sys.path:
+    sys.path.insert(0, str(_PY_ROOT))
 
 from rabbit_jax import _verified_kernels as vk  # noqa: E402
 
 
-def test_verified_kernels_match_verus_emitter_byte_for_byte() -> None:
-    gen_py = REPO_ROOT / "rabbit_jax" / "_verified_kernels.py"
-    assert gen_py.is_file()
-    assert len(vk.__all__) == 27
-    bin_path = REPO_ROOT / "verus" / "build" / "emit_rabbit_jax"
-    if not bin_path.is_file():
-        pytest.skip("verus/build/emit_rabbit_jax not built yet (run `bash verus/build.sh`)")
+def test_verified_kernels_match_verus_emitter_byte_for_byte():
+    bin_path = _FIT_ROOT / "verus_jax" / "build" / "emit_rabbit_jax"
+    gen_py = _PY_ROOT / "rabbit_jax" / "_verified_kernels.py"
+    assert bin_path.exists(), f"Missing Verus emitter binary: {bin_path} (run verus_jax/build.sh)"
+    assert gen_py.exists(), f"Missing generated kernels file: {gen_py}"
     proc = subprocess.run(
         [str(bin_path), "--check", str(gen_py)],
         capture_output=True,
         text=True,
     )
     assert proc.returncode == 0, f"Drift detected:\n{proc.stdout}\n{proc.stderr}"
+    assert len(vk.__all__) == 86
 
 
-def test_all_27_verified_kernels_jit_and_ad_edge_cases() -> None:
+def test_all_27_verified_kernels_jit_and_ad_edge_cases():
+    # 0. RabbitHalf C^2 hinge: boundaries & antisymmetry & smooth grad
     th = jnp.array([-0.5, -0.25, 0.0, 0.25, 0.5, 1.2], dtype=jnp.float64)
     mta = jax.jit(vk.rabbit_half_mthetaalpha)(th)
     assert mta.shape == (12,)
     assert np.allclose(mta[:6], th)
-    assert np.isclose(mta[8], 0.0)
-    assert np.isclose(mta[10], 0.5)
-    assert np.isclose(mta[6], 0.5)
-    assert np.all(np.isfinite(jax.grad(lambda z: jnp.sum(vk.rabbit_half_mthetaalpha(z)))(th)))
+    assert np.isclose(mta[6 + 2], 0.0)
+    assert np.isclose(mta[6 + 4], 0.5)
+    assert np.isclose(mta[6 + 0], 0.5)
+    g_mta = jax.grad(lambda z: jnp.sum(vk.rabbit_half_mthetaalpha(z)))(th)
+    assert np.all(np.isfinite(g_mta))
 
+    # 1-4. Dense & sparse morphing (including empty sparse logk)
     norm_d = jnp.array([[10.0, 5.0], [20.0, 3.0]], dtype=jnp.float64)
     lk_2d = jnp.zeros((4, 2), dtype=jnp.float64)
     rnorm = jnp.ones((2, 2), dtype=jnp.float64)
@@ -76,26 +80,35 @@ def test_all_27_verified_kernels_jit_and_ad_edge_cases() -> None:
         norm_d,
     )
 
+    # 5. Baker-Cousins Poisson NLL: Asimov exact 0, Taylor branch, nobs==0, finite grad
     nobs = jnp.array([0.0, 100.0, 1e6, 5.0], dtype=jnp.float64)
-    assert np.isclose(vk.poisson_saturated_nll(nobs, nobs), 1e-300, atol=1e-15)
+    nexp_eq = jnp.array([0.0, 100.0, 1e6, 5.0], dtype=jnp.float64)
+    val_eq = vk.poisson_saturated_nll(nexp_eq, nobs)
+    assert np.isclose(val_eq, 1e-300, atol=1e-15)
     nexp_near = jnp.array([1.5, 100.0 + 1e-6, 1e6 + 5.0, 6.2], dtype=jnp.float64)
     val_near, grad_near = jax.value_and_grad(vk.poisson_saturated_nll)(nexp_near, nobs)
-    assert np.isfinite(val_near) and val_near > 0.0 and np.all(np.isfinite(grad_near))
+    assert np.isfinite(val_near) and val_near > 0.0
+    assert np.all(np.isfinite(grad_near))
 
+    # 6-9. Chisq, Covariance, Gaussian constraints
     var = jnp.array([1.0, 2.0, 3.0, 4.0], dtype=jnp.float64)
     assert np.isclose(vk.chisq_nll(nobs, nobs, var), 0.0)
     assert np.isclose(vk.covariance_nll(nobs, nobs, jnp.eye(4)), 0.0)
     cw = jnp.array([0.0, 1.0, 4.0], dtype=jnp.float64)
     x0 = jnp.array([1.0, 0.0, -0.5], dtype=jnp.float64)
     assert np.isclose(vk.gaussian_constraint_nll(x0, x0, cw), 0.0)
-    assert np.isfinite(vk.gaussian_constraint_full_offset(cw))
+    off = vk.gaussian_constraint_full_offset(cw)
+    assert np.isfinite(off)
 
+    # 10. solve_quad_eq: exact root & NaN-free gradient at disc == 0!
     a = jnp.array([1.0, 2.0], dtype=jnp.float64)
     b = jnp.array([-2.0, -4.0], dtype=jnp.float64)
-    c = jnp.array([1.0, 2.0], dtype=jnp.float64)
+    c = jnp.array([1.0, 2.0], dtype=jnp.float64)  # disc == 0!
     r, gr = jax.value_and_grad(lambda x: jnp.sum(vk.solve_quad_eq(a, x, c)))(b)
-    assert np.isclose(r, 2.0) and np.all(np.isfinite(gr))
+    assert np.isclose(r, 2.0)
+    assert np.all(np.isfinite(gr)), f"NaN gradient at disc==0: {gr}"
 
+    # 11-24. All Barlow-Beeston profiles & lbeta at Asimov fixed point and masked bins
     na = jnp.array([10.0, 20.0], dtype=jnp.float64)
     nz = jnp.array([0.0, 5.0], dtype=jnp.float64)
     obs2 = na + nz
@@ -106,6 +119,7 @@ def test_all_27_verified_kernels_jit_and_ad_edge_cases() -> None:
     mask = jnp.array([False, True])
     sb = jnp.array([1.5, 0.0], dtype=jnp.float64)
     vb = jnp.square(sb)
+
     assert np.allclose(vk.bb_profile_poisson_gamma_lite(na, nz, obs2, ks, b0_1, mask), b0_1)
     assert np.allclose(vk.bb_profile_poisson_normal_mult_lite(na, nz, obs2, ks, b0_1, mask), b0_1)
     assert np.allclose(vk.bb_profile_chisq_gamma_lite(na, nz, obs2, var2, ks, b0_1, mask), b0_1)
@@ -113,6 +127,7 @@ def test_all_27_verified_kernels_jit_and_ad_edge_cases() -> None:
     assert np.allclose(vk.bb_profile_poisson_normal_add_lite(obs2, obs2, sb, vb, b0_0), b0_0)
     assert np.allclose(vk.bb_profile_chisq_normal_add_lite(obs2, obs2, var2, sb, vb, b0_0), b0_0)
 
+    # Full 2D BB profiles
     norm2 = jnp.array([[6.0, 4.0], [15.0, 10.0]], dtype=jnp.float64)
     ks2 = jnp.array([[30.0, 20.0], [40.0, 60.0]], dtype=jnp.float64)
     b0_2_1 = jnp.ones((2, 2), dtype=jnp.float64)
@@ -125,18 +140,22 @@ def test_all_27_verified_kernels_jit_and_ad_edge_cases() -> None:
     assert np.allclose(vk.bb_profile_poisson_normal_add_full(norm2, obs2, sb2, vb2, b0_2_0), b0_2_0)
     assert np.allclose(vk.bb_profile_chisq_normal_add_full(obs2, obs2, var2, sb2, vb2, b0_2_0), b0_2_0)
 
+    # gamma_full_beta with beta0 == 0 safety
     b0_zero = jnp.array([[0.0, 1.0], [1.0, 0.0]], dtype=jnp.float64)
     den_zero = jnp.array([[0.0, 2.0], [4.0, 0.0]], dtype=jnp.float64)
     gfb = vk.gamma_full_beta(ks2, b0_zero, den_zero)
     assert np.all(np.isfinite(gfb)) and gfb[0, 0] == 0.0 and gfb[1, 1] == 0.0
 
+    # lbeta exact 0 at beta == b0
     assert np.isclose(vk.bb_lbeta_gamma_reduced(b0_1, b0_1, jnp.zeros_like(b0_1), ks), 0.0)
     assert np.isclose(vk.bb_lbeta_normal_mult(b0_1, b0_1, ks, mask), 0.0)
     assert np.isclose(vk.bb_lbeta_normal_add_reduced(b0_0, b0_0), 0.0)
 
+    # 25-26. Global impacts + negative remainder clamping
     cov_t = jnp.array([[0.1, 0.05, -0.02]], dtype=jnp.float64)
     cw_all = jnp.array([0.0, 1.0, 4.0], dtype=jnp.float64)
-    assert np.allclose(vk.global_impacts_x0(cov_t[:, 1:], cw_all[1:]), np.array([[0.05, -0.04]]))
+    imp = vk.global_impacts_x0(cov_t[:, 1:], cw_all[1:])
+    assert np.allclose(imp, np.array([[0.05, -0.04]]))
     rem = vk.global_impacts_data_stat_rem(
         jnp.array([0.001], dtype=jnp.float64),
         cov_t,
@@ -144,3 +163,135 @@ def test_all_27_verified_kernels_jit_and_ad_edge_cases() -> None:
         jnp.array([0.01], dtype=jnp.float64),
     )
     assert np.isclose(rem[0], 0.0)
+
+
+def test_newly_verified_param_model_kernels():
+    # 27-28. SharedMu & Mixture
+    mask = jnp.array([1.0, 0.0, 1.0], dtype=jnp.float64)
+    assert np.allclose(vk.shared_mu_scale(jnp.asarray(2.5), mask), np.array([2.5, 1.0, 2.5]))
+    p = jnp.array([0.2, 0.7], dtype=jnp.float64)
+    mw = vk.mixture_weights(p)
+    assert np.allclose(mw[:2] + mw[2:], np.ones(2))
+
+    # 29-30. Axis coordinates (including degenerate lo == hi AD-safety)
+    c = jnp.array([10.0, 15.0, 20.0], dtype=jnp.float64)
+    assert np.allclose(vk.axis_coord_unit(c, 10.0, 20.0), np.array([0.0, 0.5, 1.0]))
+    assert np.allclose(vk.axis_coord_sym(c, 10.0, 20.0), np.array([-1.0, 0.0, 1.0]))
+    assert np.allclose(vk.axis_coord_sym(c, 10.0, 10.0), np.zeros(3))
+
+    # 31-36. AxisExp, AxisExpPoly, Bernstein, Chebyshev, Gram-Schmidt
+    assert np.allclose(vk.axis_exp_eval(jnp.zeros(3), jnp.zeros(3), c), np.ones(3))
+    acc = vk.axis_exp_poly_accum(jnp.ones(3), jnp.full(3, 2.0), jnp.array([-1.0, 0.0, 1.0]))
+    assert np.allclose(acc, np.array([-1.0, 1.0, 3.0]))
+    assert np.allclose(vk.axis_exp_poly_rate(jnp.array([0.0, 1000.0])), np.array([1.0, np.exp(500.0)]))
+    raw = jnp.array([np.log(np.exp(2.0) - 1.0), np.log(np.exp(5.0) - 1.0)])
+    xb = jnp.array([0.0, 1.0])
+    assert np.allclose(vk.axis_bernstein_eval(raw[0], raw[1], xb), np.array([2.0, 5.0]))
+    xc = jnp.array([-1.0, 0.0, 0.5, 1.0])
+    t2 = vk.chebyshev_recurrence_step(xc, xc, jnp.ones_like(xc))
+    assert np.allclose(t2, 2.0 * xc * xc - 1.0)
+    u = jnp.array([1.0, 1.0, 1.0], dtype=jnp.float64)
+    v = jnp.array([1.0, 2.0, 6.0], dtype=jnp.float64)
+    w = vk.gram_schmidt_project_step(v, u)
+    assert np.isclose(float(jnp.sum(w * u)), 0.0, atol=1e-14)
+
+    # 37-41. ABCD, ExtendedABCD, SmoothABCD (including b==0 / a==0 AD-safety)
+    a = jnp.array([2.0, 0.0], dtype=jnp.float64)
+    b = jnp.array([4.0, 0.0], dtype=jnp.float64)
+    cc = jnp.array([6.0, 3.0], dtype=jnp.float64)
+    d = vk.abcd_predict_d(a, b, cc)
+    assert np.isclose(d[0], 3.0) and np.all(np.isfinite(d))
+    assert np.allclose(vk.abcd_mc_factor_d(jnp.ones(2), jnp.ones(2), jnp.ones(2), jnp.ones(2)), np.ones(2))
+    de = vk.extended_abcd_predict_d(
+        jnp.array([2.0, 0.0]), jnp.array([3.0, 2.0]), jnp.array([4.0, 1.0]),
+        jnp.array([5.0, 1.0]), jnp.array([10.0, 0.0]),
+    )
+    assert np.isclose(de[0], 4.0 * 5.0 * 9.0 / (10.0 * 4.0)) and np.all(np.isfinite(de))
+    assert np.allclose(
+        vk.extended_abcd_mc_factor_d(
+            jnp.ones(2), jnp.ones(2), jnp.ones(2), jnp.ones(2), jnp.ones(2), jnp.ones(2)
+        ),
+        np.ones(2),
+    )
+    sm = vk.smooth_abcd_exp_eval(jnp.zeros((2, 3)), jnp.ones((3, 4)))
+    assert sm.shape == (2, 4) and np.allclose(sm, np.ones((2, 4)))
+
+
+def test_newly_verified_direct_hessian_mcstat_bb_and_constraint_kernels():
+    # 42-43. RabbitHalf C^2 hinge 1st & 2nd derivatives match jax.grad of rabbit_half_mthetaalpha!
+    th = jnp.array([-0.8, -0.5, -0.25, 0.0, 0.25, 0.5, 0.8], dtype=jnp.float64)
+    d1 = vk.rabbit_half_hinge_d1(th)
+    d2 = vk.rabbit_half_hinge_d2(th)
+    ad_d1 = jax.grad(lambda z: jnp.sum(vk.rabbit_half_mthetaalpha(z)[z.shape[0] :]))(th)
+    ad_d2 = jax.grad(lambda z: jnp.sum(vk.rabbit_half_hinge_d1(z)))(th)
+    assert np.allclose(d1, ad_d1, atol=1e-14)
+    assert np.allclose(d2, ad_d2, atol=1e-13)
+    assert np.isclose(d1[1], -1.0) and np.isclose(d1[5], 1.0)
+    assert np.isclose(d2[1], 0.0) and np.isclose(d2[5], 0.0)
+
+    # 44-53. Direct Hessian helpers & analytical Poisson / Chi2 derivatives
+    eta = jnp.array([-600.0, 0.0, 600.0], dtype=jnp.float64)
+    q = vk.direct_hessian_log_normal_q(jnp.ones(3), eta)
+    dq = vk.direct_hessian_log_normal_dq(q, eta)
+    assert np.allclose(dq, np.array([0.0, 1.0, 0.0]))
+    assert np.allclose(vk.direct_hessian_prior_grad(jnp.zeros(2), jnp.array([2.0, 1.0]), jnp.array([1.0, 1.0]), jnp.array([4.0, 0.0])), np.array([4.0, 0.0]))
+    phi = jnp.array([2.0, 3.0], dtype=jnp.float64)
+    H = jnp.array([[1.0, 2.0], [4.0, 5.0]], dtype=jnp.float64)
+    assert np.allclose(vk.direct_hessian_chain_grad(phi, jnp.array([1.0, 2.0])), np.array([2.0, 6.0]))
+    assert np.allclose(vk.direct_hessian_chain_hess(phi, jnp.eye(2)), np.diag([4.0, 9.0]))
+    assert np.allclose(vk.direct_hessian_symmetrize(H), 0.5 * (H + H.T))
+    nexp = jnp.array([10.0, 5.0, 8.0], dtype=jnp.float64)
+    nobs = jnp.array([10.0, 0.0, 12.0], dtype=jnp.float64)
+    assert np.allclose(vk.poisson_nll_d1(nexp, nobs), jax.grad(vk.poisson_saturated_nll)(nexp, nobs), atol=1e-13)
+    assert np.allclose(vk.poisson_nll_d2(nexp, nobs), jnp.diag(jax.hessian(vk.poisson_saturated_nll)(nexp, nobs)), atol=1e-13)
+    var = jnp.array([4.0, 2.0, 5.0], dtype=jnp.float64)
+    assert np.allclose(vk.chisq_nll_d1(nexp, nobs, var), jax.grad(vk.chisq_nll)(nexp, nobs, var), atol=1e-14)
+    assert np.allclose(vk.chisq_nll_d2(var), 1.0 / var, atol=1e-14)
+
+    # 54-63. MC-stat debiasing & k-fold kernels
+    x = jnp.array([1.0, -2.0], dtype=jnp.float64)
+    M = jnp.array([[2.0, 0.5], [0.5, 3.0]], dtype=jnp.float64)
+    assert np.isclose(vk.continuous_m_penalty_kernel(x, M), -0.5 * float(x @ M @ x))
+    ns = vk.mcstat_bb_noise_scale(jnp.array([10.0, 5.0]), jnp.array([10.0, 0.0]), jnp.array([4.0, 0.0]), jnp.array([False, True]))
+    assert np.allclose(ns, np.array([2.0, 0.0]))
+    assert np.isclose(vk.mcstat_bb_compensator_log(jnp.array([2.0, 0.0]), jnp.array([8.0, 5.0]), jnp.array([10.0, 5.0])), 0.0)
+    assert np.isclose(vk.mcstat_bb_compensator_fold(jnp.array([2.0, 0.0]), jnp.array([8.0, 5.0]), jnp.array([10.0, 5.0])), 0.0)
+    xd = jnp.array([-10.0, 0.0, 2.0, 10.0], dtype=jnp.float64)
+    tp = vk.fold_bound_taper(xd, 2.0)
+    th_b = vk.fold_bound_tanh(xd, 2.0)
+    assert np.all(np.abs(tp) <= 1.0 + 1e-15) and np.all(np.abs(th_b) <= 2.0 + 1e-15)
+    assert np.isclose(vk.mcstat_jackknife_combine(5.0, 5.0, 5.0, 2.0, 0.5, 0.5), 5.0)
+    assert np.allclose(vk.kfold_u_stat_diag_weights(jnp.array([0.0, 4.0])), np.array([0.0, 0.25]))
+    assert np.allclose(vk.mcstat_scan_adj_ratio(jnp.array([3.0, 5.0]), jnp.array([0.0, 2.0])), np.array([1.0, 2.5]))
+    assert np.allclose(vk.mcstat_debias_sigma(jnp.array([1.0, 5.0]), jnp.array([2.0, 1.0])), np.array([0.0, 2.0]))
+
+    # 64-75. BB moments, dynamic variance, gamma-full, widths
+    assert np.allclose(vk.bb_kstat_from_moments(jnp.array([10.0, 0.0]), jnp.array([25.0, 0.0]), jnp.array([False, True])), np.array([4.0, 1.0]))
+    norm2 = jnp.array([[6.0, 4.0], [10.0, 5.0]], dtype=jnp.float64)
+    sw2 = jnp.array([[2.0, 1.0], [4.0, 2.0]], dtype=jnp.float64)
+    assert np.allclose(vk.bb_dynamic_variance(norm2, norm2, sw2), jnp.sum(sw2, axis=-1))
+    assert np.allclose(vk.bb_dynamic_scale_factor(jnp.array([25.0, 1.0]), jnp.array([4.0, 0.0]), jnp.array([10.0, 5.0]), jnp.array([False, True])), np.array([1.0, 1.0]))
+    assert np.allclose(vk.bb_dynamic_reparam_beta(jnp.array([1.0, 1.5]), jnp.array([0.5, 2.0])), np.array([1.0, 2.0]))
+    ks2 = jnp.array([[20.0, 30.0], [40.0, 50.0]], dtype=jnp.float64)
+    obs2 = jnp.array([10.0, 15.0], dtype=jnp.float64)
+    assert np.allclose(vk.bb_gamma_full_poisson_den(obs2, obs2, norm2, ks2), ks2)
+    assert np.allclose(vk.bb_gamma_full_chisq_den(obs2, obs2, jnp.array([4.0, 9.0]), norm2, ks2), ks2)
+    assert np.allclose(vk.bb_gamma_full_newton_step(jnp.array([10.0, 0.0]), jnp.array([1.0, -5.0])), np.array([1.0, 0.0]))
+    assert np.allclose(vk.bb_gamma_full_newton_edm(jnp.array([2.0, 0.0]), jnp.array([4.0, 0.0])), np.array([0.5, 0.0]))
+    assert np.allclose(vk.bb_residuals_beta0_var_gamma(jnp.array([1.0, 1.0]), jnp.array([4.0, 4.0]), jnp.array([False, True])), np.array([0.25, 0.0]))
+    assert np.allclose(vk.bb_residuals_beta0_var_normal_mult(jnp.array([4.0, 4.0]), jnp.array([False, True])), np.array([0.25, 0.0]))
+    assert np.allclose(vk.bb_constraint_width_gamma(jnp.array([1.0, 0.0]), jnp.array([4.0, 4.0]), jnp.array([False, False])), np.array([0.5, 0.0]))
+    assert np.allclose(vk.bb_constraint_width_normal_mult(jnp.array([4.0, 4.0]), jnp.array([False, True])), np.array([0.5, 0.0]))
+
+    # 76-85. Constraints, external quad, asymptotic CLs, chi2 fit-response share
+    assert np.allclose(vk.linear_constraint_eval(jnp.eye(2), x, jnp.array([1.0, 2.0])), x + jnp.array([1.0, 2.0]))
+    assert np.allclose(vk.constraint_violation_vec(jnp.array([-1.0, 0.5, 3.0]), jnp.zeros(3), jnp.full(3, 2.0)), np.array([1.0, 0.0, 1.0]))
+    assert np.allclose(vk.constraint_centred_barrier_terms(jnp.array([1.0, -1.0]), jnp.array([2.0, 2.0]), jnp.array([0.5, 0.5])), np.array([1.0, 0.0]))
+    assert np.isclose(vk.constraint_edm_quad(x, M), 0.5 * float(x @ M @ x))
+    assert np.allclose(vk.constraint_traditional_impacts(jnp.array([[2.0, 3.0]]), jnp.array([4.0, 0.0])), np.array([[1.0, 3.0]]))
+    assert np.isclose(vk.external_quad_nll(x, M, jnp.array([1.0, 1.0])), 0.5 * float(x @ M @ x) + float(jnp.sum(x)))
+    assert np.isclose(vk.asymptotic_cls_z(jnp.asarray(4.0), jnp.asarray(4.0)), 2.0)
+    assert np.isclose(vk.asymptotic_cls_z(jnp.asarray(9.0), jnp.asarray(4.0)), 13.0 / 4.0)
+    assert np.isclose(vk.profile_q_stat(jnp.asarray(12.0), jnp.asarray(10.0), jnp.asarray(1.5)), 6.0)
+    assert np.isclose(vk.gaussian_profile_qmu(jnp.asarray(3.0), jnp.asarray(1.0), jnp.asarray(1.0), jnp.asarray(2.0)), 1.0)
+    assert np.allclose(vk.chi2_fit_response_bb_share(jnp.array([0.0, 3.0, 3.0]), jnp.array([5.0, 3.0, 0.0])), np.array([1.0, 0.5, 0.0]))

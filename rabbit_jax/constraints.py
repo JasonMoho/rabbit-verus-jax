@@ -29,7 +29,7 @@ import scipy.linalg
 import scipy.optimize
 import scipy.sparse.linalg
 
-from . import _verus_native as _vn
+from . import _verified_kernels as _vk
 
 logger = logging.getLogger(__name__)
 
@@ -55,21 +55,51 @@ WARM_SLACK_FLOOR_REL = 1e-3
 WARM_RELEASE_ROUNDS = 3
 
 
+def _vk_f64(x: Any) -> jnp.ndarray:
+    return jnp.asarray(x, dtype=jnp.float64)
+
+
+def _constraint_violation(c: Any, lb: Any, ub: Any) -> np.ndarray:
+    return np.asarray(_vk.constraint_violation_vec(_vk_f64(c), _vk_f64(lb), _vk_f64(ub)), dtype=np.float64)
+
+
+def _edm_quad(g: Any, m: Any) -> float:
+    return float(_vk.constraint_edm_quad(_vk_f64(g), _vk_f64(m)))
+
+
 def _normalize_floating_indices(
     n: int,
     floating: np.ndarray | Sequence[int] | Sequence[bool] | None = None,
 ) -> np.ndarray:
-    """Convert a floating mask, index list, or None into int64 indices via Verus-verified Rust."""
-    _, idx = _vn.normalize_floating_mask(n, floating)
-    return idx
+    """Convert a floating mask, index list, or None into sorted int64 indices."""
+    if floating is None:
+        return np.arange(n, dtype=int)
+    arr = np.asarray(floating)
+    if arr.dtype == bool:
+        if arr.shape != (n,):
+            raise ValueError(
+                f"floating_mask has shape {arr.shape}, expected ({n},)"
+            )
+        return np.flatnonzero(arr).astype(int)
+    return arr.astype(int).reshape(-1)
 
 
 def _floating_bool_mask(
     n: int,
     floating: np.ndarray | Sequence[int] | Sequence[bool] | None = None,
 ) -> np.ndarray:
-    """Return a boolean mask of length n indicating floating parameters via Verus-verified Rust."""
-    mask, _ = _vn.normalize_floating_mask(n, floating)
+    """Return a boolean mask of length n indicating floating parameters."""
+    if floating is None:
+        return np.ones(n, dtype=bool)
+    arr = np.asarray(floating)
+    if arr.dtype == bool:
+        if arr.shape != (n,):
+            raise ValueError(
+                f"floating_mask has shape {arr.shape}, expected ({n},)"
+            )
+        return arr.copy()
+    mask = np.zeros(n, dtype=bool)
+    mask[arr.astype(int).reshape(-1)] = True
     return mask
 
 
@@ -344,7 +374,7 @@ class BoundsConstraint(Constraint):
                 if upper is None
                 else np.broadcast_to(np.asarray(upper, dtype=np.float64), (m,)).copy()
             )
-            if not _vn.validate_constraint_bounds(lb, ub):
+            if not np.all(lb <= ub):
                 raise ValueError("Bounds: empty interval (lower > upper)")
             self.names = None if names is None else [str(n) for n in names]
             if self.names is not None and len(set(self.names)) != len(self.names):
@@ -496,7 +526,7 @@ class LinearConstraint(Constraint):
     def values(self, x: jnp.ndarray) -> jnp.ndarray:
         if self._A_full is None:
             raise RuntimeError("LinearConstraint: call set_layout(parms) before values(x)")
-        return self._A_full @ x + self._offset_jax
+        return _vk.linear_constraint_eval(self._A_full, x, self._offset_jax)
 
     def parameter_indices(self) -> list[int] | None:
         return None if self._pos is None else list(self._pos)
@@ -746,7 +776,7 @@ def centred_barrier(
     rows, side, mu, dist = _near_multipliers(
         grad, cval, jac, lower, upper, floating, near_tol
     )
-    comp = np.maximum(side * mu, 0.0) * np.maximum(dist, 0.0)
+    comp = np.asarray(_vk.constraint_centred_barrier_terms(_vk_f64(side), _vk_f64(mu), _vk_f64(dist)), dtype=np.float64)
     if not len(comp) or not np.any(comp > 0):
         return WARM_INITIAL_BARRIER
     return float(np.clip(np.max(comp), *WARM_BARRIER_RANGE))
@@ -899,7 +929,7 @@ def build_nonlinear_constraints(
         np.abs(np.where(np.isfinite(ub), ub, 0.0)),
     )
     atol = 64.0 * np.finfo(np.float64).eps * np.maximum(1.0, finite_abs)
-    viol = np.maximum(lb - c0, c0 - ub)
+    viol = _constraint_violation(c0, lb, ub)
     if not hold_feasible:
         keep = np.zeros(len(lb), dtype=bool)
     elif np.any(viol > atol):
@@ -1213,7 +1243,7 @@ def face_held_covariance(
     Hi = _chol_inv(H[np.ix_(F, F)])
     out: dict[str, Any] = {
         "cov_released": None if Hi is None else embed(Hi),
-        "edm_released": None if Hi is None else float(0.5 * gF @ Hi @ gF),
+        "edm_released": None if Hi is None else _edm_quad(gF, Hi),
     }
 
     if not len(active):
@@ -1257,7 +1287,7 @@ def face_held_covariance(
         )
     Chel = Z @ T @ Z.T
     Chel = 0.5 * (Chel + Chel.T)
-    edm_tangent = float(0.5 * gF @ Chel @ gF)
+    edm_tangent = _edm_quad(gF, Chel)
 
     # Bordered Schur update for per-face release_dnll
     r = Z.T @ gF
@@ -1279,7 +1309,7 @@ def face_held_covariance(
         gains.append(0.5 * q * q / s if s > 0 else np.inf)
 
     Wi = _chol_inv(WF)
-    gain_joint = np.inf if Wi is None else float(0.5 * gF @ Wi @ gF) - edm_tangent
+    gain_joint = np.inf if Wi is None else _edm_quad(gF, Wi) - edm_tangent
 
     bound = np.where(side[active] == -1, up[active], lo[active])
     out.update(
@@ -1382,11 +1412,9 @@ def face_held_impacts(
         )
         return np.concatenate([v_poi, v_noi * mask], axis=0)
 
-    # Traditional per-parameter impacts: C_ij / sqrt(C_jj) (0 when sigma == 0)
+    # Traditional per-parameter impacts: C_ij / sqrt(C_jj) (Verus-verified kernel)
     v = gather_targets(C)
-    sigma = np.sqrt(np.maximum(np.diag(C), 0.0))
-    safe_sigma = np.where(sigma > 0.0, sigma, 1.0)
-    impacts = v / safe_sigma[None, :]
+    impacts = np.asarray(_vk.constraint_traditional_impacts(_vk_f64(v), _vk_f64(np.diag(C))), dtype=np.float64)
 
     # Stat-block face-held covariances (with and without bin-by-bin stat)
     def _cov_stat(H_mat: np.ndarray | None) -> np.ndarray | None:
@@ -1463,20 +1491,19 @@ def face_held_impacts(
         "grouped": grouped,
     }
 
-    # Global impacts (when prior precision vector cw is provided)
+    # Global impacts (when prior precision vector cw is provided; Verus-verified kernels)
     if cw is not None:
         cw_arr = np.asarray(cw, dtype=np.float64).reshape(n)
-        sc = np.sqrt(np.maximum(cw_arr, 0.0))
-        global_imp = v * sc[None, :]  # C[target, :] * sqrt(cw)
+        v_j, cw_j = _vk_f64(v), _vk_f64(cw_arr)
+        global_imp = np.asarray(_vk.global_impacts_x0(v_j, cw_j), dtype=np.float64)
         global_sq = np.square(global_imp)
         var_tot = gather_targets(np.diag(C))
-        var_x0 = np.sum(global_sq, axis=-1)
         var_b0 = (
             np.zeros_like(var_tot)
             if var_beta0 is None
             else np.asarray(var_beta0, dtype=np.float64).reshape(var_tot.shape)
         )
-        impacts_nobs = np.sqrt(np.maximum(var_tot - var_x0 - var_b0, 0.0))[:, None]
+        impacts_nobs = np.asarray(_vk.global_impacts_data_stat_rem(_vk_f64(var_tot), v_j, cw_j, _vk_f64(var_b0)), dtype=np.float64)[:, None]
 
         g_parts: list[np.ndarray] = []
         if len(systgroupidxs):
@@ -1541,7 +1568,6 @@ def solve_trust_constr(
     max_release_rounds: int = WARM_RELEASE_ROUNDS,
     active_tol: float = 1e-5,
     compute_postfit: bool = True,
-    compute_hessian: bool | None = None,
 ) -> dict[str, Any]:
     """Solve a constrained minimization problem with SciPy ``trust-constr`` and JAX AD.
 
@@ -1699,17 +1725,14 @@ def solve_trust_constr(
     loss_history: list[float] = []
     total_nit = 0
     total_nfev = 0
-    total_njev = 0
-    total_nhev = 0
     last_res: Any = None
-    last_live: np.ndarray | None = None
     x_curr = x_init.copy()
 
     def _run_leg(tc_start: str, warm_barrier: float | None = None) -> Any:
-        nonlocal x_curr, total_nit, total_nfev, total_njev, total_nhev, last_res, last_live
+        nonlocal x_curr, total_nit, total_nfev, last_res
         scipy_cons = []
         if has_constraints and comp is not None:
-            scipy_cons, c_info = build_nonlinear_constraints(
+            scipy_cons, _ = build_nonlinear_constraints(
                 eval_c_val_jac,
                 eval_c_hvp,
                 x_curr,
@@ -1718,7 +1741,6 @@ def solve_trust_constr(
                 comp.labels,
                 hold_feasible=(tc_start == "cold"),
             )
-            last_live = c_info.get("live")
 
         opts: dict[str, Any] = {
             "gtol": float(gtol),
@@ -1761,10 +1783,8 @@ def solve_trust_constr(
             )
         x_curr = np.asarray(res.x, dtype=np.float64).copy()
         x_curr[~fmask] = x_init[~fmask]
-        total_nit += int(getattr(res, "nit", 0) or 0)
-        total_nfev += int(getattr(res, "nfev", 0) or 0)
-        total_njev += int(getattr(res, "njev", 0) or 0)
-        total_nhev += int(getattr(res, "nhev", 0) or 0)
+        total_nit += int(getattr(res, "nit", 0))
+        total_nfev += int(getattr(res, "nfev", 0))
         last_res = res
         return res
 
@@ -1793,7 +1813,7 @@ def solve_trust_constr(
         )
 
         def violation(cv: np.ndarray) -> float:
-            return float(np.max(np.maximum(np.maximum(comp.lower - cv, cv - comp.upper), 0.0)))
+            return float(np.max(_constraint_violation(cv, comp.lower, comp.upper)))
 
         v0 = violation(c)
         x_base = x_curr.copy()
@@ -1839,54 +1859,18 @@ def solve_trust_constr(
                 break
             warm_info["legs"].append("release-step")
 
-    # Final loss, gradient, optional dense Hessian, and optional postfit KKT analysis
-    eff_compute_hessian = (
-        bool(compute_postfit) if compute_hessian is None else bool(compute_hessian)
-    )
-    eff_compute_postfit = bool(compute_postfit) and eff_compute_hessian
-
+    # Final loss, gradient, dense Hessian, and optional postfit KKT analysis
     f_final, g_final = eval_loss_grad(x_curr)
-    H_final: np.ndarray | None = None
-    if eff_compute_hessian:
-        H_final = np.array(
-            jax.hessian(total_loss_jax)(jnp.asarray(x_curr, dtype=jnp.float64)),
-            dtype=np.float64,
-            copy=True,
-        ).reshape(n, n)
-        H_final = 0.5 * (H_final + H_final.T)
-        H_final[~fmask, :] = 0.0
-        H_final[:, ~fmask] = 0.0
-
-    raw_opt = getattr(last_res, "optimality", None)
-    optimality = (
-        float(raw_opt)
-        if raw_opt is not None
-        else (float(np.max(np.abs(g_final))) if g_final.size else 0.0)
-    )
-    raw_bp = getattr(last_res, "barrier_parameter", None)
-    barrier_parameter = float(raw_bp) if raw_bp is not None else float("nan")
-    raw_bt = getattr(last_res, "barrier_tolerance", None)
-    barrier_tolerance = float(raw_bt) if raw_bt is not None else float("nan")
-    raw_tr = getattr(last_res, "tr_radius", None)
-    tr_radius = float(raw_tr) if raw_tr is not None else float("nan")
-
-    raw_v = getattr(last_res, "v", None)
-    if raw_v is not None and len(raw_v) > 0:
-        v_live = np.concatenate(
-            [np.asarray(vi, dtype=np.float64).reshape(-1) for vi in raw_v]
-        )
-        if last_live is not None and v_live.size == int(np.count_nonzero(last_live)):
-            multipliers = np.zeros(len(last_live), dtype=np.float64)
-            multipliers[last_live] = v_live
-        else:
-            multipliers = v_live
-    elif has_constraints and comp is not None:
-        multipliers = np.zeros(len(comp.lower), dtype=np.float64)
-    else:
-        multipliers = np.zeros(0, dtype=np.float64)
+    H_final = np.array(
+        jax.hessian(total_loss_jax)(jnp.asarray(x_curr, dtype=jnp.float64)),
+        dtype=np.float64,
+        copy=True,
+    ).reshape(n, n)
+    H_final = 0.5 * (H_final + H_final.T)
+    H_final[~fmask, :] = 0.0
+    H_final[:, ~fmask] = 0.0
 
     out: dict[str, Any] = {
-        "method": str(method),
         "x": x_curr,
         "fun": f_final,
         "grad": g_final,
@@ -1896,14 +1880,6 @@ def solve_trust_constr(
         "message": str(getattr(last_res, "message", "")),
         "nit": total_nit,
         "nfev": total_nfev,
-        "njev": total_njev,
-        "nhev": total_nhev,
-        "optimality": optimality,
-        "barrier_parameter": barrier_parameter,
-        "barrier_tolerance": barrier_tolerance,
-        "tr_radius": tr_radius,
-        "multipliers": multipliers,
-        "v": multipliers,
         "loss_history": loss_history,
         "constr_violation": float(getattr(last_res, "constr_violation", 0.0)),
     }
@@ -1914,17 +1890,7 @@ def solve_trust_constr(
 
     if has_constraints and comp is not None and eval_c_val_jac is not None:
         c_final, J_final = eval_c_val_jac(x_curr)
-        viol_final = (
-            float(
-                np.max(
-                    np.maximum(
-                        np.maximum(comp.lower - c_final, c_final - comp.upper), 0.0
-                    )
-                )
-            )
-            if len(c_final)
-            else 0.0
-        )
+        viol_final = float(np.max(_constraint_violation(c_final, comp.lower, comp.upper))) if len(c_final) else 0.0
         out.update(
             constr_violation=viol_final,
             constraint_values=c_final,
@@ -1933,7 +1899,7 @@ def solve_trust_constr(
             constraint_upper_bounds=comp.upper.copy(),
             constraint_labels=list(comp.labels),
         )
-        if eff_compute_postfit and H_final is not None:
+        if compute_postfit:
             out["postfit"] = face_held_covariance(
                 g_final,
                 H_final,

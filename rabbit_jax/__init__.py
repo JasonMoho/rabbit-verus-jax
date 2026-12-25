@@ -15,14 +15,9 @@ Provides:
 from __future__ import annotations
 
 import os
-
-os.environ.setdefault("JAX_USE_SIMPLIFIED_JAXPR_CONSTANTS", "1")
 from pathlib import Path
 
 os.environ.setdefault("XLA_PYTHON_CLIENT_PREALLOCATE", "false")
-if "xla_gpu_autotune_level" not in os.environ.get("XLA_FLAGS", ""):
-    _cur_xla = os.environ.get("XLA_FLAGS", "").strip()
-    os.environ["XLA_FLAGS"] = (f"{_cur_xla} --xla_gpu_autotune_level=0").strip()
 
 import jax
 
@@ -39,22 +34,6 @@ if not os.environ.get("VERIFIED_HEP_DISABLE_XLA_CACHE"):
     except Exception:
         pass
 
-from ._verified_dispatch import (
-    CovMode,
-    DebiasCovMode,
-    DebiasMode,
-    FitDispatchPlan,
-    FitDispatchRequest,
-    GlobalImpactsOutcome,
-    SnapshotRestoreMode,
-    build_fit_dispatch_plan,
-    choose_fold_chunk_size,
-    choose_fold_chunk_size_safe,
-    choose_global_impacts_chunk_size,
-    choose_global_impacts_chunk_size_safe,
-    choose_hessian_batch_size,
-    choose_hessian_batch_size_safe,
-)
 from .bbstat import (
     VALID_BIN_BY_BIN_STAT_TYPES,
     JaxBinByBinStat,
@@ -94,6 +73,13 @@ from .diagnostics import (
     condition_external_gaussian,
     external_gaussian_nll,
     saturated_snapshot_path,
+)
+from .direct_hessian import (
+    build_direct_hessian_kernels,
+    can_use_direct_hessian,
+    direct_fisher,
+    direct_hessian,
+    direct_hessian_ineligibility_reason,
 )
 from .fitter import JaxFitter, make_fitter, run_jax_fit
 from .io_and_aux import (
@@ -159,6 +145,11 @@ __all__ = [
     "JaxFitter",
     "make_fitter",
     "run_jax_fit",
+    "can_use_direct_hessian",
+    "direct_hessian_ineligibility_reason",
+    "build_direct_hessian_kernels",
+    "direct_hessian",
+    "direct_fisher",
     "JaxFitInputData",
     "AuxiliaryBundle",
     "DatacardConverter",
@@ -193,20 +184,6 @@ __all__ = [
     "CompositeParamModel",
     "load_model",
     "load_models",
-    "CovMode",
-    "DebiasMode",
-    "DebiasCovMode",
-    "GlobalImpactsOutcome",
-    "SnapshotRestoreMode",
-    "FitDispatchRequest",
-    "FitDispatchPlan",
-    "build_fit_dispatch_plan",
-    "choose_fold_chunk_size",
-    "choose_fold_chunk_size_safe",
-    "choose_hessian_batch_size",
-    "choose_hessian_batch_size_safe",
-    "choose_global_impacts_chunk_size",
-    "choose_global_impacts_chunk_size_safe",
     "JaxBinByBinStat",
     "VALID_BIN_BY_BIN_STAT_TYPES",
     "solve_quad_eq",
