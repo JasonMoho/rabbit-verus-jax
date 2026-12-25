@@ -208,10 +208,12 @@ class JaxFitter:
         cw_pm = np.zeros(self.nparams, dtype=np.float64)
         prior_sigmas = getattr(param_model, "prior_sigmas", None)
         if prior_sigmas is not None:
-            ps = np.asarray(prior_sigmas, dtype=np.float64).ravel()
-            for i in range(min(self.nparams, ps.size)):
-                if np.isfinite(ps[i]) and ps[i] > 0.0:
-                    cw_pm[i] = 1.0 / (ps[i] * ps[i])
+            ps = np.asarray(prior_sigmas, dtype=np.float64).ravel()[: self.nparams]
+            ps_fin = np.where(np.isfinite(ps) & (ps > 0.0), ps, 0.0)
+            cw_pm[: ps.size] = np.asarray(
+                _vk.prior_precision_from_sigma(jnp.asarray(ps_fin, dtype=self.dtype)),
+                dtype=np.float64,
+            )
         cw_syst = np.asarray(indata.constraintweights, dtype=np.float64).ravel()
         if cw_syst.size != self.nsyst:
             cw_syst = np.ones(self.nsyst, dtype=np.float64)
@@ -491,7 +493,7 @@ class JaxFitter:
         else:
             x_phys = x
         if (not self.allowNegativeParam) and self.npoi > 0:
-            poi_sq = jnp.square(x_phys[: self.npoi])
+            poi_sq = _vk.positivity_square_map(x_phys[: self.npoi])
             x_phys = jnp.concatenate([poi_sq, x_phys[self.npoi :]], axis=0)
         return x_phys
 
@@ -963,7 +965,12 @@ class JaxFitter:
         cov = np.zeros((self.npar, self.npar), dtype=np.float64)
         edm = 0.0
         if active.size > 0:
-            h_act = 0.5 * (h[np.ix_(active, active)] + h[np.ix_(active, active)].T)
+            h_act = np.asarray(
+                _vk.direct_hessian_symmetrize(
+                    jnp.asarray(h[np.ix_(active, active)], dtype=self.dtype)
+                ),
+                dtype=np.float64,
+            )
             try:
                 cov_act = np.linalg.inv(h_act)
             except np.linalg.LinAlgError:
@@ -1108,7 +1115,7 @@ class JaxFitter:
         nll_min = self.reduced_nll()
         nll_0 = self.profiled_nll_at_poi(param, 0.0)
         q0 = float(_vk.profile_q_stat(nll_0, nll_min, 1.0))
-        z0 = math.sqrt(q0)
+        z0 = float(_vk.positivity_sqrt_init(jnp.asarray(q0, dtype=self.dtype)))
         p0 = float(scipy_norm.sf(z0))
         return {"q0": q0, "Z": z0, "p0": p0, "poi_hat": mu_hat}
 
@@ -1138,7 +1145,14 @@ class JaxFitter:
             self.frozen_mask = saved_frozen
             self.frozen_params = saved_fnames
             self.cov = saved_cov
-        d2nll = 2.0 * (nlls - float(np.min(nlls)))
+        d2nll = np.asarray(
+            _vk.profile_q_stat(
+                jnp.asarray(nlls, dtype=self.dtype),
+                jnp.asarray(float(np.min(nlls)), dtype=self.dtype),
+                1.0,
+            ),
+            dtype=np.float64,
+        )
         return grid, d2nll, edms
 
     def global_impacts_parms(self) -> tuple[np.ndarray, np.ndarray]:
@@ -1310,7 +1324,10 @@ def run_jax_fit(
     f.minimize()
     nll = f.reduced_nll()
     _, grad = f.loss_val_grad()
-    errs = np.sqrt(np.maximum(np.diag(f.cov), 0.0))
+    errs = np.asarray(
+        _vk.positivity_sqrt_init(jnp.asarray(np.diag(f.cov), dtype=f.dtype)),
+        dtype=np.float64,
+    )
     return {
         "fitter": f,
         "param_names": [str(p) for p in f.parms],

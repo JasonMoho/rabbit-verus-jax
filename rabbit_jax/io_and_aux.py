@@ -856,7 +856,11 @@ def gaussian_scalars(
                     "unbounded below and cannot be centered. Using the pseudo-inverse "
                     "for the in-range part; absolute NLL values remain offset."
                 )
-        const = float(0.5 * (g @ y))
+        const = float(
+            _vk.edm_dot_half(
+                jnp.asarray(g, dtype=jnp.float64), jnp.asarray(y, dtype=jnp.float64)
+            )
+        )
 
     sign, logdet = np.linalg.slogdet(Hs)
     if sign <= 0:
@@ -867,7 +871,12 @@ def gaussian_scalars(
         )
         lognorm = 0.0
     else:
-        lognorm = float(0.5 * (k * np.log(2.0 * np.pi) - logdet))
+        lognorm = float(
+            _vk.gaussian_lognorm_from_logdet(
+                jnp.asarray(float(k), dtype=jnp.float64),
+                jnp.asarray(float(logdet), dtype=jnp.float64),
+            )
+        )
 
     return const, lognorm
 
@@ -1411,10 +1420,7 @@ class JaxFitInputData:
             else:
                 kstat = jnp.asarray(read_h5_array(f["hkstat"]))
                 self.sumw = self.expected_events_nominal()
-                kstat_safe = jnp.where(kstat == 0.0, 1.0, kstat)
-                self.sumw2 = jnp.where(
-                    kstat == 0.0, self.sumw, (self.sumw**2) / kstat_safe
-                )
+                self.sumw2 = _vk.bb_sumw2_from_kstat(self.sumw, kstat)
 
             if "hnorm_folds" in f.keys():
                 self.norm_folds = jnp.asarray(read_h5_array(f["hnorm_folds"]))
@@ -1876,16 +1882,24 @@ class SimpleTensorWriter:
         if not np.all(np.isfinite(syst)):
             raise RuntimeError("NaN or Inf values encountered in systematic!")
         if stype == "log_normal":
-            with np.errstate(divide="ignore", invalid="ignore"):
-                ratio = syst / norm
-                _logk = kfac * np.log(np.where(ratio > 0.0, ratio, 1.0))
-            return np.where(
-                np.equal(np.sign(norm * syst), 1),
-                _logk,
-                self.logkepsilon * np.ones_like(_logk),
+            return np.asarray(
+                _vk.tensor_writer_logk_log_normal(
+                    jnp.asarray(syst, dtype=jnp.float64),
+                    jnp.asarray(norm, dtype=jnp.float64),
+                    float(kfac),
+                    float(self.logkepsilon),
+                ),
+                dtype=self.dtype,
             )
         elif stype == "normal":
-            return kfac * (syst - norm)
+            return np.asarray(
+                _vk.tensor_writer_logk_normal(
+                    jnp.asarray(syst, dtype=jnp.float64),
+                    jnp.asarray(norm, dtype=jnp.float64),
+                    float(kfac),
+                ),
+                dtype=self.dtype,
+            )
         raise RuntimeError(f"Invalid systematic_type {stype}")
 
     def _compute_asym_syst(
@@ -1902,16 +1916,18 @@ class SimpleTensorWriter:
         groups: Optional[Sequence[str]] = None,
     ) -> tuple[np.ndarray, str]:
         var_name_out = name
+        up_j = jnp.asarray(logkup, dtype=jnp.float64)
+        dn_j = jnp.asarray(logkdown, dtype=jnp.float64)
         if symmetrize == "conservative":
-            logkavg_proc = np.where(
-                np.abs(logkup) > np.abs(logkdown), logkup, logkdown
-            )
+            logkavg_proc = np.asarray(_vk.asym_syst_conservative(up_j, dn_j), dtype=self.dtype)
         elif symmetrize == "average":
-            logkavg_proc = 0.5 * (logkup + logkdown)
+            logkavg_proc = np.asarray(_vk.asym_syst_avg(up_j, dn_j), dtype=self.dtype)
         elif symmetrize in ("linear", "quadratic"):
             diff_fact = math.sqrt(3.0) if symmetrize == "quadratic" else 1.0
-            logkavg_proc = 0.5 * (logkup + logkdown)
-            logkdiff_proc = 0.5 * diff_fact * (logkup - logkdown)
+            logkavg_proc = np.asarray(_vk.asym_syst_avg(up_j, dn_j), dtype=self.dtype)
+            logkdiff_proc = np.asarray(
+                _vk.asym_syst_halfdiff(up_j, dn_j, float(diff_fact)), dtype=self.dtype
+            )
             var_name_out = name + "SymAvg"
             var_name_diff = name + "SymDiff"
             self.dict_logkavg[channel][process][var_name_diff] = logkdiff_proc
@@ -1920,8 +1936,10 @@ class SimpleTensorWriter:
             )
         else:
             self.symmetric_tensor = False
-            logkavg_proc = 0.5 * (logkup + logkdown)
-            logkhalfdiff_proc = 0.5 * (logkup - logkdown)
+            logkavg_proc = np.asarray(_vk.asym_syst_avg(up_j, dn_j), dtype=self.dtype)
+            logkhalfdiff_proc = np.asarray(
+                _vk.asym_syst_halfdiff(up_j, dn_j, 1.0), dtype=self.dtype
+            )
             self.dict_logkhalfdiff[channel][process][name] = logkhalfdiff_proc
         return logkavg_proc, var_name_out
 

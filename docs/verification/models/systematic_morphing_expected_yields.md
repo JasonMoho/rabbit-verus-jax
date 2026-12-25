@@ -2,7 +2,7 @@
 
 # Systematic Morphing & Expected Yields — `Rabbit (Profile Likelihood Fits)`
 
-> **5 Verus-emitted formulas** (`_verified_kernels.py`). Verus proves structural IR well-formedness and byte-checked code generation; physics correctness and gradients are verified numerically by `hepqual`.
+> **7 Verus-emitted formulas** (`_verified_kernels.py`). Verus proves structural IR well-formedness and byte-checked code generation; physics correctness and gradients are verified numerically by `hepqual`.
 > **Recorded parity note:** Sparse/dense systematic packing matches dense TF2 table bit-for-bit (topic-level snapshot, commit `6da9753`)
 
 **Symbols:** $\theta$: Nuisance parameter vector · $m_{\theta\alpha}$: Asymmetric morphing nuisance vector · $r_{\mathrm{norm}}$: Nominal process normalization scaling
@@ -18,7 +18,7 @@ f(\theta) &= \mathrm{concatenate}\!\left(\left[\theta,\; \theta \cdot \operatorn
 $$
 
 - **Structurally proved (Verus):** AD-safe (finite value and reverse-mode gradient on all inputs); well-scoped IR and valid op arity; vec1d array output; 1 inputs
-- **Navigate:** [`verus/src/kernels.rs::build_rabbit_half_mthetaalpha`](../../../verus/src/kernels.rs) · tests: `tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts`, `tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback`
+- **Navigate:** [`verus_jax/src/kernels.rs::build_rabbit_half_mthetaalpha`](../../../../engine/fit/verus_jax/src/kernels.rs) · tests: `tests/test_direct_hessian_and_sat_reuse.py::test_seed_fit_hess_from_exact_parity_and_fail_closed_refusals`, `tests/test_wremnants_bridge_and_packaging.py::test_certify_cli_exits_nonzero_on_parity_failure`
 
 ## `expected_norm_dense_log_normal`
 
@@ -27,7 +27,7 @@ f(\mathrm{norm}_{\mathrm{dense}}, \mathrm{logk}_{\mathrm{2d}}, m_{\theta\alpha},
 $$
 
 - **Structurally proved (Verus):** AD-safe (finite value and reverse-mode gradient on all inputs); well-scoped IR and valid op arity; mat2d array output; 6 inputs
-- **Navigate:** [`verus/src/kernels.rs::build_expected_norm_dense_log_normal`](../../../verus/src/kernels.rs) · tests: `tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts`, `tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback`
+- **Navigate:** [`verus_jax/src/kernels.rs::build_expected_norm_dense_log_normal`](../../../../engine/fit/verus_jax/src/kernels.rs) · tests: `tests/test_direct_hessian_and_sat_reuse.py::test_seed_fit_hess_from_exact_parity_and_fail_closed_refusals`, `tests/test_wremnants_bridge_and_packaging.py::test_certify_cli_exits_nonzero_on_parity_failure`
 
 ## `expected_norm_dense_normal`
 
@@ -36,7 +36,7 @@ f(\mathrm{norm}_{\mathrm{dense}}, \mathrm{logk}_{\mathrm{2d}}, m_{\theta\alpha},
 $$
 
 - **Structurally proved (Verus):** AD-safe (finite value and reverse-mode gradient on all inputs); well-scoped IR and valid op arity; mat2d array output; 6 inputs
-- **Navigate:** [`verus/src/kernels.rs::build_expected_norm_dense_normal`](../../../verus/src/kernels.rs) · tests: `tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts`, `tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback`
+- **Navigate:** [`verus_jax/src/kernels.rs::build_expected_norm_dense_normal`](../../../../engine/fit/verus_jax/src/kernels.rs) · tests: `tests/test_direct_hessian_and_sat_reuse.py::test_seed_fit_hess_from_exact_parity_and_fail_closed_refusals`, `tests/test_wremnants_bridge_and_packaging.py::test_certify_cli_exits_nonzero_on_parity_failure`
 
 ## `expected_norm_sparse_log_normal`
 
@@ -45,7 +45,7 @@ f(\mathrm{norm}_{\mathrm{vals}}, \mathrm{norm}_{\mathrm{rows}}, \mathrm{norm}_{\
 $$
 
 - **Structurally proved (Verus):** AD-safe (finite value and reverse-mode gradient on all inputs); well-scoped IR and valid op arity; mat2d array output; 12 inputs
-- **Navigate:** [`verus/src/kernels.rs::build_expected_norm_sparse_log_normal`](../../../verus/src/kernels.rs) · tests: `tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts`, `tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback`
+- **Navigate:** [`verus_jax/src/kernels.rs::build_expected_norm_sparse_log_normal`](../../../../engine/fit/verus_jax/src/kernels.rs) · tests: `tests/test_direct_hessian_and_sat_reuse.py::test_seed_fit_hess_from_exact_parity_and_fail_closed_refusals`, `tests/test_wremnants_bridge_and_packaging.py::test_certify_cli_exits_nonzero_on_parity_failure`
 
 ## `expected_norm_sparse_normal`
 
@@ -54,4 +54,24 @@ f(\mathrm{norm}_{\mathrm{vals}}, \mathrm{norm}_{\mathrm{rows}}, \mathrm{norm}_{\
 $$
 
 - **Structurally proved (Verus):** AD-safe (finite value and reverse-mode gradient on all inputs); well-scoped IR and valid op arity; mat2d array output; 12 inputs
-- **Navigate:** [`verus/src/kernels.rs::build_expected_norm_sparse_normal`](../../../verus/src/kernels.rs) · tests: `tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts`, `tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback`
+- **Navigate:** [`verus_jax/src/kernels.rs::build_expected_norm_sparse_normal`](../../../../engine/fit/verus_jax/src/kernels.rs) · tests: `tests/test_direct_hessian_and_sat_reuse.py::test_seed_fit_hess_from_exact_parity_and_fail_closed_refusals`, `tests/test_wremnants_bridge_and_packaging.py::test_certify_cli_exits_nonzero_on_parity_failure`
+
+## `rabbit_half_hinge_d1`
+*exact C^1 derivative `f'(theta)` of `RabbitHalf` hinge.*
+
+$$
+f(\theta) = \begin{cases} \theta \cdot \left(\frac{15}{2} + \theta^2 \cdot \left(-40 + 72 \cdot \theta^2\right)\right), & \left|\theta\right| < \frac{1}{2} \\ \begin{cases} 1, & \theta \ge 0 \\ -1, & \text{otherwise} \end{cases}, & \text{otherwise} \end{cases}
+$$
+
+- **Structurally proved (Verus):** AD-safe (finite value and reverse-mode gradient on all inputs); well-scoped IR and valid op arity; vec1d array output; 1 inputs
+- **Navigate:** [`verus_jax/src/kernels.rs::build_rabbit_half_hinge_d1`](../../../../engine/fit/verus_jax/src/kernels.rs) · tests: `tests/test_direct_hessian_and_sat_reuse.py::test_seed_fit_hess_from_exact_parity_and_fail_closed_refusals`, `tests/test_wremnants_bridge_and_packaging.py::test_certify_cli_exits_nonzero_on_parity_failure`
+
+## `rabbit_half_hinge_d2`
+*exact C^2 2nd derivative `f''(theta)` of `RabbitHalf` hinge.*
+
+$$
+f(\theta) = \begin{cases} \frac{15}{2} + \theta^2 \cdot \left(-120 + 360 \cdot \theta^2\right), & \left|\theta\right| < \frac{1}{2} \\ 0, & \text{otherwise} \end{cases}
+$$
+
+- **Structurally proved (Verus):** AD-safe (finite value and reverse-mode gradient on all inputs); well-scoped IR and valid op arity; vec1d array output; 1 inputs
+- **Navigate:** [`verus_jax/src/kernels.rs::build_rabbit_half_hinge_d2`](../../../../engine/fit/verus_jax/src/kernels.rs) · tests: `tests/test_direct_hessian_and_sat_reuse.py::test_seed_fit_hess_from_exact_parity_and_fail_closed_refusals`, `tests/test_wremnants_bridge_and_packaging.py::test_certify_cli_exits_nonzero_on_parity_failure`

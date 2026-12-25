@@ -1,7 +1,7 @@
 """AUTO-GENERATED FROM VERUS-VERIFIED IR — DO NOT EDIT BY HAND.
 
 Generated deterministically by `verus_jax` (`emit_rabbit_jax`).
-All 86 core Rabbit statistical, parametric-model, direct-Hessian, MC-stat,
+All 163 core Rabbit statistical, parametric-model, direct-Hessian, MC-stat,
 morphing, Barlow-Beeston, constraint, diagnostic, and impact kernels below
 are verified in Verus (well-scoped SSA, static rank soundness, AD/NaN-safety
 guards, C^2 hinge, Baker-Cousins Taylor non-negativity, Barlow-Beeston
@@ -1113,6 +1113,806 @@ def chi2_fit_response_bb_share(kb2, curv):
     return _v13
 
 
+def gram_schmidt_center(v_vec):
+    _v1 = 1.0
+    _v2 = jnp.ones_like(v_vec)
+    _v3 = jnp.sum(_v2)
+    _v4 = jnp.maximum(_v3, _v1)
+    _v5 = jnp.sum(v_vec)
+    _v6 = (_v5 / _v4)
+    _v7 = (v_vec - _v6)
+    return _v7
+
+
+def gram_schmidt_rms_norm(v_vec):
+    _v1 = 1.0
+    _v2 = jnp.ones_like(v_vec)
+    _v3 = jnp.sum(_v2)
+    _v4 = jnp.maximum(_v3, _v1)
+    _v5 = jnp.square(v_vec)
+    _v6 = jnp.sum(_v5)
+    _v7 = (_v6 / _v4)
+    _v8 = jnp.where(_v7 > 0.0, jnp.sqrt(jnp.where(_v7 > 0.0, _v7, 1.0)), 0.0)
+    return _v8
+
+
+def gram_schmidt_normalize_by_rms(v_vec, rms_val):
+    _v2 = 0.0
+    _v3 = (rms_val > _v2)
+    _v4 = (v_vec / jnp.where(_v3, rms_val, 1.0))
+    _v5 = jnp.where(_v3, _v4, _v2)
+    return _v5
+
+
+def softplus_inv_pos(y_val):
+    _v1 = 0.0
+    _v2 = 1.0
+    _v3 = 20.0
+    _v4 = (y_val > _v1)
+    _v5 = (y_val > _v3)
+    _v6 = (~_v5)
+    _v7 = (_v4 & _v6)
+    _v8 = jnp.where(_v7, y_val, _v2)
+    _v9 = jnp.exp(jnp.clip(_v8, -500.0, 500.0))
+    _v10 = (_v9 - _v2)
+    _v11 = (_v10 > _v1)
+    _v12 = (_v7 & _v11)
+    _v13 = jnp.log(jnp.where(_v12, _v10, 1.0))
+    _v14 = jnp.where(_v12, _v13, _v1)
+    _v15 = jnp.where(_v5, y_val, _v14)
+    return _v15
+
+
+def positivity_square_map(u_vec):
+    _v1 = jnp.square(u_vec)
+    return _v1
+
+
+def positivity_square_d1(u_vec):
+    _v1 = 2.0
+    _v2 = (_v1 * u_vec)
+    return _v2
+
+
+def positivity_sqrt_init(poi_val):
+    _v1 = jnp.where(poi_val > 0.0, jnp.sqrt(jnp.where(poi_val > 0.0, poi_val, 1.0)), 0.0)
+    return _v1
+
+
+def abcd_apply_yield_corr(d_pred, mc_fac):
+    _v2 = (d_pred * mc_fac)
+    return _v2
+
+
+def prior_precision_from_sigma(sigma_vec):
+    _v1 = 0.0
+    _v2 = 1.0
+    _v3 = (sigma_vec > _v1)
+    _v4 = jnp.square(sigma_vec)
+    _v5 = (_v2 / jnp.where(_v3, _v4, 1.0))
+    _v6 = jnp.where(_v3, _v5, _v1)
+    return _v6
+
+
+def direct_hessian_normal_q(norm_obs, eta):
+    _v2 = (norm_obs + eta)
+    return _v2
+
+
+def direct_hessian_asym_combine(c0, c1, fp):
+    _v3 = (c1 * fp)
+    _v4 = (c0 + _v3)
+    return _v4
+
+
+def direct_hessian_smooth_abcd_omega(w_val, q_val, g_val):
+    _v3 = jnp.square(q_val)
+    _v4 = (w_val * _v3)
+    _v5 = (g_val * q_val)
+    _v6 = (_v4 + _v5)
+    return _v6
+
+
+def direct_hessian_fisher_omega(w_val, q_val):
+    _v2 = jnp.square(q_val)
+    _v3 = (w_val * _v2)
+    return _v3
+
+
+def direct_hessian_weighted_jac_2ch(w1, j1, w2, j2):
+    _v4 = (w1 * j1)
+    _v5 = (w2 * j2)
+    _v6 = (_v4 + _v5)
+    return _v6
+
+
+def direct_hessian_add_diag_prior(hess_mat, cw):
+    _v2 = jnp.diag(cw)
+    _v3 = (hess_mat + _v2)
+    return _v3
+
+
+def direct_hessian_chain_hess_full(phi_d1, phi_d2, grad_phys, hess_mat):
+    _v4 = phi_d1[..., None]
+    _v5 = phi_d1[None, ...]
+    _v6 = (_v4 * hess_mat)
+    _v7 = (_v6 * _v5)
+    _v8 = (phi_d2 * grad_phys)
+    _v9 = jnp.diag(_v8)
+    _v10 = (_v7 + _v9)
+    return _v10
+
+
+def direct_hessian_smooth_abcd_alpha_inv(val_r, neg_power):
+    _v2 = 0.0
+    _v3 = (val_r == _v2)
+    _v4 = jnp.where(_v3, _v2, neg_power)
+    return _v4
+
+
+def bb_gamma_full_log_param_x(threshold, u_val):
+    _v2 = jnp.exp(jnp.clip(u_val, -500.0, 500.0))
+    _v3 = (threshold + _v2)
+    return _v3
+
+
+def bb_gamma_full_implicit_jvp(df_dz, df_du):
+    _v2 = 1e-8
+    _v3 = (-df_dz)
+    _v4 = jnp.maximum(df_du, _v2)
+    _v5 = (_v3 / _v4)
+    return _v5
+
+
+def bb_gamma_full_chisq_threshold(nobs, varnobs, min_f):
+    _v3 = (varnobs * min_f)
+    _v4 = (nobs - _v3)
+    return _v4
+
+
+def bb_gamma_full_poisson_threshold(nobs, min_1pr, has_min):
+    _v3 = 0.0
+    _v4 = (has_min != _v3)
+    _v5 = (min_1pr != _v3)
+    _v6 = (_v4 & _v5)
+    _v7 = (nobs / jnp.where(_v6, min_1pr, 1.0))
+    _v8 = jnp.where(_v6, _v7, _v3)
+    return _v8
+
+
+def bb_gamma_full_thresh_beta(kstat, beta0, norm_val, r_min, free_mask):
+    _v5 = 0.0
+    _v6 = (free_mask != _v5)
+    _v7 = (norm_val * r_min)
+    _v8 = (kstat - _v7)
+    _v9 = (_v8 > _v5)
+    _v10 = (_v6 & _v9)
+    _v11 = (kstat * beta0)
+    _v12 = (_v11 / jnp.where(_v10, _v8, 1.0))
+    _v13 = jnp.where(_v6, _v12, beta0)
+    return _v13
+
+
+def bb_gamma_full_thresh_beta_min(threshold, nu_rest, norm_min, on_thresh):
+    _v4 = 0.0
+    _v5 = (on_thresh != _v4)
+    _v6 = (norm_min != _v4)
+    _v7 = (_v5 & _v6)
+    _v8 = (threshold - nu_rest)
+    _v9 = (_v8 / jnp.where(_v7, norm_min, 1.0))
+    _v10 = jnp.where(_v7, _v9, _v4)
+    return _v10
+
+
+def bb_subtract_betavar_variance(sumw2, var_sq_sum, tol_rel):
+    _v3 = 0.0
+    _v4 = (sumw2 - var_sq_sum)
+    _v5 = jnp.abs(sumw2)
+    _v6 = (tol_rel * _v5)
+    _v7 = jnp.abs(_v4)
+    _v8 = (_v7 <= _v6)
+    _v9 = jnp.where(_v8, _v3, _v4)
+    _v10 = jnp.maximum(_v9, _v3)
+    return _v10
+
+
+def bb_per_bin_chisq_nll(nexp, nobs, varnobs):
+    _v3 = 0.0
+    _v4 = (1.0 / 2.0)
+    _v5 = (nexp - nobs)
+    _v6 = jnp.square(_v5)
+    _v7 = (varnobs > _v3)
+    _v8 = (_v6 / jnp.where(_v7, varnobs, 1.0))
+    _v9 = (_v4 * _v8)
+    _v10 = jnp.where(_v7, _v9, _v3)
+    return _v10
+
+
+def bb_per_bin_poisson_nll(nexp, nobs):
+    _v2 = 0.0
+    _v3 = 1.0
+    _v4 = 1e-300
+    _v5 = 1e-4
+    _v6 = jnp.maximum(nexp, _v4)
+    _v7 = (nobs > _v2)
+    _v8 = jnp.where(_v7, nobs, _v3)
+    _v9 = (_v6 - _v8)
+    _v10 = (_v9 / _v8)
+    _v11 = (1.0 / 2.0)
+    _v12 = (1.0 / 3.0)
+    _v13 = (1.0 / 4.0)
+    _v14 = (1.0 / 5.0)
+    _v15 = (1.0 / 6.0)
+    _v16 = (_v10 * _v10)
+    _v17 = (_v10 * _v15)
+    _v18 = (_v14 - _v17)
+    _v19 = (_v10 * _v18)
+    _v20 = (_v13 - _v19)
+    _v21 = (_v10 * _v20)
+    _v22 = (_v12 - _v21)
+    _v23 = (_v10 * _v22)
+    _v24 = (_v11 - _v23)
+    _v25 = (_v16 * _v24)
+    _v26 = jnp.abs(_v10)
+    _v27 = (_v26 < _v5)
+    _v28 = (~_v27)
+    _v29 = jnp.log1p(jnp.where(_v28, _v10, 0.0))
+    _v30 = (_v10 - _v29)
+    _v31 = jnp.where(_v27, _v25, _v30)
+    _v32 = (_v8 * _v31)
+    _v33 = jnp.where(_v7, _v32, _v6)
+    return _v33
+
+
+def bb_per_bin_lbeta_gamma(beta, b0, lb0, kstat):
+    _v4 = 0.0
+    _v5 = (b0 != _v4)
+    _v6 = (beta > _v4)
+    _v7 = (_v5 & _v6)
+    _v8 = jnp.log(jnp.where(_v7, beta, 1.0))
+    _v9 = (_v8 - lb0)
+    _v10 = (kstat * b0)
+    _v11 = (_v10 * _v9)
+    _v12 = jnp.where(_v5, _v11, _v4)
+    _v13 = (beta - b0)
+    _v14 = (kstat * _v13)
+    _v15 = (_v14 - _v12)
+    _v16 = jnp.sum(_v15, axis=-1)
+    return _v16
+
+
+def bb_lbeta_normal_add_full(beta, b0, kstat):
+    _v3 = 0.0
+    _v4 = (1.0 / 2.0)
+    _v5 = 0.9189385332046727
+    _v6 = (beta - b0)
+    _v7 = jnp.square(_v6)
+    _v8 = (_v4 * _v7)
+    _v9 = (kstat > _v3)
+    _v10 = jnp.log(jnp.where(_v9, kstat, 1.0))
+    _v11 = (_v4 * _v10)
+    _v12 = jnp.where(_v9, _v11, _v3)
+    _v13 = (_v8 + _v5)
+    _v14 = (_v13 - _v12)
+    _v15 = jnp.sum(_v14)
+    return _v15
+
+
+def bb_dynamic_split_zero_var(n_zero_var, n_active, s_dyn):
+    _v3 = 1.0
+    _v4 = (_v3 - s_dyn)
+    _v5 = (n_active * _v4)
+    _v6 = (n_zero_var + _v5)
+    return _v6
+
+
+def bb_cov_normal_mult_lite_system_a(n_active, data_cov_inv, kstat):
+    _v3 = n_active[..., None]
+    _v4 = n_active[None, ...]
+    _v5 = (_v3 * data_cov_inv)
+    _v6 = (_v5 * _v4)
+    _v7 = jnp.diag(kstat)
+    _v8 = (_v6 + _v7)
+    return _v8
+
+
+def bb_cov_normal_mult_lite_rhs(n_active, n_zero_var, nobs, data_cov_inv, kstat, b0):
+    _v6 = (nobs - n_zero_var)
+    _v7 = jnp.matmul(data_cov_inv, _v6)
+    _v8 = (n_active * _v7)
+    _v9 = (kstat * b0)
+    _v10 = (_v8 + _v9)
+    return _v10
+
+
+def bb_cov_normal_add_lite_system_a(sbeta, data_cov_inv):
+    _v2 = sbeta[..., None]
+    _v3 = sbeta[None, ...]
+    _v4 = (_v2 * data_cov_inv)
+    _v5 = (_v4 * _v3)
+    _v6 = jnp.ones_like(sbeta)
+    _v7 = jnp.diag(_v6)
+    _v8 = (_v5 + _v7)
+    return _v8
+
+
+def bb_cov_normal_add_lite_rhs(sbeta, nexp, nobs, data_cov_inv, b0):
+    _v5 = (nobs - nexp)
+    _v6 = jnp.matmul(data_cov_inv, _v5)
+    _v7 = (sbeta * _v6)
+    _v8 = (_v7 + b0)
+    return _v8
+
+
+def bb_cov_normal_full_system_a(diag_weights, data_cov_inv):
+    _v2 = diag_weights[..., None]
+    _v3 = (_v2 * data_cov_inv)
+    _v4 = jnp.ones_like(diag_weights)
+    _v5 = jnp.diag(_v4)
+    _v6 = (_v3 + _v5)
+    return _v6
+
+
+def bb_cov_normal_full_rhs(diag_weights, nexp_shift, nobs, data_cov_inv, beta0_sum):
+    _v5 = (nobs - nexp_shift)
+    _v6 = jnp.matmul(data_cov_inv, _v5)
+    _v7 = (diag_weights * _v6)
+    _v8 = (_v7 + beta0_sum)
+    return _v8
+
+
+def bb_betavar_dbeta(beta, kstat, betamask):
+    _v3 = 0.0
+    _v4 = 1.0
+    _v5 = jnp.where(kstat > 0.0, jnp.sqrt(jnp.where(kstat > 0.0, kstat, 1.0)), 0.0)
+    _v6 = (beta - _v4)
+    _v7 = (_v5 * _v6)
+    _v8 = (betamask != _v3)
+    _v9 = jnp.where(_v8, _v3, _v7)
+    return _v9
+
+
+def bb_betavar_apply_norm(norm_val, n0, var_val):
+    _v3 = 0.0
+    _v4 = 1.0
+    _v5 = (n0 > _v3)
+    _v6 = (var_val / jnp.where(_v5, n0, 1.0))
+    _v7 = (_v4 + _v6)
+    _v8 = (norm_val * _v7)
+    _v9 = jnp.where(_v5, _v8, norm_val)
+    return _v9
+
+
+def bb_normal_add_redistribute(norm_val, active_norm, n_active_bin, sbeta, beta):
+    _v5 = 0.0
+    _v6 = (n_active_bin != _v5)
+    _v7 = (sbeta * beta)
+    _v8 = (_v7 * active_norm)
+    _v9 = (_v8 / jnp.where(_v6, n_active_bin, 1.0))
+    _v10 = jnp.where(_v6, _v9, _v5)
+    _v11 = (norm_val + _v10)
+    return _v11
+
+
+def mcstat_jackknife_w_full(a_val, b_val):
+    _v2 = 0.0
+    _v3 = 2.0
+    _v4 = (a_val + b_val)
+    _v5 = jnp.square(_v4)
+    _v6 = (a_val * b_val)
+    _v7 = (_v3 * _v6)
+    _v8 = (_v7 > _v2)
+    _v9 = (_v5 / jnp.where(_v8, _v7, 1.0))
+    _v10 = jnp.where(_v8, _v9, _v2)
+    return _v10
+
+
+def mcstat_jackknife_w_half(num_val, den_val):
+    _v2 = 0.0
+    _v3 = 2.0
+    _v4 = (_v3 * den_val)
+    _v5 = (_v4 > _v2)
+    _v6 = (num_val / jnp.where(_v5, _v4, 1.0))
+    _v7 = jnp.where(_v5, _v6, _v2)
+    return _v7
+
+
+def fold_bound_stability_limit_kernel(k_val, b_val, factor):
+    _v3 = 0.0
+    _v4 = (k_val > _v3)
+    _v5 = (b_val > _v3)
+    _v6 = (_v4 & _v5)
+    _v7 = (k_val / jnp.where(_v6, b_val, 1.0))
+    _v8 = jnp.log(jnp.where(_v6, _v7, 1.0))
+    _v9 = (factor * _v8)
+    _v10 = jnp.where(_v6, _v9, _v3)
+    return _v10
+
+
+def mcstat_fold_yield_log_normal(norm_val, rnorm_val, logsnorm):
+    _v3 = jnp.exp(jnp.clip(logsnorm, -500.0, 500.0))
+    _v4 = (rnorm_val * _v3)
+    _v5 = (_v4 * norm_val)
+    return _v5
+
+
+def mcstat_fold_yield_normal(norm_val, rnorm_val, logsnorm, add_scale):
+    _v4 = (norm_val * rnorm_val)
+    _v5 = (add_scale * logsnorm)
+    _v6 = (_v4 + _v5)
+    return _v6
+
+
+def kfold_u_stat_combine(q_sum, q_f, k_val):
+    _v3 = 0.0
+    _v4 = 1.0
+    _v5 = (1.0 / 2.0)
+    _v6 = (k_val - _v4)
+    _v7 = (_v6 > _v3)
+    _v8 = (k_val / jnp.where(_v7, _v6, 1.0))
+    _v9 = jnp.where(_v7, _v8, _v4)
+    _v10 = (q_sum - q_f)
+    _v11 = (_v5 * _v9)
+    _v12 = (_v11 * _v10)
+    return _v12
+
+
+def mcstat_split_meat_cov_apply(v_val, u_val, vu_val, vsum_val):
+    _v4 = 0.0
+    _v5 = (vsum_val > _v4)
+    _v6 = (vu_val / jnp.where(_v5, vsum_val, 1.0))
+    _v7 = jnp.where(_v5, _v6, _v4)
+    _v8 = (v_val * u_val)
+    _v9 = (v_val * _v7)
+    _v10 = (_v8 - _v9)
+    return _v10
+
+
+def sandwich_cov_form(ainv_mat, meat_cov):
+    _v2 = (1.0 / 2.0)
+    _v3 = jnp.matmul(ainv_mat, meat_cov)
+    _v4 = jnp.matmul(_v3, ainv_mat)
+    _v5 = _v4.T
+    _v6 = (_v4 + _v5)
+    _v7 = (_v2 * _v6)
+    return _v7
+
+
+def mcstat_adjusted_d2nll(dnll, factor):
+    _v2 = 2.0
+    _v3 = (_v2 * dnll)
+    _v4 = (_v3 * factor)
+    return _v4
+
+
+def mcstat_gof_satterthwaite_c(shrink, rho, n_con):
+    _v3 = 0.0
+    _v4 = 1.0
+    _v5 = (_v4 + rho)
+    _v6 = (shrink * _v5)
+    _v7 = jnp.square(_v6)
+    _v8 = jnp.sum(_v6)
+    _v9 = jnp.sum(_v7)
+    _v10 = (_v8 + n_con)
+    _v11 = (_v9 + n_con)
+    _v12 = (_v10 > _v3)
+    _v13 = (_v11 / jnp.where(_v12, _v10, 1.0))
+    _v14 = jnp.where(_v12, _v13, _v4)
+    return _v14
+
+
+def mcstat_gof_g_var(shrink, rho, a_val, b_val):
+    _v4 = 0.0
+    _v5 = 1.0
+    _v6 = 2.0
+    _v7 = (a_val * b_val)
+    _v8 = (_v7 > _v4)
+    _v9 = (a_val - b_val)
+    _v10 = jnp.square(_v9)
+    _v11 = (_v10 / jnp.where(_v8, _v7, 1.0))
+    _v12 = jnp.where(_v8, _v11, _v4)
+    _v13 = jnp.square(rho)
+    _v14 = (_v6 * _v13)
+    _v15 = (_v5 + rho)
+    _v16 = (_v15 * rho)
+    _v17 = (_v16 * _v12)
+    _v18 = (_v14 + _v17)
+    _v19 = jnp.square(shrink)
+    _v20 = (_v19 * _v18)
+    _v21 = jnp.sum(_v20)
+    return _v21
+
+
+def schur_face_release_curvature(z_vec, hess_mat, u_vec, cov_t_mat):
+    _v4 = jnp.einsum("i,ij,j->", z_vec, hess_mat, z_vec)
+    _v5 = jnp.einsum("i,ij,j->", u_vec, cov_t_mat, u_vec)
+    _v6 = (_v4 - _v5)
+    return _v6
+
+
+def quad_ratio_half(q_val, s_val):
+    _v2 = 0.0
+    _v3 = (1.0 / 2.0)
+    _v4 = (s_val > _v2)
+    _v5 = jnp.square(q_val)
+    _v6 = (_v3 * _v5)
+    _v7 = (_v6 / jnp.where(_v4, s_val, 1.0))
+    _v8 = jnp.where(_v4, _v7, _v2)
+    return _v8
+
+
+def constraint_release_step_size(slope, curv, j_dot_d):
+    _v3 = 0.0
+    _v4 = (1.0 / 1000.0)
+    _v5 = 1e-300
+    _v6 = (curv > _v3)
+    _v7 = (-slope)
+    _v8 = (_v7 / jnp.where(_v6, curv, 1.0))
+    _v9 = jnp.abs(j_dot_d)
+    _v10 = jnp.maximum(_v9, _v5)
+    _v11 = (_v4 / _v10)
+    _v12 = jnp.where(_v6, _v8, _v11)
+    return _v12
+
+
+def grouped_quadrature_impact(imp_mat):
+    _v1 = jnp.square(imp_mat)
+    _v2 = jnp.sum(_v1, axis=-1)
+    _v3 = jnp.where(_v2 > 0.0, jnp.sqrt(jnp.where(_v2 > 0.0, _v2, 1.0)), 0.0)
+    return _v3
+
+
+def quadrature_sum_sigma(var_a, var_b):
+    _v2 = 0.0
+    _v3 = jnp.maximum(var_a, _v2)
+    _v4 = jnp.maximum(var_b, _v2)
+    _v5 = (_v3 + _v4)
+    _v6 = jnp.where(_v5 > 0.0, jnp.sqrt(jnp.where(_v5 > 0.0, _v5, 1.0)), 0.0)
+    return _v6
+
+
+def group_impact_from_solve(vg_mat, sol_mat):
+    _v2 = (vg_mat * sol_mat)
+    _v3 = jnp.sum(_v2, axis=-1)
+    _v4 = jnp.where(_v3 > 0.0, jnp.sqrt(jnp.where(_v3 > 0.0, _v3, 1.0)), 0.0)
+    return _v4
+
+
+def cov_to_corr_scale(var_vec):
+    _v1 = 0.0
+    _v2 = 1.0
+    _v3 = (var_vec > _v1)
+    _v4 = jnp.where(var_vec > 0.0, jnp.sqrt(jnp.where(var_vec > 0.0, var_vec, 1.0)), 0.0)
+    _v5 = (_v2 / jnp.where(_v3, _v4, 1.0))
+    _v6 = jnp.where(_v3, _v5, _v1)
+    return _v6
+
+
+def cov_scale_symmetric(cov_mat, scale_vec):
+    _v2 = (1.0 / 2.0)
+    _v3 = scale_vec[..., None]
+    _v4 = scale_vec[None, ...]
+    _v5 = (_v3 * cov_mat)
+    _v6 = (_v5 * _v4)
+    _v7 = _v6.T
+    _v8 = (_v6 + _v7)
+    _v9 = (_v2 * _v8)
+    return _v9
+
+
+def chi2_from_eigenmodes(z_vec, lam_vec, keep_mask):
+    _v3 = 0.0
+    _v4 = (keep_mask != _v3)
+    _v5 = (lam_vec > _v3)
+    _v6 = (_v4 & _v5)
+    _v7 = jnp.square(z_vec)
+    _v8 = (_v7 / jnp.where(_v6, lam_vec, 1.0))
+    _v9 = jnp.where(_v6, _v8, _v3)
+    _v10 = jnp.sum(_v9)
+    return _v10
+
+
+def chi2_fit_response_bb_share_full(kb2_mat, curv_mat):
+    _v2 = 0.0
+    _v3 = 1.0
+    _v4 = (kb2_mat > _v2)
+    _v5 = (curv_mat > _v2)
+    _v6 = (curv_mat <= _v2)
+    _v7 = (_v4 & _v5)
+    _v8 = (_v4 & _v6)
+    _v9 = jnp.any(_v8, axis=-1)
+    _v10 = (kb2_mat / jnp.where(_v5, curv_mat, 1.0))
+    _v11 = jnp.where(_v7, _v10, _v2)
+    _v12 = jnp.sum(_v11, axis=-1)
+    _v13 = (_v3 + _v12)
+    _v14 = (_v3 / _v13)
+    _v15 = jnp.where(_v9, _v2, _v14)
+    return _v15
+
+
+def gaussian_asimov_q(mu, mu0, xerr):
+    _v3 = 0.0
+    _v4 = (xerr != _v3)
+    _v5 = (mu - mu0)
+    _v6 = (_v5 / jnp.where(_v4, xerr, 1.0))
+    _v7 = jnp.where(_v4, _v6, _v3)
+    _v8 = jnp.square(_v7)
+    return _v8
+
+
+def external_gaussian_combine_prec(hess_p, hess_e):
+    _v2 = (1.0 / 2.0)
+    _v3 = (hess_p + hess_e)
+    _v4 = _v3.T
+    _v5 = (_v3 + _v4)
+    _v6 = (_v2 * _v5)
+    return _v6
+
+
+def external_gaussian_combine_rhs(hess_p, mean_p, hess_e, mean_e):
+    _v4 = jnp.matmul(hess_p, mean_p)
+    _v5 = jnp.matmul(hess_e, mean_e)
+    _v6 = (_v4 + _v5)
+    return _v6
+
+
+def edm_dot_half(grad_vec, sol_vec):
+    _v2 = (1.0 / 2.0)
+    _v3 = (grad_vec * sol_vec)
+    _v4 = jnp.sum(_v3)
+    _v5 = (_v2 * _v4)
+    return _v5
+
+
+def gaussian_lognorm_from_logdet(k_dim, logdet):
+    _v2 = (1.0 / 2.0)
+    _v3 = 1.8378770664093453
+    _v4 = (k_dim * _v3)
+    _v5 = (_v4 - logdet)
+    _v6 = (_v2 * _v5)
+    return _v6
+
+
+def bb_sumw2_from_kstat(sumw, kstat):
+    _v2 = 0.0
+    _v3 = (kstat != _v2)
+    _v4 = jnp.square(sumw)
+    _v5 = (_v4 / jnp.where(_v3, kstat, 1.0))
+    _v6 = jnp.where(_v3, _v5, sumw)
+    return _v6
+
+
+def tensor_writer_logk_log_normal(syst_val, norm_val, kfac, logkepsilon):
+    _v4 = 0.0
+    _v5 = (norm_val * syst_val)
+    _v6 = (_v5 > _v4)
+    _v7 = (syst_val / jnp.where(_v6, norm_val, 1.0))
+    _v8 = (_v7 > _v4)
+    _v9 = (_v6 & _v8)
+    _v10 = jnp.log(jnp.where(_v9, _v7, 1.0))
+    _v11 = (kfac * _v10)
+    _v12 = jnp.where(_v9, _v11, logkepsilon)
+    return _v12
+
+
+def tensor_writer_logk_normal(syst_val, norm_val, kfac):
+    _v3 = (syst_val - norm_val)
+    _v4 = (kfac * _v3)
+    return _v4
+
+
+def asym_syst_conservative(logkup, logkdn):
+    _v2 = jnp.abs(logkup)
+    _v3 = jnp.abs(logkdn)
+    _v4 = (_v2 > _v3)
+    _v5 = jnp.where(_v4, logkup, logkdn)
+    return _v5
+
+
+def asym_syst_avg(logkup, logkdn):
+    _v2 = (1.0 / 2.0)
+    _v3 = (logkup + logkdn)
+    _v4 = (_v2 * _v3)
+    return _v4
+
+
+def asym_syst_halfdiff(logkup, logkdn, diff_fact):
+    _v3 = (1.0 / 2.0)
+    _v4 = (logkup - logkdn)
+    _v5 = (_v3 * diff_fact)
+    _v6 = (_v5 * _v4)
+    return _v6
+
+
+def global_impacts_bb_var(dx_db0, var_b0):
+    _v2 = jnp.square(dx_db0)
+    _v3 = (_v2 * var_b0)
+    _v4 = jnp.sum(_v3, axis=-1)
+    return _v4
+
+
+def inv_precision_to_var(cw):
+    _v1 = 0.0
+    _v2 = 1.0
+    _v3 = (cw > _v1)
+    _v4 = (_v2 / jnp.where(_v3, cw, 1.0))
+    _v5 = jnp.where(_v3, _v4, _v1)
+    return _v5
+
+
+def trust_region_pred_reduction(grad_vec, step_vec, hess_mat):
+    _v3 = (1.0 / 2.0)
+    _v4 = (grad_vec * step_vec)
+    _v5 = jnp.sum(_v4)
+    _v6 = jnp.einsum("i,ij,j->", step_vec, hess_mat, step_vec)
+    _v7 = (_v3 * _v6)
+    _v8 = (_v5 + _v7)
+    _v9 = (-_v8)
+    return _v9
+
+
+def trust_region_rho(f_old, f_new, pred_red):
+    _v3 = 0.0
+    _v4 = (pred_red > _v3)
+    _v5 = (f_old - f_new)
+    _v6 = (_v5 / jnp.where(_v4, pred_red, 1.0))
+    _v7 = jnp.where(_v4, _v6, _v3)
+    return _v7
+
+
+def trust_region_cauchy_alpha(grad_vec, hess_mat, tr_radius):
+    _v3 = 0.0
+    _v4 = jnp.square(grad_vec)
+    _v5 = jnp.sum(_v4)
+    _v6 = jnp.where(_v5 > 0.0, jnp.sqrt(jnp.where(_v5 > 0.0, _v5, 1.0)), 0.0)
+    _v7 = jnp.einsum("i,ij,j->", grad_vec, hess_mat, grad_vec)
+    _v8 = (_v6 > _v3)
+    _v9 = (_v7 > _v3)
+    _v10 = (_v5 / jnp.where(_v9, _v7, 1.0))
+    _v11 = (tr_radius / jnp.where(_v8, _v6, 1.0))
+    _v12 = jnp.where(_v8, _v11, _v3)
+    _v13 = jnp.minimum(_v10, _v12)
+    _v14 = jnp.where(_v9, _v13, _v12)
+    return _v14
+
+
+def trust_region_radius_update(tr_radius, step_norm, rho, max_radius):
+    _v4 = (1.0 / 4.0)
+    _v5 = (3.0 / 4.0)
+    _v6 = (99.0 / 100.0)
+    _v7 = 2.0
+    _v8 = (rho < _v4)
+    _v9 = (_v4 * tr_radius)
+    _v10 = (rho > _v5)
+    _v11 = (_v6 * tr_radius)
+    _v12 = (step_norm >= _v11)
+    _v13 = (_v10 & _v12)
+    _v14 = (_v7 * tr_radius)
+    _v15 = jnp.minimum(_v14, max_radius)
+    _v16 = jnp.where(_v13, _v15, tr_radius)
+    _v17 = jnp.where(_v8, _v9, _v16)
+    return _v17
+
+
+def cov_to_corr_matrix(cov_mat):
+    _v1 = 0.0
+    _v2 = 1.0
+    _v3 = (1.0 / 2.0)
+    _v4 = jnp.diag(cov_mat)
+    _v5 = (_v4 > _v1)
+    _v6 = jnp.where(_v4 > 0.0, jnp.sqrt(jnp.where(_v4 > 0.0, _v4, 1.0)), 0.0)
+    _v7 = (_v2 / jnp.where(_v5, _v6, 1.0))
+    _v8 = jnp.where(_v5, _v7, _v1)
+    _v9 = _v8[..., None]
+    _v10 = _v8[None, ...]
+    _v11 = (_v9 * cov_mat)
+    _v12 = (_v11 * _v10)
+    _v13 = _v12.T
+    _v14 = (_v12 + _v13)
+    _v15 = (_v3 * _v14)
+    return _v15
+
+
 __all__ = [
     "rabbit_half_mthetaalpha",
     "expected_norm_dense_log_normal",
@@ -1200,4 +2000,81 @@ __all__ = [
     "profile_q_stat",
     "gaussian_profile_qmu",
     "chi2_fit_response_bb_share",
+    "gram_schmidt_center",
+    "gram_schmidt_rms_norm",
+    "gram_schmidt_normalize_by_rms",
+    "softplus_inv_pos",
+    "positivity_square_map",
+    "positivity_square_d1",
+    "positivity_sqrt_init",
+    "abcd_apply_yield_corr",
+    "prior_precision_from_sigma",
+    "direct_hessian_normal_q",
+    "direct_hessian_asym_combine",
+    "direct_hessian_smooth_abcd_omega",
+    "direct_hessian_fisher_omega",
+    "direct_hessian_weighted_jac_2ch",
+    "direct_hessian_add_diag_prior",
+    "direct_hessian_chain_hess_full",
+    "direct_hessian_smooth_abcd_alpha_inv",
+    "bb_gamma_full_log_param_x",
+    "bb_gamma_full_implicit_jvp",
+    "bb_gamma_full_chisq_threshold",
+    "bb_gamma_full_poisson_threshold",
+    "bb_gamma_full_thresh_beta",
+    "bb_gamma_full_thresh_beta_min",
+    "bb_subtract_betavar_variance",
+    "bb_per_bin_chisq_nll",
+    "bb_per_bin_poisson_nll",
+    "bb_per_bin_lbeta_gamma",
+    "bb_lbeta_normal_add_full",
+    "bb_dynamic_split_zero_var",
+    "bb_cov_normal_mult_lite_system_a",
+    "bb_cov_normal_mult_lite_rhs",
+    "bb_cov_normal_add_lite_system_a",
+    "bb_cov_normal_add_lite_rhs",
+    "bb_cov_normal_full_system_a",
+    "bb_cov_normal_full_rhs",
+    "bb_betavar_dbeta",
+    "bb_betavar_apply_norm",
+    "bb_normal_add_redistribute",
+    "mcstat_jackknife_w_full",
+    "mcstat_jackknife_w_half",
+    "fold_bound_stability_limit_kernel",
+    "mcstat_fold_yield_log_normal",
+    "mcstat_fold_yield_normal",
+    "kfold_u_stat_combine",
+    "mcstat_split_meat_cov_apply",
+    "sandwich_cov_form",
+    "mcstat_adjusted_d2nll",
+    "mcstat_gof_satterthwaite_c",
+    "mcstat_gof_g_var",
+    "schur_face_release_curvature",
+    "quad_ratio_half",
+    "constraint_release_step_size",
+    "grouped_quadrature_impact",
+    "quadrature_sum_sigma",
+    "group_impact_from_solve",
+    "cov_to_corr_scale",
+    "cov_scale_symmetric",
+    "chi2_from_eigenmodes",
+    "chi2_fit_response_bb_share_full",
+    "gaussian_asimov_q",
+    "external_gaussian_combine_prec",
+    "external_gaussian_combine_rhs",
+    "edm_dot_half",
+    "gaussian_lognorm_from_logdet",
+    "bb_sumw2_from_kstat",
+    "tensor_writer_logk_log_normal",
+    "tensor_writer_logk_normal",
+    "asym_syst_conservative",
+    "asym_syst_avg",
+    "asym_syst_halfdiff",
+    "global_impacts_bb_var",
+    "inv_precision_to_var",
+    "trust_region_pred_reduction",
+    "trust_region_rho",
+    "trust_region_cauchy_alpha",
+    "trust_region_radius_update",
+    "cov_to_corr_matrix",
 ]

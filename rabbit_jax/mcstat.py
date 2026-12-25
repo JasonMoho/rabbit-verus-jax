@@ -284,9 +284,13 @@ def jackknife_weights(k: int) -> tuple[float, float, float]:
     k_int = int(k)
     if k_int < 2:
         raise ValueError(f"k-fold de-biasing requires k >= 2, got {k_int}")
-    a = k_int // 2
-    b = k_int - a
-    return (k_int * k_int / (2.0 * a * b), a / (2.0 * b), b / (2.0 * a))
+    a = float(k_int // 2)
+    b = float(k_int - k_int // 2)
+    return (
+        float(_vk.mcstat_jackknife_w_full(a, b)),
+        float(_vk.mcstat_jackknife_w_half(a, b)),
+        float(_vk.mcstat_jackknife_w_half(b, a)),
+    )
 
 
 def split_halves(norm_folds: jnp.ndarray) -> jnp.ndarray:
@@ -331,7 +335,7 @@ def fold_bound_stability_limit(k: int, mode: str = "taper") -> float:
     k_int = int(k)
     b = k_int - k_int // 2
     factor = 2.0 if mode == "taper" else 1.0
-    return float(np.log(k_int / b) * factor)
+    return float(_vk.fold_bound_stability_limit_kernel(float(k_int), float(b), factor))
 
 
 def opt_out_low_kstat_fold_templates(
@@ -531,11 +535,11 @@ def compute_fold_yields(
         logsnorm = _contract_logk(lk, (1, nbins, nproc))
 
     if log_normal:
-        normcentral = rnorm_arr[None, :, :] * jnp.exp(logsnorm) * norm
+        normcentral = _vk.mcstat_fold_yield_log_normal(norm, rnorm_arr[None, :, :], logsnorm)
     else:
         if rnorm_init is not None:
             logsnorm = logsnorm * jnp.asarray(rnorm_init, dtype=jnp.float64)[None, :nbins]
-        normcentral = norm * rnorm_arr[None, :, :] + add_scale * logsnorm
+        normcentral = _vk.mcstat_fold_yield_normal(norm, rnorm_arr[None, :, :], logsnorm, add_scale)
 
     nexp = jnp.sum(normcentral, axis=-1)
     if return_norm:
@@ -601,7 +605,7 @@ def bbstat_profile_lite(
         varbeta = jnp.square(sbeta)
         if stat_type != "normal-additive":
             s_dyn = _vk.bb_dynamic_scale_factor(kstat, var_dyn, n_active, betamask)
-            n_zero_var = n_zero_var + n_active * (1.0 - s_dyn)
+            n_zero_var = _vk.bb_dynamic_split_zero_var(n_zero_var, n_active, s_dyn)
             n_active = n_active * s_dyn
 
     n_active_safe = jnp.where(n_active > 0.0, n_active, 1.0)
@@ -710,9 +714,9 @@ def kfold_jackknife_nll(
         logsnorm = (lk.reshape((-1, mta.shape[0])) @ mta).reshape((nbins, nproc))
     nf_full = jnp.asarray(norm_full, dtype=jnp.float64)[:nbins]
     if systematic_type == "log_normal":
-        norm_c = rnorm_arr * jnp.exp(logsnorm) * nf_full
+        norm_c = _vk.mcstat_fold_yield_log_normal(nf_full, rnorm_arr, logsnorm)
     else:
-        norm_c = nf_full * rnorm_arr + logsnorm
+        norm_c = _vk.mcstat_fold_yield_normal(nf_full, rnorm_arr, logsnorm, 1.0)
     nexp_full = jnp.sum(norm_c, axis=-1)
 
     def _term_nll(nexp_t: jnp.ndarray, norm_t: jnp.ndarray) -> jnp.ndarray:
@@ -810,8 +814,7 @@ def kfold_u_statistic_fisher(
                 return 0.5 * q_sum
             r_f = per_fold - jax.lax.stop_gradient(per_fold)
             q_f = jnp.sum(r_f * (r_f @ Cinv.T))
-            coeff = k / (k - 1.0)
-            return 0.5 * coeff * (q_sum - q_f)
+            return _vk.kfold_u_stat_combine(q_sum, q_f, float(k))
 
         var = jnp.asarray(varnobs, dtype=jnp.float64) if chisq else nref
         if vbb is not None:
@@ -823,8 +826,7 @@ def kfold_u_statistic_fisher(
             return 0.5 * q_sum
         r_f = per_fold - jax.lax.stop_gradient(per_fold)
         q_f = jnp.sum(D[None, :] * jnp.square(r_f))
-        coeff = k / (k - 1.0)
-        return 0.5 * coeff * (q_sum - q_f)
+        return _vk.kfold_u_stat_combine(q_sum, q_f, float(k))
 
     F = np.asarray(jax.hessian(surrogate)(x_jax), dtype=np.float64)
     return 0.5 * (F + F.T)
@@ -850,7 +852,7 @@ def mcstat_split_meat(
 
     def cov_apply(u: jnp.ndarray) -> jnp.ndarray:
         vu = jnp.sum(v * u, axis=0, keepdims=True)
-        return v * u - v * jnp.where(vsum > 0.0, vu / jnp.where(vsum > 0.0, vsum, 1.0), 0.0)
+        return _vk.mcstat_split_meat_cov_apply(v, u, vu, vsum)
 
     grad_x = jax.grad(half_loss_fn, argnums=0)
     grad_F = jax.grad(half_loss_fn, argnums=1)
@@ -1003,16 +1005,25 @@ def sandwich_covariance(
     n = A.shape[0]
     if floating_mask is None:
         Ainv = np.linalg.inv(0.5 * (A + A.T))
-        S = Ainv @ B @ Ainv
-        return 0.5 * (S + S.T)
+        return np.array(
+            _vk.sandwich_cov_form(
+                jnp.asarray(Ainv, dtype=jnp.float64), jnp.asarray(B, dtype=jnp.float64)
+            ),
+            dtype=np.float64,
+            copy=True,
+        )
     arr = np.asarray(floating_mask)
     idx = np.flatnonzero(arr) if arr.dtype == bool else arr.astype(int).reshape(-1)
     AF = 0.5 * (A[np.ix_(idx, idx)] + A[np.ix_(idx, idx)].T)
     BF = B[np.ix_(idx, idx)]
     Ainv = np.linalg.inv(AF)
-    SF = Ainv @ BF @ Ainv
     out = np.zeros((n, n), dtype=np.float64)
-    out[np.ix_(idx, idx)] = 0.5 * (SF + SF.T)
+    out[np.ix_(idx, idx)] = np.asarray(
+        _vk.sandwich_cov_form(
+            jnp.asarray(Ainv, dtype=jnp.float64), jnp.asarray(BF, dtype=jnp.float64)
+        ),
+        dtype=np.float64,
+    )
     return out
 
 
@@ -1078,7 +1089,11 @@ def sandwich_covariance_hessfree(
 
     g_f = g[f_idx]
     sol_g = _cg_solve(g_f)
-    edmval = float(0.5 * np.dot(g_f, sol_g))
+    edmval = float(
+        _vk.edm_dot_half(
+            jnp.asarray(g_f, dtype=jnp.float64), jnp.asarray(sol_g, dtype=jnp.float64)
+        )
+    )
 
     c_rows = np.zeros((len(rows_idx), n), dtype=np.float64)
     for r, full_i in enumerate(rows_idx):
@@ -1146,7 +1161,13 @@ def adjusted_profile_scan(
     """Adjusted profile-likelihood test statistic ``delta_2nll_adj = 2 * dnll * factor``."""
     dnll_arr = np.asarray(dnll, dtype=np.float64)
     factors = mcstat_scan_adjustment(cov_curv, cov_reported, param_indices, deltas)
-    return 2.0 * dnll_arr * factors.reshape(dnll_arr.shape)
+    return np.asarray(
+        _vk.mcstat_adjusted_d2nll(
+            jnp.asarray(dnll_arr, dtype=jnp.float64),
+            jnp.asarray(factors.reshape(dnll_arr.shape), dtype=jnp.float64),
+        ),
+        dtype=np.float64,
+    )
 
 
 def weighted_chi2_sf(x: float, weights: Sequence[float] | np.ndarray) -> float:
@@ -1247,15 +1268,15 @@ def mcstat_gof(
         if nfloat is None:
             raise ValueError("Provide either trace_AinvH or nfloat")
         trace_AinvH = float(nfloat)
+    s_j = jnp.asarray(s, dtype=jnp.float64)
+    r_j = jnp.asarray(r, dtype=jnp.float64)
     lam = s * (1.0 + r)
     mean1 = float(np.sum(lam) + n_constrained - trace_AinvH)
-    sum_lam = float(np.sum(lam)) + n_constrained
-    sum_lam2 = float(np.sum(lam**2)) + n_constrained
-    c = sum_lam2 / sum_lam
+    c = float(_vk.mcstat_gof_satterthwaite_c(s_j, r_j, float(n_constrained)))
     nu = mean1 / c
     g_mean = -float(np.sum(s * r))
-    g_var = float(np.sum(s**2 * (2.0 * r**2 + (1.0 + r) * r * (a - b) ** 2 / (a * b))))
-    g_sigma = float(np.sqrt(max(g_var, 0.0)))
+    g_var = float(_vk.mcstat_gof_g_var(s_j, r_j, float(a), float(b)))
+    g_sigma = float(_vk.positivity_sqrt_init(jnp.asarray(g_var, dtype=jnp.float64)))
 
     if g_sigma > 0.0:
         u = np.linspace(-9.0, 9.0, 2001)
@@ -1337,8 +1358,13 @@ def mcstat_sandwich_impacts(
         g_idx = np.asarray(idxs, dtype=int)
         vg = v[:, g_idx]
         Cgg = C[np.ix_(g_idx, g_idx)]
-        quad = np.einsum("ij,ji->i", vg, np.linalg.solve(Cgg, vg.T))
-        return np.sqrt(np.maximum(quad, 0.0))[:, None]
+        sol = np.linalg.solve(Cgg, vg.T).T
+        return np.asarray(
+            _vk.group_impact_from_solve(
+                jnp.asarray(vg, dtype=jnp.float64), jnp.asarray(sol, dtype=jnp.float64)
+            ),
+            dtype=np.float64,
+        )[:, None]
 
     for gi, grp in enumerate(systgroupidxs):
         cols.append(_group_col([nmodel + int(i) for i in grp]))
@@ -1369,12 +1395,19 @@ def mcstat_sandwich_impacts(
         dtype=np.float64,
     )
     var_debias = np.square(sigma_debias)
-    var_mcstat = var_debias + (
-        np.maximum(impacts_bbb_sq, 0.0) if impacts_bbb_sq is not None else 0.0
+    bbb_var = (
+        impacts_bbb_sq if impacts_bbb_sq is not None else np.zeros_like(var_debias)
+    )
+    sigma_mcstat = np.asarray(
+        _vk.quadrature_sum_sigma(
+            jnp.asarray(var_debias, dtype=jnp.float64),
+            jnp.asarray(bbb_var, dtype=jnp.float64),
+        ),
+        dtype=np.float64,
     )
     cols.append(sigma_debias[:, None])
     col_names.append("mcStatDebias")
-    cols.append(np.sqrt(var_mcstat)[:, None])
+    cols.append(sigma_mcstat[:, None])
     col_names.append("mcStat")
 
     return {

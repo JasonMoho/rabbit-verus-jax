@@ -1,5 +1,5 @@
-//! Verified builders for all 86 Rabbit statistical, parametric-model, direct-Hessian,
-//! MC-stat debiasing, systematic-morphing, constraint, diagnostic, and impact kernels.
+//! Verified builders for all 163 Rabbit statistical, parametric-model, direct-Hessian,
+//! MC-stat debiasing, systematic-morphing, constraint, diagnostic, trust-region, and impact kernels.
 
 use vstd::prelude::*;
 use crate::ir::*;
@@ -93,6 +93,83 @@ pub const KID_ASYMPTOTIC_CLS_Z: usize = 82;
 pub const KID_PROFILE_Q_STAT: usize = 83;
 pub const KID_GAUSSIAN_PROFILE_QMU: usize = 84;
 pub const KID_CHI2_FIT_RESPONSE_BB_SHARE: usize = 85;
+pub const KID_GRAM_SCHMIDT_CENTER: usize = 86;
+pub const KID_GRAM_SCHMIDT_RMS_NORM: usize = 87;
+pub const KID_GRAM_SCHMIDT_NORMALIZE_BY_RMS: usize = 88;
+pub const KID_SOFTPLUS_INV_POS: usize = 89;
+pub const KID_POSITIVITY_SQUARE_MAP: usize = 90;
+pub const KID_POSITIVITY_SQUARE_D1: usize = 91;
+pub const KID_POSITIVITY_SQRT_INIT: usize = 92;
+pub const KID_ABCD_APPLY_YIELD_CORR: usize = 93;
+pub const KID_PRIOR_PRECISION_FROM_SIGMA: usize = 94;
+pub const KID_DIRECT_HESSIAN_NORMAL_Q: usize = 95;
+pub const KID_DIRECT_HESSIAN_ASYM_COMBINE: usize = 96;
+pub const KID_DIRECT_HESSIAN_SMOOTH_ABCD_OMEGA: usize = 97;
+pub const KID_DIRECT_HESSIAN_FISHER_OMEGA: usize = 98;
+pub const KID_DIRECT_HESSIAN_WEIGHTED_JAC_2CH: usize = 99;
+pub const KID_DIRECT_HESSIAN_ADD_DIAG_PRIOR: usize = 100;
+pub const KID_DIRECT_HESSIAN_CHAIN_HESS_FULL: usize = 101;
+pub const KID_DIRECT_HESSIAN_SMOOTH_ABCD_ALPHA_INV: usize = 102;
+pub const KID_BB_GAMMA_FULL_LOG_PARAM_X: usize = 103;
+pub const KID_BB_GAMMA_FULL_IMPLICIT_JVP: usize = 104;
+pub const KID_BB_GAMMA_FULL_CHISQ_THRESHOLD: usize = 105;
+pub const KID_BB_GAMMA_FULL_POISSON_THRESHOLD: usize = 106;
+pub const KID_BB_GAMMA_FULL_THRESH_BETA: usize = 107;
+pub const KID_BB_GAMMA_FULL_THRESH_BETA_MIN: usize = 108;
+pub const KID_BB_SUBTRACT_BETAVAR_VARIANCE: usize = 109;
+pub const KID_BB_PER_BIN_CHISQ_NLL: usize = 110;
+pub const KID_BB_PER_BIN_POISSON_NLL: usize = 111;
+pub const KID_BB_PER_BIN_LBETA_GAMMA: usize = 112;
+pub const KID_BB_LBETA_NORMAL_ADD_FULL: usize = 113;
+pub const KID_BB_DYNAMIC_SPLIT_ZERO_VAR: usize = 114;
+pub const KID_BB_COV_NORMAL_MULT_LITE_SYSTEM_A: usize = 115;
+pub const KID_BB_COV_NORMAL_MULT_LITE_RHS: usize = 116;
+pub const KID_BB_COV_NORMAL_ADD_LITE_SYSTEM_A: usize = 117;
+pub const KID_BB_COV_NORMAL_ADD_LITE_RHS: usize = 118;
+pub const KID_BB_COV_NORMAL_FULL_SYSTEM_A: usize = 119;
+pub const KID_BB_COV_NORMAL_FULL_RHS: usize = 120;
+pub const KID_BB_BETAVAR_DBETA: usize = 121;
+pub const KID_BB_BETAVAR_APPLY_NORM: usize = 122;
+pub const KID_BB_NORMAL_ADD_REDISTRIBUTE: usize = 123;
+pub const KID_MCSTAT_JACKKNIFE_W_FULL: usize = 124;
+pub const KID_MCSTAT_JACKKNIFE_W_HALF: usize = 125;
+pub const KID_FOLD_BOUND_STABILITY_LIMIT: usize = 126;
+pub const KID_MCSTAT_FOLD_YIELD_LOG_NORMAL: usize = 127;
+pub const KID_MCSTAT_FOLD_YIELD_NORMAL: usize = 128;
+pub const KID_KFOLD_U_STAT_COMBINE: usize = 129;
+pub const KID_MCSTAT_SPLIT_MEAT_COV_APPLY: usize = 130;
+pub const KID_SANDWICH_COV_FORM: usize = 131;
+pub const KID_MCSTAT_ADJUSTED_D2NLL: usize = 132;
+pub const KID_MCSTAT_GOF_SATTERTHWAITE_C: usize = 133;
+pub const KID_MCSTAT_GOF_G_VAR: usize = 134;
+pub const KID_SCHUR_FACE_RELEASE_CURVATURE: usize = 135;
+pub const KID_QUAD_RATIO_HALF: usize = 136;
+pub const KID_CONSTRAINT_RELEASE_STEP_SIZE: usize = 137;
+pub const KID_GROUPED_QUADRATURE_IMPACT: usize = 138;
+pub const KID_QUADRATURE_SUM_SIGMA: usize = 139;
+pub const KID_GROUP_IMPACT_FROM_SOLVE: usize = 140;
+pub const KID_COV_TO_CORR_SCALE: usize = 141;
+pub const KID_COV_SCALE_SYMMETRIC: usize = 142;
+pub const KID_CHI2_FROM_EIGENMODES: usize = 143;
+pub const KID_CHI2_FIT_RESPONSE_BB_SHARE_FULL: usize = 144;
+pub const KID_GAUSSIAN_ASIMOV_Q: usize = 145;
+pub const KID_EXTERNAL_GAUSSIAN_COMBINE_PREC: usize = 146;
+pub const KID_EXTERNAL_GAUSSIAN_COMBINE_RHS: usize = 147;
+pub const KID_EDM_DOT_HALF: usize = 148;
+pub const KID_GAUSSIAN_LOGNORM_FROM_LOGDET: usize = 149;
+pub const KID_BB_SUMW2_FROM_KSTAT: usize = 150;
+pub const KID_TENSOR_WRITER_LOGK_LOG_NORMAL: usize = 151;
+pub const KID_TENSOR_WRITER_LOGK_NORMAL: usize = 152;
+pub const KID_ASYM_SYST_CONSERVATIVE: usize = 153;
+pub const KID_ASYM_SYST_AVG: usize = 154;
+pub const KID_ASYM_SYST_HALFDIFF: usize = 155;
+pub const KID_GLOBAL_IMPACTS_BB_VAR: usize = 156;
+pub const KID_INV_PRECISION_TO_VAR: usize = 157;
+pub const KID_TRUST_REGION_PRED_REDUCTION: usize = 158;
+pub const KID_TRUST_REGION_RHO: usize = 159;
+pub const KID_TRUST_REGION_CAUCHY_ALPHA: usize = 160;
+pub const KID_TRUST_REGION_RADIUS_UPDATE: usize = 161;
+pub const KID_COV_TO_CORR_MATRIX: usize = 162;
 
 /// Verified inline helper emitting the NaN-free double-where positive root of
 /// `a * x^2 + bb * x + c = 0`.
@@ -2533,6 +2610,1856 @@ pub fn build_chi2_fit_response_bb_share() -> (k: Kernel)
     b.finish(out, Rank::Any)
 }
 
+// ============================================================================
+// Group 4: Extended Param-Model & Direct-Hessian Kernels (86..102)
+// ============================================================================
+
+/// 86: `gram_schmidt_center(v_vec)` — zero-mean centering of a 1D basis vector.
+pub fn build_gram_schmidt_center() -> (k: Kernel)
+    ensures
+        spec_well_scoped_kernel(k),
+        spec_ad_safe_kernel(k),
+        k.name_id == KID_GRAM_SCHMIDT_CENTER,
+        k.n_params == 1,
+        k.ret_rank == Rank::Vec1D,
+{
+    proof { lemma_gram_schmidt_center_zero_sum(3, 5); }
+    let mut b = KernelBuilder::new(KID_GRAM_SCHMIDT_CENTER, vec![Rank::Vec1D]);
+    let v_vec = b.param(0);
+    let c1 = b.c(ConstVal::Int(1));
+    let ones = b.ones_like(v_vec);
+    let n_elem = b.sum_all(ones);
+    let n_safe = b.max(n_elem, c1);
+    let sum_v = b.sum_all(v_vec);
+    let mean_v = b.div(sum_v, n_safe);
+    let out = b.sub(v_vec, mean_v);
+    b.finish(out, Rank::Vec1D)
+}
+
+/// 87: `gram_schmidt_rms_norm(v_vec)` — root-mean-square norm `sqrt(mean(v^2))`.
+pub fn build_gram_schmidt_rms_norm() -> (k: Kernel)
+    ensures
+        spec_well_scoped_kernel(k),
+        spec_ad_safe_kernel(k),
+        k.name_id == KID_GRAM_SCHMIDT_RMS_NORM,
+        k.n_params == 1,
+        k.ret_rank == Rank::Scalar,
+{
+    let mut b = KernelBuilder::new(KID_GRAM_SCHMIDT_RMS_NORM, vec![Rank::Vec1D]);
+    let v_vec = b.param(0);
+    let c1 = b.c(ConstVal::Int(1));
+    let ones = b.ones_like(v_vec);
+    let n_elem = b.sum_all(ones);
+    let n_safe = b.max(n_elem, c1);
+    let v2 = b.sq(v_vec);
+    let sum_v2 = b.sum_all(v2);
+    let mean_v2 = b.div(sum_v2, n_safe);
+    let out = b.sqrt_safe(mean_v2);
+    b.finish(out, Rank::Scalar)
+}
+
+/// 88: `gram_schmidt_normalize_by_rms(v_vec, rms_val)` — AD-safe normalization by RMS.
+pub fn build_gram_schmidt_normalize_by_rms() -> (k: Kernel)
+    ensures
+        spec_well_scoped_kernel(k),
+        spec_ad_safe_kernel(k),
+        k.name_id == KID_GRAM_SCHMIDT_NORMALIZE_BY_RMS,
+        k.n_params == 2,
+        k.ret_rank == Rank::Any,
+{
+    let mut b = KernelBuilder::new(KID_GRAM_SCHMIDT_NORMALIZE_BY_RMS, vec![Rank::Any, Rank::Any]);
+    let v_vec = b.param(0);
+    let rms_val = b.param(1);
+    let c0 = b.c(ConstVal::Int(0));
+    let pos = b.gt(rms_val, c0);
+    let ratio = b.safe_div(v_vec, rms_val, pos);
+    let out = b.where_(pos, ratio, c0);
+    b.finish(out, Rank::Any)
+}
+
+/// 89: `softplus_inv_pos(y_val)` — overflow-free inverse softplus for `y > 0`.
+pub fn build_softplus_inv_pos() -> (k: Kernel)
+    ensures
+        spec_well_scoped_kernel(k),
+        spec_ad_safe_kernel(k),
+        k.name_id == KID_SOFTPLUS_INV_POS,
+        k.n_params == 1,
+        k.ret_rank == Rank::Any,
+{
+    let mut b = KernelBuilder::new(KID_SOFTPLUS_INV_POS, vec![Rank::Any]);
+    let y_val = b.param(0);
+    let c0 = b.c(ConstVal::Int(0));
+    let c1 = b.c(ConstVal::Int(1));
+    let c20 = b.c(ConstVal::Int(20));
+    let pos = b.gt(y_val, c0);
+    let big = b.gt(y_val, c20);
+    let not_big = b.not_(big);
+    let mid = b.and_(pos, not_big);
+    let y_mid = b.where_(mid, y_val, c1);
+    let ex = b.clipped_exp(y_mid);
+    let em1 = b.sub(ex, c1);
+    let em1_pos = b.gt(em1, c0);
+    let ok = b.and_(mid, em1_pos);
+    let lg = b.safe_log(em1, ok);
+    let mid_val = b.where_(ok, lg, c0);
+    let out = b.where_(big, y_val, mid_val);
+    b.finish(out, Rank::Any)
+}
+
+/// 90: `positivity_square_map(u_vec)` — positivity squaring transform `u^2`.
+pub fn build_positivity_square_map() -> (k: Kernel)
+    ensures
+        spec_well_scoped_kernel(k),
+        spec_ad_safe_kernel(k),
+        k.name_id == KID_POSITIVITY_SQUARE_MAP,
+        k.n_params == 1,
+        k.ret_rank == Rank::Any,
+{
+    proof { lemma_positivity_square_chain_rule(3); }
+    let mut b = KernelBuilder::new(KID_POSITIVITY_SQUARE_MAP, vec![Rank::Any]);
+    let u_vec = b.param(0);
+    let out = b.sq(u_vec);
+    b.finish(out, Rank::Any)
+}
+
+/// 91: `positivity_square_d1(u_vec)` — 1st derivative `2*u` of positivity squaring map.
+pub fn build_positivity_square_d1() -> (k: Kernel)
+    ensures
+        spec_well_scoped_kernel(k),
+        spec_ad_safe_kernel(k),
+        k.name_id == KID_POSITIVITY_SQUARE_D1,
+        k.n_params == 1,
+        k.ret_rank == Rank::Any,
+{
+    let mut b = KernelBuilder::new(KID_POSITIVITY_SQUARE_D1, vec![Rank::Any]);
+    let u_vec = b.param(0);
+    let c2 = b.c(ConstVal::Int(2));
+    let out = b.mul(c2, u_vec);
+    b.finish(out, Rank::Any)
+}
+
+/// 92: `positivity_sqrt_init(poi_val)` — AD-safe square-root initialization for `u^2`.
+pub fn build_positivity_sqrt_init() -> (k: Kernel)
+    ensures
+        spec_well_scoped_kernel(k),
+        spec_ad_safe_kernel(k),
+        k.name_id == KID_POSITIVITY_SQRT_INIT,
+        k.n_params == 1,
+        k.ret_rank == Rank::Any,
+{
+    let mut b = KernelBuilder::new(KID_POSITIVITY_SQRT_INIT, vec![Rank::Any]);
+    let poi_val = b.param(0);
+    let out = b.sqrt_safe(poi_val);
+    b.finish(out, Rank::Any)
+}
+
+/// 93: `abcd_apply_yield_corr(d_pred, mc_fac)` — ABCD MC yield-correction factor product.
+pub fn build_abcd_apply_yield_corr() -> (k: Kernel)
+    ensures
+        spec_well_scoped_kernel(k),
+        spec_ad_safe_kernel(k),
+        k.name_id == KID_ABCD_APPLY_YIELD_CORR,
+        k.n_params == 2,
+        k.ret_rank == Rank::Any,
+{
+    let mut b = KernelBuilder::new(KID_ABCD_APPLY_YIELD_CORR, vec![Rank::Any, Rank::Any]);
+    let d_pred = b.param(0);
+    let mc_fac = b.param(1);
+    let out = b.mul(d_pred, mc_fac);
+    b.finish(out, Rank::Any)
+}
+
+/// 94: `prior_precision_from_sigma(sigma_vec)` — `1 / sigma^2` where `sigma > 0`, else `0`.
+pub fn build_prior_precision_from_sigma() -> (k: Kernel)
+    ensures
+        spec_well_scoped_kernel(k),
+        spec_ad_safe_kernel(k),
+        k.name_id == KID_PRIOR_PRECISION_FROM_SIGMA,
+        k.n_params == 1,
+        k.ret_rank == Rank::Any,
+{
+    let mut b = KernelBuilder::new(KID_PRIOR_PRECISION_FROM_SIGMA, vec![Rank::Any]);
+    let sigma_vec = b.param(0);
+    let c0 = b.c(ConstVal::Int(0));
+    let c1 = b.c(ConstVal::Int(1));
+    let pos = b.gt(sigma_vec, c0);
+    let s2 = b.sq(sigma_vec);
+    let inv = b.safe_div(c1, s2, pos);
+    let out = b.where_(pos, inv, c0);
+    b.finish(out, Rank::Any)
+}
+
+/// 95: `direct_hessian_normal_q(norm_obs, eta)` — additive systematic yield `norm_obs + eta`.
+pub fn build_direct_hessian_normal_q() -> (k: Kernel)
+    ensures
+        spec_well_scoped_kernel(k),
+        spec_ad_safe_kernel(k),
+        k.name_id == KID_DIRECT_HESSIAN_NORMAL_Q,
+        k.n_params == 2,
+        k.ret_rank == Rank::Any,
+{
+    let mut b = KernelBuilder::new(KID_DIRECT_HESSIAN_NORMAL_Q, vec![Rank::Any, Rank::Any]);
+    let norm_obs = b.param(0);
+    let eta = b.param(1);
+    let out = b.add(norm_obs, eta);
+    b.finish(out, Rank::Any)
+}
+
+/// 96: `direct_hessian_asym_combine(c0, c1, fp)` — asymmetric hinge contraction `c0 + c1 * fp`.
+pub fn build_direct_hessian_asym_combine() -> (k: Kernel)
+    ensures
+        spec_well_scoped_kernel(k),
+        spec_ad_safe_kernel(k),
+        k.name_id == KID_DIRECT_HESSIAN_ASYM_COMBINE,
+        k.n_params == 3,
+        k.ret_rank == Rank::Any,
+{
+    let mut b = KernelBuilder::new(
+        KID_DIRECT_HESSIAN_ASYM_COMBINE,
+        vec![Rank::Any, Rank::Any, Rank::Any],
+    );
+    let c0 = b.param(0);
+    let c1 = b.param(1);
+    let fp = b.param(2);
+    let prod = b.mul(c1, fp);
+    let out = b.add(c0, prod);
+    b.finish(out, Rank::Any)
+}
+
+/// 97: `direct_hessian_smooth_abcd_omega(w_val, q_val, g_val)` — exact SmoothABCD curvature weight `w*q^2 + g*q`.
+pub fn build_direct_hessian_smooth_abcd_omega() -> (k: Kernel)
+    ensures
+        spec_well_scoped_kernel(k),
+        spec_ad_safe_kernel(k),
+        k.name_id == KID_DIRECT_HESSIAN_SMOOTH_ABCD_OMEGA,
+        k.n_params == 3,
+        k.ret_rank == Rank::Any,
+{
+    let mut b = KernelBuilder::new(
+        KID_DIRECT_HESSIAN_SMOOTH_ABCD_OMEGA,
+        vec![Rank::Any, Rank::Any, Rank::Any],
+    );
+    let w_val = b.param(0);
+    let q_val = b.param(1);
+    let g_val = b.param(2);
+    let q2 = b.sq(q_val);
+    let gn = b.mul(w_val, q2);
+    let curv = b.mul(g_val, q_val);
+    let out = b.add(gn, curv);
+    b.finish(out, Rank::Any)
+}
+
+/// 98: `direct_hessian_fisher_omega(w_val, q_val)` — Gauss-Newton Fisher weight `w*q^2`.
+pub fn build_direct_hessian_fisher_omega() -> (k: Kernel)
+    ensures
+        spec_well_scoped_kernel(k),
+        spec_ad_safe_kernel(k),
+        k.name_id == KID_DIRECT_HESSIAN_FISHER_OMEGA,
+        k.n_params == 2,
+        k.ret_rank == Rank::Any,
+{
+    proof { lemma_smooth_abcd_omega_nonneg(2, 3); }
+    let mut b = KernelBuilder::new(KID_DIRECT_HESSIAN_FISHER_OMEGA, vec![Rank::Any, Rank::Any]);
+    let w_val = b.param(0);
+    let q_val = b.param(1);
+    let q2 = b.sq(q_val);
+    let out = b.mul(w_val, q2);
+    b.finish(out, Rank::Any)
+}
+
+/// 99: `direct_hessian_weighted_jac_2ch(w1, j1, w2, j2)` — 2-channel weighted Jacobian `w1*j1 + w2*j2`.
+pub fn build_direct_hessian_weighted_jac_2ch() -> (k: Kernel)
+    ensures
+        spec_well_scoped_kernel(k),
+        spec_ad_safe_kernel(k),
+        k.name_id == KID_DIRECT_HESSIAN_WEIGHTED_JAC_2CH,
+        k.n_params == 4,
+        k.ret_rank == Rank::Any,
+{
+    let mut b = KernelBuilder::new(
+        KID_DIRECT_HESSIAN_WEIGHTED_JAC_2CH,
+        vec![Rank::Any, Rank::Any, Rank::Any, Rank::Any],
+    );
+    let w1 = b.param(0);
+    let j1 = b.param(1);
+    let w2 = b.param(2);
+    let j2 = b.param(3);
+    let p1 = b.mul(w1, j1);
+    let p2 = b.mul(w2, j2);
+    let out = b.add(p1, p2);
+    b.finish(out, Rank::Any)
+}
+
+/// 100: `direct_hessian_add_diag_prior(hess_mat, cw)` — `hess_mat + diag(cw)`.
+pub fn build_direct_hessian_add_diag_prior() -> (k: Kernel)
+    ensures
+        spec_well_scoped_kernel(k),
+        spec_ad_safe_kernel(k),
+        k.name_id == KID_DIRECT_HESSIAN_ADD_DIAG_PRIOR,
+        k.n_params == 2,
+        k.ret_rank == Rank::Mat2D,
+{
+    let mut b = KernelBuilder::new(
+        KID_DIRECT_HESSIAN_ADD_DIAG_PRIOR,
+        vec![Rank::Mat2D, Rank::Vec1D],
+    );
+    let hess_mat = b.param(0);
+    let cw = b.param(1);
+    let d_cw = b.diag_1d_to_2d(cw);
+    let out = b.add(hess_mat, d_cw);
+    b.finish(out, Rank::Mat2D)
+}
+
+/// 101: `direct_hessian_chain_hess_full(phi_d1, phi_d2, grad_phys, hess_mat)`.
+pub fn build_direct_hessian_chain_hess_full() -> (k: Kernel)
+    ensures
+        spec_well_scoped_kernel(k),
+        spec_ad_safe_kernel(k),
+        k.name_id == KID_DIRECT_HESSIAN_CHAIN_HESS_FULL,
+        k.n_params == 4,
+        k.ret_rank == Rank::Mat2D,
+{
+    let mut b = KernelBuilder::new(
+        KID_DIRECT_HESSIAN_CHAIN_HESS_FULL,
+        vec![Rank::Vec1D, Rank::Vec1D, Rank::Vec1D, Rank::Mat2D],
+    );
+    let phi_d1 = b.param(0);
+    let phi_d2 = b.param(1);
+    let grad_phys = b.param(2);
+    let hess_mat = b.param(3);
+    let col = b.expand_last_1d(phi_d1);
+    let row = b.expand_first_1d(phi_d1);
+    let t1 = b.mul(col, hess_mat);
+    let t2 = b.mul(t1, row);
+    let curv_vec = b.mul(phi_d2, grad_phys);
+    let curv_diag = b.diag_1d_to_2d(curv_vec);
+    let out = b.add(t2, curv_diag);
+    b.finish(out, Rank::Mat2D)
+}
+
+/// 102: `direct_hessian_smooth_abcd_alpha_inv(val_r, neg_power)` — zero-guarded log-exponent.
+pub fn build_direct_hessian_smooth_abcd_alpha_inv() -> (k: Kernel)
+    ensures
+        spec_well_scoped_kernel(k),
+        spec_ad_safe_kernel(k),
+        k.name_id == KID_DIRECT_HESSIAN_SMOOTH_ABCD_ALPHA_INV,
+        k.n_params == 2,
+        k.ret_rank == Rank::Any,
+{
+    let mut b = KernelBuilder::new(
+        KID_DIRECT_HESSIAN_SMOOTH_ABCD_ALPHA_INV,
+        vec![Rank::Any, Rank::Any],
+    );
+    let val_r = b.param(0);
+    let neg_power = b.param(1);
+    let c0 = b.c(ConstVal::Int(0));
+    let is_z = b.eq_(val_r, c0);
+    let out = b.where_(is_z, c0, neg_power);
+    b.finish(out, Rank::Any)
+}
+
+// ============================================================================
+// Group 5: Extended Barlow-Beeston, Gamma-Full, Covariance-Fit, & Beta-Var (103..123)
+// ============================================================================
+
+/// 103: `bb_gamma_full_log_param_x(threshold, u_val)` — `threshold + exp(clip(u))`.
+pub fn build_bb_gamma_full_log_param_x() -> (k: Kernel)
+    ensures
+        spec_well_scoped_kernel(k),
+        spec_ad_safe_kernel(k),
+        k.name_id == KID_BB_GAMMA_FULL_LOG_PARAM_X,
+        k.n_params == 2,
+        k.ret_rank == Rank::Any,
+{
+    let mut b = KernelBuilder::new(KID_BB_GAMMA_FULL_LOG_PARAM_X, vec![Rank::Any, Rank::Any]);
+    let threshold = b.param(0);
+    let u_val = b.param(1);
+    let eu = b.clipped_exp(u_val);
+    let out = b.add(threshold, eu);
+    b.finish(out, Rank::Any)
+}
+
+/// 104: `bb_gamma_full_implicit_jvp(df_dz, df_du)` — implicit JVP `-df_dz / max(df_du, 1e-8)`.
+pub fn build_bb_gamma_full_implicit_jvp() -> (k: Kernel)
+    ensures
+        spec_well_scoped_kernel(k),
+        spec_ad_safe_kernel(k),
+        k.name_id == KID_BB_GAMMA_FULL_IMPLICIT_JVP,
+        k.n_params == 2,
+        k.ret_rank == Rank::Any,
+{
+    let mut b = KernelBuilder::new(KID_BB_GAMMA_FULL_IMPLICIT_JVP, vec![Rank::Any, Rank::Any]);
+    let df_dz = b.param(0);
+    let df_du = b.param(1);
+    let fl = b.c(ConstVal::Floor1e8);
+    let neg_dz = b.neg(df_dz);
+    let safe_h = b.max(df_du, fl);
+    let out = b.div(neg_dz, safe_h);
+    b.finish(out, Rank::Any)
+}
+
+/// 105: `bb_gamma_full_chisq_threshold(nobs, varnobs, min_f)` — `nobs - varnobs * min_f`.
+pub fn build_bb_gamma_full_chisq_threshold() -> (k: Kernel)
+    ensures
+        spec_well_scoped_kernel(k),
+        spec_ad_safe_kernel(k),
+        k.name_id == KID_BB_GAMMA_FULL_CHISQ_THRESHOLD,
+        k.n_params == 3,
+        k.ret_rank == Rank::Any,
+{
+    let mut b = KernelBuilder::new(
+        KID_BB_GAMMA_FULL_CHISQ_THRESHOLD,
+        vec![Rank::Any, Rank::Any, Rank::Any],
+    );
+    let nobs = b.param(0);
+    let varnobs = b.param(1);
+    let min_f = b.param(2);
+    let prod = b.mul(varnobs, min_f);
+    let out = b.sub(nobs, prod);
+    b.finish(out, Rank::Any)
+}
+
+/// 106: `bb_gamma_full_poisson_threshold(nobs, min_1pr, has_min)`.
+pub fn build_bb_gamma_full_poisson_threshold() -> (k: Kernel)
+    ensures
+        spec_well_scoped_kernel(k),
+        spec_ad_safe_kernel(k),
+        k.name_id == KID_BB_GAMMA_FULL_POISSON_THRESHOLD,
+        k.n_params == 3,
+        k.ret_rank == Rank::Any,
+{
+    let mut b = KernelBuilder::new(
+        KID_BB_GAMMA_FULL_POISSON_THRESHOLD,
+        vec![Rank::Any, Rank::Any, Rank::Any],
+    );
+    let nobs = b.param(0);
+    let min_1pr = b.param(1);
+    let has_min = b.param(2);
+    let c0 = b.c(ConstVal::Int(0));
+    let hm = b.ne_(has_min, c0);
+    let nz = b.ne_(min_1pr, c0);
+    let ok = b.and_(hm, nz);
+    let ratio = b.safe_div(nobs, min_1pr, ok);
+    let out = b.where_(ok, ratio, c0);
+    b.finish(out, Rank::Any)
+}
+
+/// 107: `bb_gamma_full_thresh_beta(kstat, beta0, norm_val, r_min, free_mask)`.
+pub fn build_bb_gamma_full_thresh_beta() -> (k: Kernel)
+    ensures
+        spec_well_scoped_kernel(k),
+        spec_ad_safe_kernel(k),
+        k.name_id == KID_BB_GAMMA_FULL_THRESH_BETA,
+        k.n_params == 5,
+        k.ret_rank == Rank::Any,
+{
+    let mut b = KernelBuilder::new(
+        KID_BB_GAMMA_FULL_THRESH_BETA,
+        vec![Rank::Any, Rank::Any, Rank::Any, Rank::Any, Rank::Any],
+    );
+    let kstat = b.param(0);
+    let beta0 = b.param(1);
+    let norm_val = b.param(2);
+    let r_min = b.param(3);
+    let free_mask = b.param(4);
+    let c0 = b.c(ConstVal::Int(0));
+    let is_free = b.ne_(free_mask, c0);
+    let nr = b.mul(norm_val, r_min);
+    let den = b.sub(kstat, nr);
+    let den_pos = b.gt(den, c0);
+    let ok = b.and_(is_free, den_pos);
+    let num = b.mul(kstat, beta0);
+    let ratio = b.safe_div(num, den, ok);
+    let out = b.where_(is_free, ratio, beta0);
+    b.finish(out, Rank::Any)
+}
+
+/// 108: `bb_gamma_full_thresh_beta_min(threshold, nu_rest, norm_min, on_thresh)`.
+pub fn build_bb_gamma_full_thresh_beta_min() -> (k: Kernel)
+    ensures
+        spec_well_scoped_kernel(k),
+        spec_ad_safe_kernel(k),
+        k.name_id == KID_BB_GAMMA_FULL_THRESH_BETA_MIN,
+        k.n_params == 4,
+        k.ret_rank == Rank::Any,
+{
+    let mut b = KernelBuilder::new(
+        KID_BB_GAMMA_FULL_THRESH_BETA_MIN,
+        vec![Rank::Any, Rank::Any, Rank::Any, Rank::Any],
+    );
+    let threshold = b.param(0);
+    let nu_rest = b.param(1);
+    let norm_min = b.param(2);
+    let on_thresh = b.param(3);
+    let c0 = b.c(ConstVal::Int(0));
+    let on_b = b.ne_(on_thresh, c0);
+    let nz = b.ne_(norm_min, c0);
+    let ok = b.and_(on_b, nz);
+    let diff = b.sub(threshold, nu_rest);
+    let ratio = b.safe_div(diff, norm_min, ok);
+    let out = b.where_(ok, ratio, c0);
+    b.finish(out, Rank::Any)
+}
+
+/// 109: `bb_subtract_betavar_variance(sumw2, var_sq_sum, tol_rel)`.
+pub fn build_bb_subtract_betavar_variance() -> (k: Kernel)
+    ensures
+        spec_well_scoped_kernel(k),
+        spec_ad_safe_kernel(k),
+        k.name_id == KID_BB_SUBTRACT_BETAVAR_VARIANCE,
+        k.n_params == 3,
+        k.ret_rank == Rank::Any,
+{
+    proof { lemma_bb_betavar_identity_and_nonneg(10, 4, 5); }
+    let mut b = KernelBuilder::new(
+        KID_BB_SUBTRACT_BETAVAR_VARIANCE,
+        vec![Rank::Any, Rank::Any, Rank::Any],
+    );
+    let sumw2 = b.param(0);
+    let var_sq_sum = b.param(1);
+    let tol_rel = b.param(2);
+    let c0 = b.c(ConstVal::Int(0));
+    let rem = b.sub(sumw2, var_sq_sum);
+    let abs_sw2 = b.abs(sumw2);
+    let tol = b.mul(tol_rel, abs_sw2);
+    let abs_rem = b.abs(rem);
+    let small = b.le(abs_rem, tol);
+    let snapped = b.where_(small, c0, rem);
+    let out = b.max(snapped, c0);
+    b.finish(out, Rank::Any)
+}
+
+/// 110: `bb_per_bin_chisq_nll(nexp, nobs, varnobs)` — per-bin `0.5 * (nexp - nobs)^2 / varnobs`.
+pub fn build_bb_per_bin_chisq_nll() -> (k: Kernel)
+    ensures
+        spec_well_scoped_kernel(k),
+        spec_ad_safe_kernel(k),
+        k.name_id == KID_BB_PER_BIN_CHISQ_NLL,
+        k.n_params == 3,
+        k.ret_rank == Rank::Any,
+{
+    let mut b = KernelBuilder::new(
+        KID_BB_PER_BIN_CHISQ_NLL,
+        vec![Rank::Any, Rank::Any, Rank::Any],
+    );
+    let nexp = b.param(0);
+    let nobs = b.param(1);
+    let varnobs = b.param(2);
+    let c0 = b.c(ConstVal::Int(0));
+    let half = b.c(ConstVal::Rat(1, 2));
+    let diff = b.sub(nexp, nobs);
+    let sq_d = b.sq(diff);
+    let v_pos = b.gt(varnobs, c0);
+    let ratio = b.safe_div(sq_d, varnobs, v_pos);
+    let scaled = b.mul(half, ratio);
+    let out = b.where_(v_pos, scaled, c0);
+    b.finish(out, Rank::Any)
+}
+
+/// 111: `bb_per_bin_poisson_nll(nexp, nobs)` — per-bin cancellation-free Baker-Cousins NLL / 2.
+pub fn build_bb_per_bin_poisson_nll() -> (k: Kernel)
+    ensures
+        spec_well_scoped_kernel(k),
+        spec_ad_safe_kernel(k),
+        k.name_id == KID_BB_PER_BIN_POISSON_NLL,
+        k.n_params == 2,
+        k.ret_rank == Rank::Vec1D,
+{
+    let mut b = KernelBuilder::new(KID_BB_PER_BIN_POISSON_NLL, vec![Rank::Vec1D, Rank::Vec1D]);
+    let nexp = b.param(0);
+    let nobs = b.param(1);
+    let c0 = b.c(ConstVal::Int(0));
+    let c1 = b.c(ConstVal::Int(1));
+    let c_min = b.c(ConstVal::MinPos1e300);
+    let c_thresh = b.c(ConstVal::TaylorThresh1e4);
+
+    let nexp_safe = b.max(nexp, c_min);
+    let pos = b.gt(nobs, c0);
+    let n_safe = b.where_(pos, nobs, c1);
+    let diff = b.sub(nexp_safe, n_safe);
+    let u = b.div(diff, n_safe);
+    let taylor = emit_bc_taylor_5th(&mut b, u);
+
+    let abs_u = b.abs(u);
+    let small = b.lt(abs_u, c_thresh);
+    let large = b.not_(small);
+    let l1p = b.safe_log1p(u, large);
+    let exact = b.sub(u, l1p);
+    let chosen = b.where_(small, taylor, exact);
+    let pois_pos = b.mul(n_safe, chosen);
+    let per_bin = b.where_(pos, pois_pos, nexp_safe);
+    b.finish(per_bin, Rank::Vec1D)
+}
+
+/// 112: `bb_per_bin_lbeta_gamma(beta, b0, lb0, kstat)` — per-bin reduced Gamma constraint NLL.
+pub fn build_bb_per_bin_lbeta_gamma() -> (k: Kernel)
+    ensures
+        spec_well_scoped_kernel(k),
+        spec_ad_safe_kernel(k),
+        k.name_id == KID_BB_PER_BIN_LBETA_GAMMA,
+        k.n_params == 4,
+        k.ret_rank == Rank::Any,
+{
+    let mut b = KernelBuilder::new(
+        KID_BB_PER_BIN_LBETA_GAMMA,
+        vec![Rank::Any, Rank::Any, Rank::Any, Rank::Any],
+    );
+    let beta = b.param(0);
+    let b0 = b.param(1);
+    let lb0 = b.param(2);
+    let kstat = b.param(3);
+    let c0 = b.c(ConstVal::Int(0));
+    let b0_nz = b.ne_(b0, c0);
+    let beta_pos = b.gt(beta, c0);
+    let log_ok = b.and_(b0_nz, beta_pos);
+    let lbeta = b.safe_log(beta, log_ok);
+    let dlog = b.sub(lbeta, lb0);
+    let kb0 = b.mul(kstat, b0);
+    let log_term_raw = b.mul(kb0, dlog);
+    let log_term = b.where_(b0_nz, log_term_raw, c0);
+    let diff = b.sub(beta, b0);
+    let lin_term = b.mul(kstat, diff);
+    let per_elem = b.sub(lin_term, log_term);
+    let out = b.sum_last_any(per_elem);
+    b.finish(out, Rank::Any)
+}
+
+/// 113: `bb_lbeta_normal_add_full(beta, b0, kstat)` — full normal-additive constraint NLL.
+pub fn build_bb_lbeta_normal_add_full() -> (k: Kernel)
+    ensures
+        spec_well_scoped_kernel(k),
+        spec_ad_safe_kernel(k),
+        k.name_id == KID_BB_LBETA_NORMAL_ADD_FULL,
+        k.n_params == 3,
+        k.ret_rank == Rank::Scalar,
+{
+    let mut b = KernelBuilder::new(
+        KID_BB_LBETA_NORMAL_ADD_FULL,
+        vec![Rank::Any, Rank::Any, Rank::Any],
+    );
+    let beta = b.param(0);
+    let b0 = b.param(1);
+    let kstat = b.param(2);
+    let c0 = b.c(ConstVal::Int(0));
+    let half = b.c(ConstVal::Rat(1, 2));
+    let hl2p = b.c(ConstVal::HalfLog2Pi);
+    let diff = b.sub(beta, b0);
+    let sq_d = b.sq(diff);
+    let quad = b.mul(half, sq_d);
+    let k_pos = b.gt(kstat, c0);
+    let lk = b.safe_log(kstat, k_pos);
+    let h_lk = b.mul(half, lk);
+    let log_s = b.where_(k_pos, h_lk, c0);
+    let q_p = b.add(quad, hl2p);
+    let per = b.sub(q_p, log_s);
+    let out = b.sum_all(per);
+    b.finish(out, Rank::Scalar)
+}
+
+/// 114: `bb_dynamic_split_zero_var(n_zero_var, n_active, s_dyn)` — `n_zero_var + n_active * (1 - s_dyn)`.
+pub fn build_bb_dynamic_split_zero_var() -> (k: Kernel)
+    ensures
+        spec_well_scoped_kernel(k),
+        spec_ad_safe_kernel(k),
+        k.name_id == KID_BB_DYNAMIC_SPLIT_ZERO_VAR,
+        k.n_params == 3,
+        k.ret_rank == Rank::Any,
+{
+    let mut b = KernelBuilder::new(
+        KID_BB_DYNAMIC_SPLIT_ZERO_VAR,
+        vec![Rank::Any, Rank::Any, Rank::Any],
+    );
+    let n_zero_var = b.param(0);
+    let n_active = b.param(1);
+    let s_dyn = b.param(2);
+    let c1 = b.c(ConstVal::Int(1));
+    let om = b.sub(c1, s_dyn);
+    let add_term = b.mul(n_active, om);
+    let out = b.add(n_zero_var, add_term);
+    b.finish(out, Rank::Any)
+}
+
+/// 115: `bb_cov_normal_mult_lite_system_a(n_active, data_cov_inv, kstat)`.
+pub fn build_bb_cov_normal_mult_lite_system_a() -> (k: Kernel)
+    ensures
+        spec_well_scoped_kernel(k),
+        spec_ad_safe_kernel(k),
+        k.name_id == KID_BB_COV_NORMAL_MULT_LITE_SYSTEM_A,
+        k.n_params == 3,
+        k.ret_rank == Rank::Mat2D,
+{
+    proof { lemma_bb_cov_system_diag_pos(2, 3, 4, 5); }
+    let mut b = KernelBuilder::new(
+        KID_BB_COV_NORMAL_MULT_LITE_SYSTEM_A,
+        vec![Rank::Vec1D, Rank::Mat2D, Rank::Vec1D],
+    );
+    let n_active = b.param(0);
+    let data_cov_inv = b.param(1);
+    let kstat = b.param(2);
+    let col = b.expand_last_1d(n_active);
+    let row = b.expand_first_1d(n_active);
+    let t1 = b.mul(col, data_cov_inv);
+    let t2 = b.mul(t1, row);
+    let dk = b.diag_1d_to_2d(kstat);
+    let out = b.add(t2, dk);
+    b.finish(out, Rank::Mat2D)
+}
+
+/// 116: `bb_cov_normal_mult_lite_rhs(n_active, n_zero_var, nobs, data_cov_inv, kstat, b0)`.
+pub fn build_bb_cov_normal_mult_lite_rhs() -> (k: Kernel)
+    ensures
+        spec_well_scoped_kernel(k),
+        spec_ad_safe_kernel(k),
+        k.name_id == KID_BB_COV_NORMAL_MULT_LITE_RHS,
+        k.n_params == 6,
+        k.ret_rank == Rank::Vec1D,
+{
+    let mut b = KernelBuilder::new(
+        KID_BB_COV_NORMAL_MULT_LITE_RHS,
+        vec![Rank::Vec1D, Rank::Vec1D, Rank::Vec1D, Rank::Mat2D, Rank::Vec1D, Rank::Vec1D],
+    );
+    let n_active = b.param(0);
+    let n_zero_var = b.param(1);
+    let nobs = b.param(2);
+    let data_cov_inv = b.param(3);
+    let kstat = b.param(4);
+    let b0 = b.param(5);
+    let diff = b.sub(nobs, n_zero_var);
+    let mv = b.matmul_mv(data_cov_inv, diff);
+    let t1 = b.mul(n_active, mv);
+    let t2 = b.mul(kstat, b0);
+    let out = b.add(t1, t2);
+    b.finish(out, Rank::Vec1D)
+}
+
+/// 117: `bb_cov_normal_add_lite_system_a(sbeta, data_cov_inv)`.
+pub fn build_bb_cov_normal_add_lite_system_a() -> (k: Kernel)
+    ensures
+        spec_well_scoped_kernel(k),
+        spec_ad_safe_kernel(k),
+        k.name_id == KID_BB_COV_NORMAL_ADD_LITE_SYSTEM_A,
+        k.n_params == 2,
+        k.ret_rank == Rank::Mat2D,
+{
+    let mut b = KernelBuilder::new(
+        KID_BB_COV_NORMAL_ADD_LITE_SYSTEM_A,
+        vec![Rank::Vec1D, Rank::Mat2D],
+    );
+    let sbeta = b.param(0);
+    let data_cov_inv = b.param(1);
+    let col = b.expand_last_1d(sbeta);
+    let row = b.expand_first_1d(sbeta);
+    let t1 = b.mul(col, data_cov_inv);
+    let t2 = b.mul(t1, row);
+    let ones = b.ones_like(sbeta);
+    let eye = b.diag_1d_to_2d(ones);
+    let out = b.add(t2, eye);
+    b.finish(out, Rank::Mat2D)
+}
+
+/// 118: `bb_cov_normal_add_lite_rhs(sbeta, nexp, nobs, data_cov_inv, b0)`.
+pub fn build_bb_cov_normal_add_lite_rhs() -> (k: Kernel)
+    ensures
+        spec_well_scoped_kernel(k),
+        spec_ad_safe_kernel(k),
+        k.name_id == KID_BB_COV_NORMAL_ADD_LITE_RHS,
+        k.n_params == 5,
+        k.ret_rank == Rank::Vec1D,
+{
+    let mut b = KernelBuilder::new(
+        KID_BB_COV_NORMAL_ADD_LITE_RHS,
+        vec![Rank::Vec1D, Rank::Vec1D, Rank::Vec1D, Rank::Mat2D, Rank::Vec1D],
+    );
+    let sbeta = b.param(0);
+    let nexp = b.param(1);
+    let nobs = b.param(2);
+    let data_cov_inv = b.param(3);
+    let b0 = b.param(4);
+    let diff = b.sub(nobs, nexp);
+    let mv = b.matmul_mv(data_cov_inv, diff);
+    let scaled = b.mul(sbeta, mv);
+    let out = b.add(scaled, b0);
+    b.finish(out, Rank::Vec1D)
+}
+
+/// 119: `bb_cov_normal_full_system_a(diag_weights, data_cov_inv)`.
+pub fn build_bb_cov_normal_full_system_a() -> (k: Kernel)
+    ensures
+        spec_well_scoped_kernel(k),
+        spec_ad_safe_kernel(k),
+        k.name_id == KID_BB_COV_NORMAL_FULL_SYSTEM_A,
+        k.n_params == 2,
+        k.ret_rank == Rank::Mat2D,
+{
+    let mut b = KernelBuilder::new(
+        KID_BB_COV_NORMAL_FULL_SYSTEM_A,
+        vec![Rank::Vec1D, Rank::Mat2D],
+    );
+    let diag_weights = b.param(0);
+    let data_cov_inv = b.param(1);
+    let col = b.expand_last_1d(diag_weights);
+    let prod = b.mul(col, data_cov_inv);
+    let ones = b.ones_like(diag_weights);
+    let eye = b.diag_1d_to_2d(ones);
+    let out = b.add(prod, eye);
+    b.finish(out, Rank::Mat2D)
+}
+
+/// 120: `bb_cov_normal_full_rhs(diag_weights, nexp_shift, nobs, data_cov_inv, beta0_sum)`.
+pub fn build_bb_cov_normal_full_rhs() -> (k: Kernel)
+    ensures
+        spec_well_scoped_kernel(k),
+        spec_ad_safe_kernel(k),
+        k.name_id == KID_BB_COV_NORMAL_FULL_RHS,
+        k.n_params == 5,
+        k.ret_rank == Rank::Vec1D,
+{
+    let mut b = KernelBuilder::new(
+        KID_BB_COV_NORMAL_FULL_RHS,
+        vec![Rank::Vec1D, Rank::Vec1D, Rank::Vec1D, Rank::Mat2D, Rank::Vec1D],
+    );
+    let diag_weights = b.param(0);
+    let nexp_shift = b.param(1);
+    let nobs = b.param(2);
+    let data_cov_inv = b.param(3);
+    let beta0_sum = b.param(4);
+    let diff = b.sub(nobs, nexp_shift);
+    let mv = b.matmul_mv(data_cov_inv, diff);
+    let scaled = b.mul(diag_weights, mv);
+    let out = b.add(scaled, beta0_sum);
+    b.finish(out, Rank::Vec1D)
+}
+
+/// 121: `bb_betavar_dbeta(beta, kstat, betamask)`.
+pub fn build_bb_betavar_dbeta() -> (k: Kernel)
+    ensures
+        spec_well_scoped_kernel(k),
+        spec_ad_safe_kernel(k),
+        k.name_id == KID_BB_BETAVAR_DBETA,
+        k.n_params == 3,
+        k.ret_rank == Rank::Any,
+{
+    let mut b = KernelBuilder::new(
+        KID_BB_BETAVAR_DBETA,
+        vec![Rank::Any, Rank::Any, Rank::Any],
+    );
+    let beta = b.param(0);
+    let kstat = b.param(1);
+    let betamask = b.param(2);
+    let c0 = b.c(ConstVal::Int(0));
+    let c1 = b.c(ConstVal::Int(1));
+    let s_k = b.sqrt_safe(kstat);
+    let bm1 = b.sub(beta, c1);
+    let db = b.mul(s_k, bm1);
+    let masked = b.ne_(betamask, c0);
+    let out = b.where_(masked, c0, db);
+    b.finish(out, Rank::Any)
+}
+
+/// 122: `bb_betavar_apply_norm(norm_val, n0, var_val)`.
+pub fn build_bb_betavar_apply_norm() -> (k: Kernel)
+    ensures
+        spec_well_scoped_kernel(k),
+        spec_ad_safe_kernel(k),
+        k.name_id == KID_BB_BETAVAR_APPLY_NORM,
+        k.n_params == 3,
+        k.ret_rank == Rank::Any,
+{
+    let mut b = KernelBuilder::new(
+        KID_BB_BETAVAR_APPLY_NORM,
+        vec![Rank::Any, Rank::Any, Rank::Any],
+    );
+    let norm_val = b.param(0);
+    let n0 = b.param(1);
+    let var_val = b.param(2);
+    let c0 = b.c(ConstVal::Int(0));
+    let c1 = b.c(ConstVal::Int(1));
+    let pos = b.gt(n0, c0);
+    let ratio = b.safe_div(var_val, n0, pos);
+    let fac = b.add(c1, ratio);
+    let scaled = b.mul(norm_val, fac);
+    let out = b.where_(pos, scaled, norm_val);
+    b.finish(out, Rank::Any)
+}
+
+/// 123: `bb_normal_add_redistribute(norm_val, active_norm, n_active_bin, sbeta, beta)`.
+pub fn build_bb_normal_add_redistribute() -> (k: Kernel)
+    ensures
+        spec_well_scoped_kernel(k),
+        spec_ad_safe_kernel(k),
+        k.name_id == KID_BB_NORMAL_ADD_REDISTRIBUTE,
+        k.n_params == 5,
+        k.ret_rank == Rank::Any,
+{
+    let mut b = KernelBuilder::new(
+        KID_BB_NORMAL_ADD_REDISTRIBUTE,
+        vec![Rank::Any, Rank::Any, Rank::Any, Rank::Any, Rank::Any],
+    );
+    let norm_val = b.param(0);
+    let active_norm = b.param(1);
+    let n_active_bin = b.param(2);
+    let sbeta = b.param(3);
+    let beta = b.param(4);
+    let c0 = b.c(ConstVal::Int(0));
+    let nz = b.ne_(n_active_bin, c0);
+    let sb = b.mul(sbeta, beta);
+    let num = b.mul(sb, active_norm);
+    let add_raw = b.safe_div(num, n_active_bin, nz);
+    let add = b.where_(nz, add_raw, c0);
+    let out = b.add(norm_val, add);
+    b.finish(out, Rank::Any)
+}
+
+// ============================================================================
+// Group 6: Extended MC-Stat Debiasing, Sandwich Covariance, & GoF (124..134)
+// ============================================================================
+
+/// 124: `mcstat_jackknife_w_full(a_val, b_val)` — `(a + b)^2 / (2 a b)`.
+pub fn build_mcstat_jackknife_w_full() -> (k: Kernel)
+    ensures
+        spec_well_scoped_kernel(k),
+        spec_ad_safe_kernel(k),
+        k.name_id == KID_MCSTAT_JACKKNIFE_W_FULL,
+        k.n_params == 2,
+        k.ret_rank == Rank::Any,
+{
+    let mut b = KernelBuilder::new(KID_MCSTAT_JACKKNIFE_W_FULL, vec![Rank::Any, Rank::Any]);
+    let a_val = b.param(0);
+    let b_val = b.param(1);
+    let c0 = b.c(ConstVal::Int(0));
+    let c2 = b.c(ConstVal::Int(2));
+    let k_sum = b.add(a_val, b_val);
+    let k2 = b.sq(k_sum);
+    let ab = b.mul(a_val, b_val);
+    let den = b.mul(c2, ab);
+    let pos = b.gt(den, c0);
+    let ratio = b.safe_div(k2, den, pos);
+    let out = b.where_(pos, ratio, c0);
+    b.finish(out, Rank::Any)
+}
+
+/// 125: `mcstat_jackknife_w_half(num_val, den_val)` — `num / (2 * den)`.
+pub fn build_mcstat_jackknife_w_half() -> (k: Kernel)
+    ensures
+        spec_well_scoped_kernel(k),
+        spec_ad_safe_kernel(k),
+        k.name_id == KID_MCSTAT_JACKKNIFE_W_HALF,
+        k.n_params == 2,
+        k.ret_rank == Rank::Any,
+{
+    let mut b = KernelBuilder::new(KID_MCSTAT_JACKKNIFE_W_HALF, vec![Rank::Any, Rank::Any]);
+    let num_val = b.param(0);
+    let den_val = b.param(1);
+    let c0 = b.c(ConstVal::Int(0));
+    let c2 = b.c(ConstVal::Int(2));
+    let d2 = b.mul(c2, den_val);
+    let pos = b.gt(d2, c0);
+    let ratio = b.safe_div(num_val, d2, pos);
+    let out = b.where_(pos, ratio, c0);
+    b.finish(out, Rank::Any)
+}
+
+/// 126: `fold_bound_stability_limit_kernel(k_val, b_val, factor)` — `factor * log(k / b)`.
+pub fn build_fold_bound_stability_limit() -> (k: Kernel)
+    ensures
+        spec_well_scoped_kernel(k),
+        spec_ad_safe_kernel(k),
+        k.name_id == KID_FOLD_BOUND_STABILITY_LIMIT,
+        k.n_params == 3,
+        k.ret_rank == Rank::Any,
+{
+    let mut b = KernelBuilder::new(
+        KID_FOLD_BOUND_STABILITY_LIMIT,
+        vec![Rank::Any, Rank::Any, Rank::Any],
+    );
+    let k_val = b.param(0);
+    let b_val = b.param(1);
+    let factor = b.param(2);
+    let c0 = b.c(ConstVal::Int(0));
+    let k_pos = b.gt(k_val, c0);
+    let b_pos = b.gt(b_val, c0);
+    let ok = b.and_(k_pos, b_pos);
+    let ratio = b.safe_div(k_val, b_val, ok);
+    let lg = b.safe_log(ratio, ok);
+    let prod = b.mul(factor, lg);
+    let out = b.where_(ok, prod, c0);
+    b.finish(out, Rank::Any)
+}
+
+/// 127: `mcstat_fold_yield_log_normal(norm_val, rnorm_val, logsnorm)`.
+pub fn build_mcstat_fold_yield_log_normal() -> (k: Kernel)
+    ensures
+        spec_well_scoped_kernel(k),
+        spec_ad_safe_kernel(k),
+        k.name_id == KID_MCSTAT_FOLD_YIELD_LOG_NORMAL,
+        k.n_params == 3,
+        k.ret_rank == Rank::Any,
+{
+    let mut b = KernelBuilder::new(
+        KID_MCSTAT_FOLD_YIELD_LOG_NORMAL,
+        vec![Rank::Any, Rank::Any, Rank::Any],
+    );
+    let norm_val = b.param(0);
+    let rnorm_val = b.param(1);
+    let logsnorm = b.param(2);
+    let ex = b.clipped_exp(logsnorm);
+    let rn_ex = b.mul(rnorm_val, ex);
+    let out = b.mul(rn_ex, norm_val);
+    b.finish(out, Rank::Any)
+}
+
+/// 128: `mcstat_fold_yield_normal(norm_val, rnorm_val, logsnorm, add_scale)`.
+pub fn build_mcstat_fold_yield_normal() -> (k: Kernel)
+    ensures
+        spec_well_scoped_kernel(k),
+        spec_ad_safe_kernel(k),
+        k.name_id == KID_MCSTAT_FOLD_YIELD_NORMAL,
+        k.n_params == 4,
+        k.ret_rank == Rank::Any,
+{
+    let mut b = KernelBuilder::new(
+        KID_MCSTAT_FOLD_YIELD_NORMAL,
+        vec![Rank::Any, Rank::Any, Rank::Any, Rank::Any],
+    );
+    let norm_val = b.param(0);
+    let rnorm_val = b.param(1);
+    let logsnorm = b.param(2);
+    let add_scale = b.param(3);
+    let base = b.mul(norm_val, rnorm_val);
+    let shift = b.mul(add_scale, logsnorm);
+    let out = b.add(base, shift);
+    b.finish(out, Rank::Any)
+}
+
+/// 129: `kfold_u_stat_combine(q_sum, q_f, k_val)` — `0.5 * (k / (k - 1)) * (q_sum - q_f)`.
+pub fn build_kfold_u_stat_combine() -> (k: Kernel)
+    ensures
+        spec_well_scoped_kernel(k),
+        spec_ad_safe_kernel(k),
+        k.name_id == KID_KFOLD_U_STAT_COMBINE,
+        k.n_params == 3,
+        k.ret_rank == Rank::Any,
+{
+    proof { lemma_kfold_u_stat_scale_pos(2); }
+    let mut b = KernelBuilder::new(
+        KID_KFOLD_U_STAT_COMBINE,
+        vec![Rank::Any, Rank::Any, Rank::Any],
+    );
+    let q_sum = b.param(0);
+    let q_f = b.param(1);
+    let k_val = b.param(2);
+    let c0 = b.c(ConstVal::Int(0));
+    let c1 = b.c(ConstVal::Int(1));
+    let half = b.c(ConstVal::Rat(1, 2));
+    let km1 = b.sub(k_val, c1);
+    let pos = b.gt(km1, c0);
+    let ratio = b.safe_div(k_val, km1, pos);
+    let coeff = b.where_(pos, ratio, c1);
+    let diff = b.sub(q_sum, q_f);
+    let h_c = b.mul(half, coeff);
+    let out = b.mul(h_c, diff);
+    b.finish(out, Rank::Any)
+}
+
+/// 130: `mcstat_split_meat_cov_apply(v_val, u_val, vu_val, vsum_val)`.
+pub fn build_mcstat_split_meat_cov_apply() -> (k: Kernel)
+    ensures
+        spec_well_scoped_kernel(k),
+        spec_ad_safe_kernel(k),
+        k.name_id == KID_MCSTAT_SPLIT_MEAT_COV_APPLY,
+        k.n_params == 4,
+        k.ret_rank == Rank::Any,
+{
+    let mut b = KernelBuilder::new(
+        KID_MCSTAT_SPLIT_MEAT_COV_APPLY,
+        vec![Rank::Any, Rank::Any, Rank::Any, Rank::Any],
+    );
+    let v_val = b.param(0);
+    let u_val = b.param(1);
+    let vu_val = b.param(2);
+    let vsum_val = b.param(3);
+    let c0 = b.c(ConstVal::Int(0));
+    let pos = b.gt(vsum_val, c0);
+    let ratio = b.safe_div(vu_val, vsum_val, pos);
+    let proj = b.where_(pos, ratio, c0);
+    let t1 = b.mul(v_val, u_val);
+    let t2 = b.mul(v_val, proj);
+    let out = b.sub(t1, t2);
+    b.finish(out, Rank::Any)
+}
+
+/// 131: `sandwich_cov_form(ainv_mat, meat_cov)` — symmetrized `A^{-1} B A^{-1}`.
+pub fn build_sandwich_cov_form() -> (k: Kernel)
+    ensures
+        spec_well_scoped_kernel(k),
+        spec_ad_safe_kernel(k),
+        k.name_id == KID_SANDWICH_COV_FORM,
+        k.n_params == 2,
+        k.ret_rank == Rank::Mat2D,
+{
+    let mut b = KernelBuilder::new(KID_SANDWICH_COV_FORM, vec![Rank::Mat2D, Rank::Mat2D]);
+    let ainv_mat = b.param(0);
+    let meat_cov = b.param(1);
+    let half = b.c(ConstVal::Rat(1, 2));
+    let ab = b.matmul_mm(ainv_mat, meat_cov);
+    let s = b.matmul_mm(ab, ainv_mat);
+    let st = b.transpose_2d(s);
+    let sum = b.add(s, st);
+    let out = b.mul(half, sum);
+    b.finish(out, Rank::Mat2D)
+}
+
+/// 132: `mcstat_adjusted_d2nll(dnll, factor)` — `2 * dnll * factor`.
+pub fn build_mcstat_adjusted_d2nll() -> (k: Kernel)
+    ensures
+        spec_well_scoped_kernel(k),
+        spec_ad_safe_kernel(k),
+        k.name_id == KID_MCSTAT_ADJUSTED_D2NLL,
+        k.n_params == 2,
+        k.ret_rank == Rank::Any,
+{
+    let mut b = KernelBuilder::new(KID_MCSTAT_ADJUSTED_D2NLL, vec![Rank::Any, Rank::Any]);
+    let dnll = b.param(0);
+    let factor = b.param(1);
+    let c2 = b.c(ConstVal::Int(2));
+    let t1 = b.mul(c2, dnll);
+    let out = b.mul(t1, factor);
+    b.finish(out, Rank::Any)
+}
+
+/// 133: `mcstat_gof_satterthwaite_c(shrink, rho, n_con)`.
+pub fn build_mcstat_gof_satterthwaite_c() -> (k: Kernel)
+    ensures
+        spec_well_scoped_kernel(k),
+        spec_ad_safe_kernel(k),
+        k.name_id == KID_MCSTAT_GOF_SATTERTHWAITE_C,
+        k.n_params == 3,
+        k.ret_rank == Rank::Any,
+{
+    proof { lemma_mcstat_gof_satterthwaite_bounds(2, 1, 3, 5); }
+    let mut b = KernelBuilder::new(
+        KID_MCSTAT_GOF_SATTERTHWAITE_C,
+        vec![Rank::Any, Rank::Any, Rank::Any],
+    );
+    let shrink = b.param(0);
+    let rho = b.param(1);
+    let n_con = b.param(2);
+    let c0 = b.c(ConstVal::Int(0));
+    let c1 = b.c(ConstVal::Int(1));
+    let one_p_r = b.add(c1, rho);
+    let lam = b.mul(shrink, one_p_r);
+    let lam2 = b.sq(lam);
+    let sl = b.sum_all(lam);
+    let sl2 = b.sum_all(lam2);
+    let s1 = b.add(sl, n_con);
+    let s2 = b.add(sl2, n_con);
+    let pos = b.gt(s1, c0);
+    let ratio = b.safe_div(s2, s1, pos);
+    let out = b.where_(pos, ratio, c1);
+    b.finish(out, Rank::Any)
+}
+
+/// 134: `mcstat_gof_g_var(shrink, rho, a_val, b_val)`.
+pub fn build_mcstat_gof_g_var() -> (k: Kernel)
+    ensures
+        spec_well_scoped_kernel(k),
+        spec_ad_safe_kernel(k),
+        k.name_id == KID_MCSTAT_GOF_G_VAR,
+        k.n_params == 4,
+        k.ret_rank == Rank::Scalar,
+{
+    let mut b = KernelBuilder::new(
+        KID_MCSTAT_GOF_G_VAR,
+        vec![Rank::Any, Rank::Any, Rank::Any, Rank::Any],
+    );
+    let shrink = b.param(0);
+    let rho = b.param(1);
+    let a_val = b.param(2);
+    let b_val = b.param(3);
+    let c0 = b.c(ConstVal::Int(0));
+    let c1 = b.c(ConstVal::Int(1));
+    let c2 = b.c(ConstVal::Int(2));
+    let ab = b.mul(a_val, b_val);
+    let pos = b.gt(ab, c0);
+    let amb = b.sub(a_val, b_val);
+    let amb2 = b.sq(amb);
+    let asym_raw = b.safe_div(amb2, ab, pos);
+    let asym = b.where_(pos, asym_raw, c0);
+    let r2 = b.sq(rho);
+    let t1 = b.mul(c2, r2);
+    let opr = b.add(c1, rho);
+    let r_opr = b.mul(opr, rho);
+    let t2 = b.mul(r_opr, asym);
+    let inner = b.add(t1, t2);
+    let s2 = b.sq(shrink);
+    let per = b.mul(s2, inner);
+    let out = b.sum_all(per);
+    b.finish(out, Rank::Scalar)
+}
+
+// ============================================================================
+// Group 7: Constraints, Diagnostics, Chi2, IO/TensorWriter, & Trust-Region (135..162)
+// ============================================================================
+
+/// 135: `schur_face_release_curvature(z_vec, hess_mat, u_vec, cov_t_mat)`.
+pub fn build_schur_face_release_curvature() -> (k: Kernel)
+    ensures
+        spec_well_scoped_kernel(k),
+        spec_ad_safe_kernel(k),
+        k.name_id == KID_SCHUR_FACE_RELEASE_CURVATURE,
+        k.n_params == 4,
+        k.ret_rank == Rank::Scalar,
+{
+    let mut b = KernelBuilder::new(
+        KID_SCHUR_FACE_RELEASE_CURVATURE,
+        vec![Rank::Vec1D, Rank::Mat2D, Rank::Vec1D, Rank::Mat2D],
+    );
+    let z_vec = b.param(0);
+    let hess_mat = b.param(1);
+    let u_vec = b.param(2);
+    let cov_t_mat = b.param(3);
+    let zhz = b.einsum_quad(z_vec, hess_mat);
+    let utu = b.einsum_quad(u_vec, cov_t_mat);
+    let out = b.sub(zhz, utu);
+    b.finish(out, Rank::Scalar)
+}
+
+/// 136: `quad_ratio_half(q_val, s_val)` — `0.5 * q^2 / s` where `s > 0`, else `0`.
+pub fn build_quad_ratio_half() -> (k: Kernel)
+    ensures
+        spec_well_scoped_kernel(k),
+        spec_ad_safe_kernel(k),
+        k.name_id == KID_QUAD_RATIO_HALF,
+        k.n_params == 2,
+        k.ret_rank == Rank::Any,
+{
+    proof { lemma_schur_and_chi2_nonneg(3, 5, 2, 4); }
+    let mut b = KernelBuilder::new(KID_QUAD_RATIO_HALF, vec![Rank::Any, Rank::Any]);
+    let q_val = b.param(0);
+    let s_val = b.param(1);
+    let c0 = b.c(ConstVal::Int(0));
+    let half = b.c(ConstVal::Rat(1, 2));
+    let pos = b.gt(s_val, c0);
+    let q2 = b.sq(q_val);
+    let hq2 = b.mul(half, q2);
+    let ratio = b.safe_div(hq2, s_val, pos);
+    let out = b.where_(pos, ratio, c0);
+    b.finish(out, Rank::Any)
+}
+
+/// 137: `constraint_release_step_size(slope, curv, j_dot_d)`.
+pub fn build_constraint_release_step_size() -> (k: Kernel)
+    ensures
+        spec_well_scoped_kernel(k),
+        spec_ad_safe_kernel(k),
+        k.name_id == KID_CONSTRAINT_RELEASE_STEP_SIZE,
+        k.n_params == 3,
+        k.ret_rank == Rank::Any,
+{
+    let mut b = KernelBuilder::new(
+        KID_CONSTRAINT_RELEASE_STEP_SIZE,
+        vec![Rank::Any, Rank::Any, Rank::Any],
+    );
+    let slope = b.param(0);
+    let curv = b.param(1);
+    let j_dot_d = b.param(2);
+    let c0 = b.c(ConstVal::Int(0));
+    let c_step = b.c(ConstVal::Rat(1, 1000));
+    let c_min = b.c(ConstVal::MinPos1e300);
+    let c_pos = b.gt(curv, c0);
+    let neg_s = b.neg(slope);
+    let t_newt = b.safe_div(neg_s, curv, c_pos);
+    let abs_jd = b.abs(j_dot_d);
+    let den_fb = b.max(abs_jd, c_min);
+    let t_fb = b.div(c_step, den_fb);
+    let out = b.where_(c_pos, t_newt, t_fb);
+    b.finish(out, Rank::Any)
+}
+
+/// 138: `grouped_quadrature_impact(imp_mat)` — `sqrt(sum_last(imp^2))`.
+pub fn build_grouped_quadrature_impact() -> (k: Kernel)
+    ensures
+        spec_well_scoped_kernel(k),
+        spec_ad_safe_kernel(k),
+        k.name_id == KID_GROUPED_QUADRATURE_IMPACT,
+        k.n_params == 1,
+        k.ret_rank == Rank::Any,
+{
+    let mut b = KernelBuilder::new(KID_GROUPED_QUADRATURE_IMPACT, vec![Rank::Any]);
+    let imp_mat = b.param(0);
+    let sq_i = b.sq(imp_mat);
+    let s = b.sum_last_any(sq_i);
+    let out = b.sqrt_safe(s);
+    b.finish(out, Rank::Any)
+}
+
+/// 139: `quadrature_sum_sigma(var_a, var_b)` — `sqrt(max(var_a, 0) + max(var_b, 0))`.
+pub fn build_quadrature_sum_sigma() -> (k: Kernel)
+    ensures
+        spec_well_scoped_kernel(k),
+        spec_ad_safe_kernel(k),
+        k.name_id == KID_QUADRATURE_SUM_SIGMA,
+        k.n_params == 2,
+        k.ret_rank == Rank::Any,
+{
+    let mut b = KernelBuilder::new(KID_QUADRATURE_SUM_SIGMA, vec![Rank::Any, Rank::Any]);
+    let var_a = b.param(0);
+    let var_b = b.param(1);
+    let c0 = b.c(ConstVal::Int(0));
+    let va = b.max(var_a, c0);
+    let vb = b.max(var_b, c0);
+    let tot = b.add(va, vb);
+    let out = b.sqrt_safe(tot);
+    b.finish(out, Rank::Any)
+}
+
+/// 140: `group_impact_from_solve(vg_mat, sol_mat)` — `sqrt(max(sum_last(vg * sol), 0))`.
+pub fn build_group_impact_from_solve() -> (k: Kernel)
+    ensures
+        spec_well_scoped_kernel(k),
+        spec_ad_safe_kernel(k),
+        k.name_id == KID_GROUP_IMPACT_FROM_SOLVE,
+        k.n_params == 2,
+        k.ret_rank == Rank::Any,
+{
+    let mut b = KernelBuilder::new(KID_GROUP_IMPACT_FROM_SOLVE, vec![Rank::Any, Rank::Any]);
+    let vg_mat = b.param(0);
+    let sol_mat = b.param(1);
+    let prod = b.mul(vg_mat, sol_mat);
+    let quad = b.sum_last_any(prod);
+    let out = b.sqrt_safe(quad);
+    b.finish(out, Rank::Any)
+}
+
+/// 141: `cov_to_corr_scale(var_vec)` — `1 / sqrt(var)` where `var > 0`, else `0`.
+pub fn build_cov_to_corr_scale() -> (k: Kernel)
+    ensures
+        spec_well_scoped_kernel(k),
+        spec_ad_safe_kernel(k),
+        k.name_id == KID_COV_TO_CORR_SCALE,
+        k.n_params == 1,
+        k.ret_rank == Rank::Any,
+{
+    let mut b = KernelBuilder::new(KID_COV_TO_CORR_SCALE, vec![Rank::Any]);
+    let var_vec = b.param(0);
+    let c0 = b.c(ConstVal::Int(0));
+    let c1 = b.c(ConstVal::Int(1));
+    let pos = b.gt(var_vec, c0);
+    let sd = b.sqrt_safe(var_vec);
+    let inv = b.safe_div(c1, sd, pos);
+    let out = b.where_(pos, inv, c0);
+    b.finish(out, Rank::Any)
+}
+
+/// 142: `cov_scale_symmetric(cov_mat, scale_vec)` — symmetrized `diag(s) C diag(s)`.
+pub fn build_cov_scale_symmetric() -> (k: Kernel)
+    ensures
+        spec_well_scoped_kernel(k),
+        spec_ad_safe_kernel(k),
+        k.name_id == KID_COV_SCALE_SYMMETRIC,
+        k.n_params == 2,
+        k.ret_rank == Rank::Mat2D,
+{
+    let mut b = KernelBuilder::new(KID_COV_SCALE_SYMMETRIC, vec![Rank::Mat2D, Rank::Vec1D]);
+    let cov_mat = b.param(0);
+    let scale_vec = b.param(1);
+    let half = b.c(ConstVal::Rat(1, 2));
+    let col = b.expand_last_1d(scale_vec);
+    let row = b.expand_first_1d(scale_vec);
+    let t1 = b.mul(col, cov_mat);
+    let m = b.mul(t1, row);
+    let mt = b.transpose_2d(m);
+    let sum = b.add(m, mt);
+    let out = b.mul(half, sum);
+    b.finish(out, Rank::Mat2D)
+}
+
+/// 143: `chi2_from_eigenmodes(z_vec, lam_vec, keep_mask)` — `sum(where(keep, z^2 / lam, 0))`.
+pub fn build_chi2_from_eigenmodes() -> (k: Kernel)
+    ensures
+        spec_well_scoped_kernel(k),
+        spec_ad_safe_kernel(k),
+        k.name_id == KID_CHI2_FROM_EIGENMODES,
+        k.n_params == 3,
+        k.ret_rank == Rank::Scalar,
+{
+    let mut b = KernelBuilder::new(
+        KID_CHI2_FROM_EIGENMODES,
+        vec![Rank::Vec1D, Rank::Vec1D, Rank::Vec1D],
+    );
+    let z_vec = b.param(0);
+    let lam_vec = b.param(1);
+    let keep_mask = b.param(2);
+    let c0 = b.c(ConstVal::Int(0));
+    let keep = b.ne_(keep_mask, c0);
+    let l_pos = b.gt(lam_vec, c0);
+    let ok = b.and_(keep, l_pos);
+    let z2 = b.sq(z_vec);
+    let ratio = b.safe_div(z2, lam_vec, ok);
+    let per = b.where_(ok, ratio, c0);
+    let out = b.sum_all(per);
+    b.finish(out, Rank::Scalar)
+}
+
+/// 144: `chi2_fit_response_bb_share_full(kb2_mat, curv_mat)` — multi-process full-BB share.
+pub fn build_chi2_fit_response_bb_share_full() -> (k: Kernel)
+    ensures
+        spec_well_scoped_kernel(k),
+        spec_ad_safe_kernel(k),
+        k.name_id == KID_CHI2_FIT_RESPONSE_BB_SHARE_FULL,
+        k.n_params == 2,
+        k.ret_rank == Rank::Any,
+{
+    let mut b = KernelBuilder::new(
+        KID_CHI2_FIT_RESPONSE_BB_SHARE_FULL,
+        vec![Rank::Any, Rank::Any],
+    );
+    let kb2_mat = b.param(0);
+    let curv_mat = b.param(1);
+    let c0 = b.c(ConstVal::Int(0));
+    let c1 = b.c(ConstVal::Int(1));
+    let kb_pos = b.gt(kb2_mat, c0);
+    let c_pos = b.gt(curv_mat, c0);
+    let c_nonpos = b.le(curv_mat, c0);
+    let active = b.and_(kb_pos, c_pos);
+    let free_elem = b.and_(kb_pos, c_nonpos);
+    let free = b.any_last_any(free_elem);
+    let ratio_raw = b.safe_div(kb2_mat, curv_mat, c_pos);
+    let ratio = b.where_(active, ratio_raw, c0);
+    let r_sum = b.sum_last_any(ratio);
+    let den = b.add(c1, r_sum);
+    let share = b.div(c1, den);
+    let out = b.where_(free, c0, share);
+    b.finish(out, Rank::Any)
+}
+
+/// 145: `gaussian_asimov_q(mu, mu0, xerr)` — `((mu - mu0) / xerr)^2`.
+pub fn build_gaussian_asimov_q() -> (k: Kernel)
+    ensures
+        spec_well_scoped_kernel(k),
+        spec_ad_safe_kernel(k),
+        k.name_id == KID_GAUSSIAN_ASIMOV_Q,
+        k.n_params == 3,
+        k.ret_rank == Rank::Any,
+{
+    let mut b = KernelBuilder::new(
+        KID_GAUSSIAN_ASIMOV_Q,
+        vec![Rank::Any, Rank::Any, Rank::Any],
+    );
+    let mu = b.param(0);
+    let mu0 = b.param(1);
+    let xerr = b.param(2);
+    let c0 = b.c(ConstVal::Int(0));
+    let nz = b.ne_(xerr, c0);
+    let diff = b.sub(mu, mu0);
+    let ratio = b.safe_div(diff, xerr, nz);
+    let r_safe = b.where_(nz, ratio, c0);
+    let out = b.sq(r_safe);
+    b.finish(out, Rank::Any)
+}
+
+/// 146: `external_gaussian_combine_prec(hess_p, hess_e)` — symmetrized `H_p + H_e`.
+pub fn build_external_gaussian_combine_prec() -> (k: Kernel)
+    ensures
+        spec_well_scoped_kernel(k),
+        spec_ad_safe_kernel(k),
+        k.name_id == KID_EXTERNAL_GAUSSIAN_COMBINE_PREC,
+        k.n_params == 2,
+        k.ret_rank == Rank::Mat2D,
+{
+    let mut b = KernelBuilder::new(
+        KID_EXTERNAL_GAUSSIAN_COMBINE_PREC,
+        vec![Rank::Mat2D, Rank::Mat2D],
+    );
+    let hess_p = b.param(0);
+    let hess_e = b.param(1);
+    let half = b.c(ConstVal::Rat(1, 2));
+    let s = b.add(hess_p, hess_e);
+    let st = b.transpose_2d(s);
+    let sum = b.add(s, st);
+    let out = b.mul(half, sum);
+    b.finish(out, Rank::Mat2D)
+}
+
+/// 147: `external_gaussian_combine_rhs(hess_p, mean_p, hess_e, mean_e)` — `H_p m_p + H_e m_e`.
+pub fn build_external_gaussian_combine_rhs() -> (k: Kernel)
+    ensures
+        spec_well_scoped_kernel(k),
+        spec_ad_safe_kernel(k),
+        k.name_id == KID_EXTERNAL_GAUSSIAN_COMBINE_RHS,
+        k.n_params == 4,
+        k.ret_rank == Rank::Vec1D,
+{
+    let mut b = KernelBuilder::new(
+        KID_EXTERNAL_GAUSSIAN_COMBINE_RHS,
+        vec![Rank::Mat2D, Rank::Vec1D, Rank::Mat2D, Rank::Vec1D],
+    );
+    let hess_p = b.param(0);
+    let mean_p = b.param(1);
+    let hess_e = b.param(2);
+    let mean_e = b.param(3);
+    let t1 = b.matmul_mv(hess_p, mean_p);
+    let t2 = b.matmul_mv(hess_e, mean_e);
+    let out = b.add(t1, t2);
+    b.finish(out, Rank::Vec1D)
+}
+
+/// 148: `edm_dot_half(grad_vec, sol_vec)` — `0.5 * dot(grad_vec, sol_vec)`.
+pub fn build_edm_dot_half() -> (k: Kernel)
+    ensures
+        spec_well_scoped_kernel(k),
+        spec_ad_safe_kernel(k),
+        k.name_id == KID_EDM_DOT_HALF,
+        k.n_params == 2,
+        k.ret_rank == Rank::Scalar,
+{
+    let mut b = KernelBuilder::new(KID_EDM_DOT_HALF, vec![Rank::Vec1D, Rank::Vec1D]);
+    let grad_vec = b.param(0);
+    let sol_vec = b.param(1);
+    let half = b.c(ConstVal::Rat(1, 2));
+    let prod = b.mul(grad_vec, sol_vec);
+    let s = b.sum_all(prod);
+    let out = b.mul(half, s);
+    b.finish(out, Rank::Scalar)
+}
+
+/// 149: `gaussian_lognorm_from_logdet(k_dim, logdet)` — `0.5 * (k * log(2*pi) - logdet)`.
+pub fn build_gaussian_lognorm_from_logdet() -> (k: Kernel)
+    ensures
+        spec_well_scoped_kernel(k),
+        spec_ad_safe_kernel(k),
+        k.name_id == KID_GAUSSIAN_LOGNORM_FROM_LOGDET,
+        k.n_params == 2,
+        k.ret_rank == Rank::Any,
+{
+    let mut b = KernelBuilder::new(
+        KID_GAUSSIAN_LOGNORM_FROM_LOGDET,
+        vec![Rank::Any, Rank::Any],
+    );
+    let k_dim = b.param(0);
+    let logdet = b.param(1);
+    let half = b.c(ConstVal::Rat(1, 2));
+    let l2p = b.c(ConstVal::Log2Pi);
+    let kl = b.mul(k_dim, l2p);
+    let diff = b.sub(kl, logdet);
+    let out = b.mul(half, diff);
+    b.finish(out, Rank::Any)
+}
+
+/// 150: `bb_sumw2_from_kstat(sumw, kstat)` — legacy `sumw^2 / kstat` where `kstat != 0`, else `sumw`.
+pub fn build_bb_sumw2_from_kstat() -> (k: Kernel)
+    ensures
+        spec_well_scoped_kernel(k),
+        spec_ad_safe_kernel(k),
+        k.name_id == KID_BB_SUMW2_FROM_KSTAT,
+        k.n_params == 2,
+        k.ret_rank == Rank::Any,
+{
+    let mut b = KernelBuilder::new(KID_BB_SUMW2_FROM_KSTAT, vec![Rank::Any, Rank::Any]);
+    let sumw = b.param(0);
+    let kstat = b.param(1);
+    let c0 = b.c(ConstVal::Int(0));
+    let nz = b.ne_(kstat, c0);
+    let sw2 = b.sq(sumw);
+    let ratio = b.safe_div(sw2, kstat, nz);
+    let out = b.where_(nz, ratio, sumw);
+    b.finish(out, Rank::Any)
+}
+
+/// 151: `tensor_writer_logk_log_normal(syst_val, norm_val, kfac, logkepsilon)`.
+pub fn build_tensor_writer_logk_log_normal() -> (k: Kernel)
+    ensures
+        spec_well_scoped_kernel(k),
+        spec_ad_safe_kernel(k),
+        k.name_id == KID_TENSOR_WRITER_LOGK_LOG_NORMAL,
+        k.n_params == 4,
+        k.ret_rank == Rank::Any,
+{
+    let mut b = KernelBuilder::new(
+        KID_TENSOR_WRITER_LOGK_LOG_NORMAL,
+        vec![Rank::Any, Rank::Any, Rank::Any, Rank::Any],
+    );
+    let syst_val = b.param(0);
+    let norm_val = b.param(1);
+    let kfac = b.param(2);
+    let logkepsilon = b.param(3);
+    let c0 = b.c(ConstVal::Int(0));
+    let prod = b.mul(norm_val, syst_val);
+    let same_sign = b.gt(prod, c0);
+    let ratio = b.safe_div(syst_val, norm_val, same_sign);
+    let r_pos = b.gt(ratio, c0);
+    let ok = b.and_(same_sign, r_pos);
+    let lg = b.safe_log(ratio, ok);
+    let lk = b.mul(kfac, lg);
+    let out = b.where_(ok, lk, logkepsilon);
+    b.finish(out, Rank::Any)
+}
+
+/// 152: `tensor_writer_logk_normal(syst_val, norm_val, kfac)` — `kfac * (syst - norm)`.
+pub fn build_tensor_writer_logk_normal() -> (k: Kernel)
+    ensures
+        spec_well_scoped_kernel(k),
+        spec_ad_safe_kernel(k),
+        k.name_id == KID_TENSOR_WRITER_LOGK_NORMAL,
+        k.n_params == 3,
+        k.ret_rank == Rank::Any,
+{
+    let mut b = KernelBuilder::new(
+        KID_TENSOR_WRITER_LOGK_NORMAL,
+        vec![Rank::Any, Rank::Any, Rank::Any],
+    );
+    let syst_val = b.param(0);
+    let norm_val = b.param(1);
+    let kfac = b.param(2);
+    let diff = b.sub(syst_val, norm_val);
+    let out = b.mul(kfac, diff);
+    b.finish(out, Rank::Any)
+}
+
+/// 153: `asym_syst_conservative(logkup, logkdn)` — envelope `where(|up| > |dn|, up, dn)`.
+pub fn build_asym_syst_conservative() -> (k: Kernel)
+    ensures
+        spec_well_scoped_kernel(k),
+        spec_ad_safe_kernel(k),
+        k.name_id == KID_ASYM_SYST_CONSERVATIVE,
+        k.n_params == 2,
+        k.ret_rank == Rank::Any,
+{
+    proof { lemma_asym_syst_identities(3, 3); }
+    let mut b = KernelBuilder::new(KID_ASYM_SYST_CONSERVATIVE, vec![Rank::Any, Rank::Any]);
+    let logkup = b.param(0);
+    let logkdn = b.param(1);
+    let au = b.abs(logkup);
+    let ad = b.abs(logkdn);
+    let gt = b.gt(au, ad);
+    let out = b.where_(gt, logkup, logkdn);
+    b.finish(out, Rank::Any)
+}
+
+/// 154: `asym_syst_avg(logkup, logkdn)` — `0.5 * (logkup + logkdn)`.
+pub fn build_asym_syst_avg() -> (k: Kernel)
+    ensures
+        spec_well_scoped_kernel(k),
+        spec_ad_safe_kernel(k),
+        k.name_id == KID_ASYM_SYST_AVG,
+        k.n_params == 2,
+        k.ret_rank == Rank::Any,
+{
+    let mut b = KernelBuilder::new(KID_ASYM_SYST_AVG, vec![Rank::Any, Rank::Any]);
+    let logkup = b.param(0);
+    let logkdn = b.param(1);
+    let half = b.c(ConstVal::Rat(1, 2));
+    let s = b.add(logkup, logkdn);
+    let out = b.mul(half, s);
+    b.finish(out, Rank::Any)
+}
+
+/// 155: `asym_syst_halfdiff(logkup, logkdn, diff_fact)` — `0.5 * diff_fact * (logkup - logkdn)`.
+pub fn build_asym_syst_halfdiff() -> (k: Kernel)
+    ensures
+        spec_well_scoped_kernel(k),
+        spec_ad_safe_kernel(k),
+        k.name_id == KID_ASYM_SYST_HALFDIFF,
+        k.n_params == 3,
+        k.ret_rank == Rank::Any,
+{
+    let mut b = KernelBuilder::new(
+        KID_ASYM_SYST_HALFDIFF,
+        vec![Rank::Any, Rank::Any, Rank::Any],
+    );
+    let logkup = b.param(0);
+    let logkdn = b.param(1);
+    let diff_fact = b.param(2);
+    let half = b.c(ConstVal::Rat(1, 2));
+    let d = b.sub(logkup, logkdn);
+    let hd = b.mul(half, diff_fact);
+    let out = b.mul(hd, d);
+    b.finish(out, Rank::Any)
+}
+
+/// 156: `global_impacts_bb_var(dx_db0, var_b0)` — `sum_last(dx_db0^2 * var_b0)`.
+pub fn build_global_impacts_bb_var() -> (k: Kernel)
+    ensures
+        spec_well_scoped_kernel(k),
+        spec_ad_safe_kernel(k),
+        k.name_id == KID_GLOBAL_IMPACTS_BB_VAR,
+        k.n_params == 2,
+        k.ret_rank == Rank::Any,
+{
+    let mut b = KernelBuilder::new(KID_GLOBAL_IMPACTS_BB_VAR, vec![Rank::Any, Rank::Any]);
+    let dx_db0 = b.param(0);
+    let var_b0 = b.param(1);
+    let dx2 = b.sq(dx_db0);
+    let prod = b.mul(dx2, var_b0);
+    let out = b.sum_last_any(prod);
+    b.finish(out, Rank::Any)
+}
+
+/// 157: `inv_precision_to_var(cw)` — `1 / cw` where `cw > 0`, else `0`.
+pub fn build_inv_precision_to_var() -> (k: Kernel)
+    ensures
+        spec_well_scoped_kernel(k),
+        spec_ad_safe_kernel(k),
+        k.name_id == KID_INV_PRECISION_TO_VAR,
+        k.n_params == 1,
+        k.ret_rank == Rank::Any,
+{
+    let mut b = KernelBuilder::new(KID_INV_PRECISION_TO_VAR, vec![Rank::Any]);
+    let cw = b.param(0);
+    let c0 = b.c(ConstVal::Int(0));
+    let c1 = b.c(ConstVal::Int(1));
+    let pos = b.gt(cw, c0);
+    let inv = b.safe_div(c1, cw, pos);
+    let out = b.where_(pos, inv, c0);
+    b.finish(out, Rank::Any)
+}
+
+/// 158: `trust_region_pred_reduction(grad_vec, step_vec, hess_mat)` — `-(g^T p + 0.5 p^T H p)`.
+pub fn build_trust_region_pred_reduction() -> (k: Kernel)
+    ensures
+        spec_well_scoped_kernel(k),
+        spec_ad_safe_kernel(k),
+        k.name_id == KID_TRUST_REGION_PRED_REDUCTION,
+        k.n_params == 3,
+        k.ret_rank == Rank::Scalar,
+{
+    let mut b = KernelBuilder::new(
+        KID_TRUST_REGION_PRED_REDUCTION,
+        vec![Rank::Vec1D, Rank::Vec1D, Rank::Mat2D],
+    );
+    let grad_vec = b.param(0);
+    let step_vec = b.param(1);
+    let hess_mat = b.param(2);
+    let half = b.c(ConstVal::Rat(1, 2));
+    let gp_v = b.mul(grad_vec, step_vec);
+    let gp = b.sum_all(gp_v);
+    let php = b.einsum_quad(step_vec, hess_mat);
+    let h_php = b.mul(half, php);
+    let dm = b.add(gp, h_php);
+    let out = b.neg(dm);
+    b.finish(out, Rank::Scalar)
+}
+
+/// 159: `trust_region_rho(f_old, f_new, pred_red)` — `(f_old - f_new) / pred_red` where `pred_red > 0`.
+pub fn build_trust_region_rho() -> (k: Kernel)
+    ensures
+        spec_well_scoped_kernel(k),
+        spec_ad_safe_kernel(k),
+        k.name_id == KID_TRUST_REGION_RHO,
+        k.n_params == 3,
+        k.ret_rank == Rank::Any,
+{
+    let mut b = KernelBuilder::new(
+        KID_TRUST_REGION_RHO,
+        vec![Rank::Any, Rank::Any, Rank::Any],
+    );
+    let f_old = b.param(0);
+    let f_new = b.param(1);
+    let pred_red = b.param(2);
+    let c0 = b.c(ConstVal::Int(0));
+    let ok = b.gt(pred_red, c0);
+    let act_red = b.sub(f_old, f_new);
+    let ratio = b.safe_div(act_red, pred_red, ok);
+    let out = b.where_(ok, ratio, c0);
+    b.finish(out, Rank::Any)
+}
+
+/// 160: `trust_region_cauchy_alpha(grad_vec, hess_mat, tr_radius)`.
+pub fn build_trust_region_cauchy_alpha() -> (k: Kernel)
+    ensures
+        spec_well_scoped_kernel(k),
+        spec_ad_safe_kernel(k),
+        k.name_id == KID_TRUST_REGION_CAUCHY_ALPHA,
+        k.n_params == 3,
+        k.ret_rank == Rank::Any,
+{
+    proof { lemma_trust_region_cauchy_pred_reduction_pos(4, 3); }
+    let mut b = KernelBuilder::new(
+        KID_TRUST_REGION_CAUCHY_ALPHA,
+        vec![Rank::Vec1D, Rank::Mat2D, Rank::Any],
+    );
+    let grad_vec = b.param(0);
+    let hess_mat = b.param(1);
+    let tr_radius = b.param(2);
+    let c0 = b.c(ConstVal::Int(0));
+    let g_sq = b.sq(grad_vec);
+    let g2 = b.sum_all(g_sq);
+    let gnorm = b.sqrt_safe(g2);
+    let ghg = b.einsum_quad(grad_vec, hess_mat);
+    let g_pos = b.gt(gnorm, c0);
+    let ghg_pos = b.gt(ghg, c0);
+    let unc = b.safe_div(g2, ghg, ghg_pos);
+    let bnd_raw = b.safe_div(tr_radius, gnorm, g_pos);
+    let bnd = b.where_(g_pos, bnd_raw, c0);
+    let capped = b.min(unc, bnd);
+    let out = b.where_(ghg_pos, capped, bnd);
+    b.finish(out, Rank::Any)
+}
+
+/// 161: `trust_region_radius_update(tr_radius, step_norm, rho, max_radius)`.
+pub fn build_trust_region_radius_update() -> (k: Kernel)
+    ensures
+        spec_well_scoped_kernel(k),
+        spec_ad_safe_kernel(k),
+        k.name_id == KID_TRUST_REGION_RADIUS_UPDATE,
+        k.n_params == 4,
+        k.ret_rank == Rank::Any,
+{
+    proof { lemma_trust_region_radius_pos(2, 10); }
+    let mut b = KernelBuilder::new(
+        KID_TRUST_REGION_RADIUS_UPDATE,
+        vec![Rank::Any, Rank::Any, Rank::Any, Rank::Any],
+    );
+    let tr_radius = b.param(0);
+    let step_norm = b.param(1);
+    let rho = b.param(2);
+    let max_radius = b.param(3);
+    let c_q = b.c(ConstVal::Rat(1, 4));
+    let c_3q = b.c(ConstVal::Rat(3, 4));
+    let c_99 = b.c(ConstVal::Rat(99, 100));
+    let c2 = b.c(ConstVal::Int(2));
+    let shrink_c = b.lt(rho, c_q);
+    let shrunk = b.mul(c_q, tr_radius);
+    let rho_hi = b.gt(rho, c_3q);
+    let thresh = b.mul(c_99, tr_radius);
+    let on_bnd = b.ge(step_norm, thresh);
+    let grow_c = b.and_(rho_hi, on_bnd);
+    let dbl = b.mul(c2, tr_radius);
+    let grown = b.min(dbl, max_radius);
+    let kept_or_grown = b.where_(grow_c, grown, tr_radius);
+    let out = b.where_(shrink_c, shrunk, kept_or_grown);
+    b.finish(out, Rank::Any)
+}
+
+/// 162: `cov_to_corr_matrix(cov_mat)` — full covariance-to-correlation matrix.
+pub fn build_cov_to_corr_matrix() -> (k: Kernel)
+    ensures
+        spec_well_scoped_kernel(k),
+        spec_ad_safe_kernel(k),
+        k.name_id == KID_COV_TO_CORR_MATRIX,
+        k.n_params == 1,
+        k.ret_rank == Rank::Mat2D,
+{
+    let mut b = KernelBuilder::new(KID_COV_TO_CORR_MATRIX, vec![Rank::Mat2D]);
+    let cov_mat = b.param(0);
+    let c0 = b.c(ConstVal::Int(0));
+    let c1 = b.c(ConstVal::Int(1));
+    let half = b.c(ConstVal::Rat(1, 2));
+    let d = b.diag_2d_to_1d(cov_mat);
+    let pos = b.gt(d, c0);
+    let sd = b.sqrt_safe(d);
+    let inv_raw = b.safe_div(c1, sd, pos);
+    let inv_sd = b.where_(pos, inv_raw, c0);
+    let col = b.expand_last_1d(inv_sd);
+    let row = b.expand_first_1d(inv_sd);
+    let t1 = b.mul(col, cov_mat);
+    let m = b.mul(t1, row);
+    let mt = b.transpose_2d(m);
+    let sum = b.add(m, mt);
+    let out = b.mul(half, sum);
+    b.finish(out, Rank::Mat2D)
+}
+
 /// Verified helper pushing one verified kernel while preserving the `forall` invariant in O(1) Z3 work.
 fn push_verified(ks: &mut Vec<Kernel>, k: Kernel)
     requires
@@ -2683,10 +4610,147 @@ fn push_group_mcstat_bb_cons(ks: &mut Vec<Kernel>)
     push_verified(ks, build_chi2_fit_response_bb_share());
 }
 
-/// Collect all 86 Verus-verified Rabbit kernels in canonical order.
+fn push_group_param_and_dh_ext(ks: &mut Vec<Kernel>)
+    requires
+        forall|i: int| 0 <= i < old(ks)@.len() ==> {
+            let prev = #[trigger] old(ks)@[i];
+            spec_well_scoped_kernel(prev) && spec_ad_safe_kernel(prev)
+        },
+    ensures
+        final(ks)@.len() == old(ks)@.len() + 17,
+        forall|i: int| 0 <= i < final(ks)@.len() ==> {
+            let cur = #[trigger] final(ks)@[i];
+            spec_well_scoped_kernel(cur) && spec_ad_safe_kernel(cur)
+        },
+{
+    push_verified(ks, build_gram_schmidt_center());
+    push_verified(ks, build_gram_schmidt_rms_norm());
+    push_verified(ks, build_gram_schmidt_normalize_by_rms());
+    push_verified(ks, build_softplus_inv_pos());
+    push_verified(ks, build_positivity_square_map());
+    push_verified(ks, build_positivity_square_d1());
+    push_verified(ks, build_positivity_sqrt_init());
+    push_verified(ks, build_abcd_apply_yield_corr());
+    push_verified(ks, build_prior_precision_from_sigma());
+    push_verified(ks, build_direct_hessian_normal_q());
+    push_verified(ks, build_direct_hessian_asym_combine());
+    push_verified(ks, build_direct_hessian_smooth_abcd_omega());
+    push_verified(ks, build_direct_hessian_fisher_omega());
+    push_verified(ks, build_direct_hessian_weighted_jac_2ch());
+    push_verified(ks, build_direct_hessian_add_diag_prior());
+    push_verified(ks, build_direct_hessian_chain_hess_full());
+    push_verified(ks, build_direct_hessian_smooth_abcd_alpha_inv());
+}
+
+fn push_group_bb_ext(ks: &mut Vec<Kernel>)
+    requires
+        forall|i: int| 0 <= i < old(ks)@.len() ==> {
+            let prev = #[trigger] old(ks)@[i];
+            spec_well_scoped_kernel(prev) && spec_ad_safe_kernel(prev)
+        },
+    ensures
+        final(ks)@.len() == old(ks)@.len() + 21,
+        forall|i: int| 0 <= i < final(ks)@.len() ==> {
+            let cur = #[trigger] final(ks)@[i];
+            spec_well_scoped_kernel(cur) && spec_ad_safe_kernel(cur)
+        },
+{
+    push_verified(ks, build_bb_gamma_full_log_param_x());
+    push_verified(ks, build_bb_gamma_full_implicit_jvp());
+    push_verified(ks, build_bb_gamma_full_chisq_threshold());
+    push_verified(ks, build_bb_gamma_full_poisson_threshold());
+    push_verified(ks, build_bb_gamma_full_thresh_beta());
+    push_verified(ks, build_bb_gamma_full_thresh_beta_min());
+    push_verified(ks, build_bb_subtract_betavar_variance());
+    push_verified(ks, build_bb_per_bin_chisq_nll());
+    push_verified(ks, build_bb_per_bin_poisson_nll());
+    push_verified(ks, build_bb_per_bin_lbeta_gamma());
+    push_verified(ks, build_bb_lbeta_normal_add_full());
+    push_verified(ks, build_bb_dynamic_split_zero_var());
+    push_verified(ks, build_bb_cov_normal_mult_lite_system_a());
+    push_verified(ks, build_bb_cov_normal_mult_lite_rhs());
+    push_verified(ks, build_bb_cov_normal_add_lite_system_a());
+    push_verified(ks, build_bb_cov_normal_add_lite_rhs());
+    push_verified(ks, build_bb_cov_normal_full_system_a());
+    push_verified(ks, build_bb_cov_normal_full_rhs());
+    push_verified(ks, build_bb_betavar_dbeta());
+    push_verified(ks, build_bb_betavar_apply_norm());
+    push_verified(ks, build_bb_normal_add_redistribute());
+}
+
+fn push_group_mcstat_ext(ks: &mut Vec<Kernel>)
+    requires
+        forall|i: int| 0 <= i < old(ks)@.len() ==> {
+            let prev = #[trigger] old(ks)@[i];
+            spec_well_scoped_kernel(prev) && spec_ad_safe_kernel(prev)
+        },
+    ensures
+        final(ks)@.len() == old(ks)@.len() + 11,
+        forall|i: int| 0 <= i < final(ks)@.len() ==> {
+            let cur = #[trigger] final(ks)@[i];
+            spec_well_scoped_kernel(cur) && spec_ad_safe_kernel(cur)
+        },
+{
+    push_verified(ks, build_mcstat_jackknife_w_full());
+    push_verified(ks, build_mcstat_jackknife_w_half());
+    push_verified(ks, build_fold_bound_stability_limit());
+    push_verified(ks, build_mcstat_fold_yield_log_normal());
+    push_verified(ks, build_mcstat_fold_yield_normal());
+    push_verified(ks, build_kfold_u_stat_combine());
+    push_verified(ks, build_mcstat_split_meat_cov_apply());
+    push_verified(ks, build_sandwich_cov_form());
+    push_verified(ks, build_mcstat_adjusted_d2nll());
+    push_verified(ks, build_mcstat_gof_satterthwaite_c());
+    push_verified(ks, build_mcstat_gof_g_var());
+}
+
+fn push_group_cons_diag_tr_ext(ks: &mut Vec<Kernel>)
+    requires
+        forall|i: int| 0 <= i < old(ks)@.len() ==> {
+            let prev = #[trigger] old(ks)@[i];
+            spec_well_scoped_kernel(prev) && spec_ad_safe_kernel(prev)
+        },
+    ensures
+        final(ks)@.len() == old(ks)@.len() + 28,
+        forall|i: int| 0 <= i < final(ks)@.len() ==> {
+            let cur = #[trigger] final(ks)@[i];
+            spec_well_scoped_kernel(cur) && spec_ad_safe_kernel(cur)
+        },
+{
+    push_verified(ks, build_schur_face_release_curvature());
+    push_verified(ks, build_quad_ratio_half());
+    push_verified(ks, build_constraint_release_step_size());
+    push_verified(ks, build_grouped_quadrature_impact());
+    push_verified(ks, build_quadrature_sum_sigma());
+    push_verified(ks, build_group_impact_from_solve());
+    push_verified(ks, build_cov_to_corr_scale());
+    push_verified(ks, build_cov_scale_symmetric());
+    push_verified(ks, build_chi2_from_eigenmodes());
+    push_verified(ks, build_chi2_fit_response_bb_share_full());
+    push_verified(ks, build_gaussian_asimov_q());
+    push_verified(ks, build_external_gaussian_combine_prec());
+    push_verified(ks, build_external_gaussian_combine_rhs());
+    push_verified(ks, build_edm_dot_half());
+    push_verified(ks, build_gaussian_lognorm_from_logdet());
+    push_verified(ks, build_bb_sumw2_from_kstat());
+    push_verified(ks, build_tensor_writer_logk_log_normal());
+    push_verified(ks, build_tensor_writer_logk_normal());
+    push_verified(ks, build_asym_syst_conservative());
+    push_verified(ks, build_asym_syst_avg());
+    push_verified(ks, build_asym_syst_halfdiff());
+    push_verified(ks, build_global_impacts_bb_var());
+    push_verified(ks, build_inv_precision_to_var());
+    push_verified(ks, build_trust_region_pred_reduction());
+    push_verified(ks, build_trust_region_rho());
+    push_verified(ks, build_trust_region_cauchy_alpha());
+    push_verified(ks, build_trust_region_radius_update());
+    push_verified(ks, build_cov_to_corr_matrix());
+}
+
+/// Collect all 163 Verus-verified Rabbit kernels in canonical order.
 pub fn build_all_verified_kernels() -> (ks: Vec<Kernel>)
     ensures
-        ks@.len() == 86,
+        ks@.len() == 163,
         forall|i: int| 0 <= i < ks@.len() ==> {
             let k = #[trigger] ks@[i];
             spec_well_scoped_kernel(k) && spec_ad_safe_kernel(k)
@@ -2696,6 +4760,10 @@ pub fn build_all_verified_kernels() -> (ks: Vec<Kernel>)
     push_group_core(&mut ks);
     push_group_param_and_hess(&mut ks);
     push_group_mcstat_bb_cons(&mut ks);
+    push_group_param_and_dh_ext(&mut ks);
+    push_group_bb_ext(&mut ks);
+    push_group_mcstat_ext(&mut ks);
+    push_group_cons_diag_tr_ext(&mut ks);
     ks
 }
 

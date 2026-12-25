@@ -347,18 +347,18 @@ def _abcd_eval_active_one(
     yield_correction: bool,
 ) -> jax.Array:
     """Evaluate active region values for a single ABCD / ExtendedABCD tuple."""
-    sq = jnp.square(u)
+    sq = _vk.positivity_square_map(u)
     if is_ext:
         a, b, c, ax, bx = sq[0], sq[1], sq[2], sq[3], sq[4]
         d = _vk.extended_abcd_predict_d(a, b, c, ax, bx)
         if yield_correction:
-            d = d * mc_fac
+            d = _vk.abcd_apply_yield_corr(d, mc_fac)
         vals = {"A": a, "B": b, "C": c, "Ax": ax, "Bx": bx, "D": d}
     else:
         a, b, c = sq[0], sq[1], sq[2]
         d = _vk.abcd_predict_d(a, b, c)
         if yield_correction:
-            d = d * mc_fac
+            d = _vk.abcd_apply_yield_corr(d, mc_fac)
         vals = {"A": a, "B": b, "C": c, "D": d}
     return jnp.stack([vals[r] for r in active_regions], axis=0)
 
@@ -373,11 +373,11 @@ def _smooth_abcd_eval_regions(
         R_D = _vk.extended_abcd_predict_d(a, b, c_, ax, bx)
         alpha_D = jnp.stack(
             [
-                jnp.where(a == 0.0, 0.0, -2.0),
+                _vk.direct_hessian_smooth_abcd_alpha_inv(a, -2.0),
                 jnp.full_like(a, 2.0),
                 jnp.ones_like(a),
                 jnp.ones_like(a),
-                jnp.where(bx == 0.0, 0.0, -1.0),
+                _vk.direct_hessian_smooth_abcd_alpha_inv(bx, -1.0),
             ],
             axis=0,
         )
@@ -385,11 +385,15 @@ def _smooth_abcd_eval_regions(
         a, b, c_ = R_free[0], R_free[1], R_free[2]
         R_D = _vk.abcd_predict_d(a, b, c_)
         alpha_D = jnp.stack(
-            [jnp.ones_like(a), jnp.where(b == 0.0, 0.0, -1.0), jnp.ones_like(a)],
+            [
+                jnp.ones_like(a),
+                _vk.direct_hessian_smooth_abcd_alpha_inv(b, -1.0),
+                jnp.ones_like(a),
+            ],
             axis=0,
         )
     if yield_correction:
-        R_D = R_D * mc_fac
+        R_D = _vk.abcd_apply_yield_corr(R_D, mc_fac)
     return R_free, R_D, alpha_D
 
 
@@ -500,7 +504,7 @@ def _compute_abcd_blocks(
                 nsyst = int(fp.shape[0])
                 C0 = jnp.einsum("mrk,mrs->mks", V_loc, lk_act[..., :nsyst])
                 C1 = jnp.einsum("mrk,mrs->mks", V_loc, lk_act[..., nsyst:])
-                H_pt_loc = H_pt_loc + C0 + C1 * fp[None, None, :]
+                H_pt_loc = H_pt_loc + _vk.direct_hessian_asym_combine(C0, C1, fp[None, None, :])
         H_pt = jnp.transpose(H_pt_loc, (1, 0, 2)).reshape((K * n, -1))
 
     return grad_pm, H_pp, H_pt
@@ -557,9 +561,11 @@ def _compute_smooth_abcd_blocks(
         qR = q_R * val_R
         grad_kmp = grad_kmp.at[r_idx].add(jnp.einsum("ms,ps->mp", g_R * qR, B))
 
-        omega_R = w_R * jnp.square(qR)
-        if not is_fisher:
-            omega_R = omega_R + g_R * qR
+        omega_R = (
+            _vk.direct_hessian_fisher_omega(w_R, qR)
+            if is_fisher
+            else _vk.direct_hessian_smooth_abcd_omega(w_R, qR, g_R)
+        )
         G_r = jnp.einsum("ms,ps,qs->mpq", omega_R, B, B)  # (n_outer, P, P)
         H_blocks = H_blocks.at[r_idx, r_idx].add(G_r)
 
@@ -578,7 +584,9 @@ def _compute_smooth_abcd_blocks(
                     assert fp is not None
                     C0 = jnp.einsum("ps,ms,mst->mpt", B, V_R, lk_R[..., :nsyst])
                     C1 = jnp.einsum("ps,ms,mst->mpt", B, V_R, lk_R[..., nsyst:])
-                    H_pt_kmp = H_pt_kmp.at[r_idx].add(C0 + C1 * fp[None, None, :])
+                    H_pt_kmp = H_pt_kmp.at[r_idx].add(
+                        _vk.direct_hessian_asym_combine(C0, C1, fp[None, None, :])
+                    )
 
     # Predicted region D: couples all K free regions within each outer bin m
     if "D" in idx_by_region:
@@ -590,9 +598,11 @@ def _compute_smooth_abcd_blocks(
         qD = q_D * R_D
         grad_kmp = grad_kmp + jnp.einsum("kms,ms,ps->kmp", alpha_D, g_D * qD, B)
 
-        omega_D = w_D * jnp.square(qD)
-        if not is_fisher:
-            omega_D = omega_D + g_D * qD
+        omega_D = (
+            _vk.direct_hessian_fisher_omega(w_D, qD)
+            if is_fisher
+            else _vk.direct_hessian_smooth_abcd_omega(w_D, qD, g_D)
+        )
         G_D = jnp.einsum("ims,jms,ms,ps,qs->ijmpq", alpha_D, alpha_D, omega_D, B, B)
         H_blocks = H_blocks + G_D
 
@@ -611,7 +621,9 @@ def _compute_smooth_abcd_blocks(
                     assert fp is not None
                     C0 = jnp.einsum("kms,ps,ms,mst->kmpt", alpha_D, B, V_D, lk_D[..., :nsyst])
                     C1 = jnp.einsum("kms,ps,ms,mst->kmpt", alpha_D, B, V_D, lk_D[..., nsyst:])
-                    H_pt_kmp = H_pt_kmp + C0 + C1 * fp[None, None, None, :]
+                    H_pt_kmp = H_pt_kmp + _vk.direct_hessian_asym_combine(
+                        C0, C1, fp[None, None, None, :]
+                    )
 
     # Scatter H_blocks (K, K, n_outer, P, P) into (K, n_outer, P, K, n_outer, P) on m1 == m2
     n_pm = K * n_outer * P
@@ -809,9 +821,12 @@ def build_direct_hessian_kernels(
             u_all = x
 
         if (not allow_neg) and npoi > 0:
-            x_phys = jnp.concatenate([jnp.square(u_all[:npoi]), u_all[npoi:]], axis=0)
+            x_phys = jnp.concatenate(
+                [_vk.positivity_square_map(u_all[:npoi]), u_all[npoi:]], axis=0
+            )
             phi_d1 = jnp.concatenate(
-                [2.0 * u_all[:npoi], jnp.ones((npar - npoi,), dtype=dtype)], axis=0
+                [_vk.positivity_square_d1(u_all[:npoi]), jnp.ones((npar - npoi,), dtype=dtype)],
+                axis=0,
             )
             phi_d2 = jnp.concatenate(
                 [jnp.full((npoi,), 2.0, dtype=dtype), jnp.zeros((npar - npoi,), dtype=dtype)],
@@ -845,7 +860,7 @@ def build_direct_hessian_kernels(
                 s_fac = _vk.direct_hessian_log_normal_dq(mu, eta)
                 c_fac = s_fac
             else:  # normal
-                q = norm_obs + eta
+                q = _vk.direct_hessian_normal_q(norm_obs, eta)
                 dq = jnp.ones_like(q)
                 mu = q * rnorm
                 s_fac = rnorm
@@ -924,7 +939,7 @@ def build_direct_hessian_kernels(
                     return jnp.einsum("bp,bps->bs", weight_bp, logk_obs)
                 assert fp is not None
                 M = jnp.einsum("bp,bpk->bk", weight_bp, logk_obs)
-                return M[:, :nsyst] + M[:, nsyst:] * fp[None, :]
+                return _vk.direct_hessian_asym_combine(M[:, :nsyst], M[:, nsyst:], fp[None, :])
 
             if not has_zero_var_procs:
                 J_a_theta = _contract_theta(s_fac)  # (nb, nsyst)
@@ -936,8 +951,12 @@ def build_direct_hessian_kernels(
                 J_a_theta = _contract_theta(jnp.where(zv_mask, 0.0, s_fac))
                 J_z_theta = _contract_theta(jnp.where(zv_mask, s_fac, 0.0))
                 grad_theta = jnp.matmul(g_a, J_a_theta) + jnp.matmul(g_z, J_z_theta)
-                W_a_theta = w_aa[:, None] * J_a_theta + w_az[:, None] * J_z_theta
-                W_z_theta = w_az[:, None] * J_a_theta + w_zz[:, None] * J_z_theta
+                W_a_theta = _vk.direct_hessian_weighted_jac_2ch(
+                    w_aa[:, None], J_a_theta, w_az[:, None], J_z_theta
+                )
+                W_z_theta = _vk.direct_hessian_weighted_jac_2ch(
+                    w_az[:, None], J_a_theta, w_zz[:, None], J_z_theta
+                )
                 H_tt = jnp.matmul(J_a_theta.T, W_a_theta) + jnp.matmul(J_z_theta.T, W_z_theta)
 
             if not is_fisher:
@@ -954,7 +973,9 @@ def build_direct_hessian_kernels(
                             E_p = lk_p
                         else:
                             assert fp is not None
-                            E_p = lk_p[:, :nsyst] + lk_p[:, nsyst:] * fp[None, :]
+                            E_p = _vk.direct_hessian_asym_combine(
+                                lk_p[:, :nsyst], lk_p[:, nsyst:], fp[None, :]
+                            )
                         return H_acc + jnp.matmul((u_p[:, None] * E_p).T, E_p)
 
                     H_tt = jax.lax.fori_loop(0, nproc, _accum_proc, H_tt)
@@ -1009,8 +1030,12 @@ def build_direct_hessian_kernels(
                 J_a_pm = jnp.where(zv_poi, 0.0, J_pm)
                 J_z_pm = jnp.where(zv_poi, J_pm, 0.0)
                 grad_pm = jnp.matmul(g_a, J_a_pm) + jnp.matmul(g_z, J_z_pm)
-                W_a_pm = w_aa[:, None] * J_a_pm + w_az[:, None] * J_z_pm
-                W_z_pm = w_az[:, None] * J_a_pm + w_zz[:, None] * J_z_pm
+                W_a_pm = _vk.direct_hessian_weighted_jac_2ch(
+                    w_aa[:, None], J_a_pm, w_az[:, None], J_z_pm
+                )
+                W_z_pm = _vk.direct_hessian_weighted_jac_2ch(
+                    w_az[:, None], J_a_pm, w_zz[:, None], J_z_pm
+                )
                 H_pp = jnp.matmul(J_a_pm.T, W_a_pm) + jnp.matmul(J_z_pm.T, W_z_pm)
                 if nsyst > 0 and W_a_theta is not None:
                     assert W_z_theta is not None
@@ -1027,7 +1052,7 @@ def build_direct_hessian_kernels(
                     assert fp is not None
                     C0 = jnp.einsum("ba,bas->as", v_poi, logk_obs[:, :npoi, :nsyst])
                     C1 = jnp.einsum("ba,bas->as", v_poi, logk_obs[:, :npoi, nsyst:])
-                    H_pt = H_pt + C0 + C1 * fp[None, :]
+                    H_pt = H_pt + _vk.direct_hessian_asym_combine(C0, C1, fp[None, :])
 
         elif strategy == "abcd":
             assert abcd_spec is not None
@@ -1102,8 +1127,12 @@ def build_direct_hessian_kernels(
                         J_a_mu = jnp.where(zv_poi, 0.0, J_mu)
                         J_z_mu = jnp.where(zv_poi, J_mu, 0.0)
                         g_sub = jnp.matmul(g_a, J_a_mu) + jnp.matmul(g_z, J_z_mu)
-                        W_a_mu = w_aa[:, None] * J_a_mu + w_az[:, None] * J_z_mu
-                        W_z_mu = w_az[:, None] * J_a_mu + w_zz[:, None] * J_z_mu
+                        W_a_mu = _vk.direct_hessian_weighted_jac_2ch(
+                            w_aa[:, None], J_a_mu, w_az[:, None], J_z_mu
+                        )
+                        W_z_mu = _vk.direct_hessian_weighted_jac_2ch(
+                            w_az[:, None], J_a_mu, w_zz[:, None], J_z_mu
+                        )
                         H_sub = jnp.matmul(J_a_mu.T, W_a_mu) + jnp.matmul(J_z_mu.T, W_z_mu)
                         if nsyst > 0 and W_a_theta is not None:
                             assert W_z_theta is not None
@@ -1127,7 +1156,7 @@ def build_direct_hessian_kernels(
                             C1 = jnp.einsum(
                                 "ba,bas->as", v_poi, logk_obs[:, :s_npoi, nsyst:]
                             )
-                            H_st = H_st + C0 + C1 * fp[None, :]
+                            H_st = H_st + _vk.direct_hessian_asym_combine(C0, C1, fp[None, :])
                     mu_info = (idx_arr, W_a_mu, W_z_mu)
                 else:
                     sub_spec = cs["spec"]
@@ -1203,8 +1232,12 @@ def build_direct_hessian_kernels(
                 J_a_pm = jnp.einsum("bp,bpa->ba", q_a, dr_dx)
                 J_z_pm = jnp.einsum("bp,bpa->ba", q_z, dr_dx)
                 grad_pm = jnp.matmul(g_a, J_a_pm) + jnp.matmul(g_z, J_z_pm)
-                W_a_pm = w_aa[:, None] * J_a_pm + w_az[:, None] * J_z_pm
-                W_z_pm = w_az[:, None] * J_a_pm + w_zz[:, None] * J_z_pm
+                W_a_pm = _vk.direct_hessian_weighted_jac_2ch(
+                    w_aa[:, None], J_a_pm, w_az[:, None], J_z_pm
+                )
+                W_z_pm = _vk.direct_hessian_weighted_jac_2ch(
+                    w_az[:, None], J_a_pm, w_zz[:, None], J_z_pm
+                )
                 H_pp = jnp.matmul(J_a_pm.T, W_a_pm) + jnp.matmul(J_z_pm.T, W_z_pm)
                 if nsyst > 0 and W_a_theta is not None:
                     assert W_z_theta is not None
@@ -1229,7 +1262,9 @@ def build_direct_hessian_kernels(
                             E_p = lk_p
                         else:
                             assert fp is not None
-                            E_p = lk_p[:, :nsyst] + lk_p[:, nsyst:] * fp[None, :]
+                            E_p = _vk.direct_hessian_asym_combine(
+                                lk_p[:, :nsyst], lk_p[:, nsyst:], fp[None, :]
+                            )
                         return H_acc + jnp.matmul(V_p.T, E_p)
 
                     H_pt = jax.lax.fori_loop(0, nproc, _accum_pm_theta, H_pt)
@@ -1251,23 +1286,21 @@ def build_direct_hessian_kernels(
         if is_fisher:
             val_total = val_data
             if include_prior:
-                p_idx = jnp.arange(npar, dtype=jnp.int32)
-                H_phys = H_phys.at[p_idx, p_idx].add(cw)
+                H_phys = _vk.direct_hessian_add_diag_prior(H_phys, cw)
         else:
             val_prior = _vk.gaussian_constraint_nll(x_phys, x0, cw)
             val_total = val_data + val_prior
             grad_phys = _vk.direct_hessian_prior_grad(grad_phys, x_phys, x0, cw)
-            p_idx = jnp.arange(npar, dtype=jnp.int32)
-            H_phys = H_phys.at[p_idx, p_idx].add(cw)
+            H_phys = _vk.direct_hessian_add_diag_prior(H_phys, cw)
 
         # 8. Coordinate chain rule for allowNegativeParam=False (x_phys = u^2)
         if phi_d1 is not None:
             grad_out = _vk.direct_hessian_chain_grad(phi_d1, grad_phys)
-            H_out = _vk.direct_hessian_chain_hess(phi_d1, H_phys)
             if not is_fisher:
                 assert phi_d2 is not None
-                p_idx = jnp.arange(npar, dtype=jnp.int32)
-                H_out = H_out.at[p_idx, p_idx].add(phi_d2 * grad_phys)
+                H_out = _vk.direct_hessian_chain_hess_full(phi_d1, phi_d2, grad_phys, H_phys)
+            else:
+                H_out = _vk.direct_hessian_chain_hess(phi_d1, H_phys)
         else:
             grad_out = grad_phys
             H_out = H_phys

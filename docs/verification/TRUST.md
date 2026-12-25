@@ -15,96 +15,80 @@
 
 | Boundary | What Can Go Wrong | How It Is Checked | Files |
 | :--- | :--- | :--- | :---: |
-| **Model Dispatch, FP Execution & AD** | Wrong model selected, floating-point rounding/TF32 loss, or NaN gradients | `hepqual check` (`run` FP64 parity, Taylor `R1`/`R2`, Hessian symmetry, and AD-NaN corner fuzzing) | 7 |
+| **Model Dispatch, FP Execution & AD** | Wrong model selected, floating-point rounding/TF32 loss, or NaN gradients | `hepqual check` (`run` FP64 parity, Taylor `R1`/`R2`, Hessian symmetry, and AD-NaN corner fuzzing) | 9 |
 | **Cache, I/O & Serialization** | Binary ABI drift, stale cache reuse, or malformed HDF5/TFLite output | `boundary_guard.py` (C++17 ABI & sentinels) + round-trip / schema tests | 4 |
-| **FFI & Native Library Bridge** | C-ABI signature mismatch, missing shared library, or unhandled error code | Fail-closed `MissingArtifactError` / error-code tests + `boundary_guard.py` | 1 |
-| **CLI, Diagnostics & Wrappers** | Wrong CLI default, mislabeled plot/table output, or broken packaging | Unit tests, CLI regression tests, and PR review | 60 |
+| **FFI & Native Library Bridge** | C-ABI signature mismatch, missing shared library, or unhandled error code | Fail-closed `MissingArtifactError` / error-code tests + `boundary_guard.py` | 7 |
+| **CLI, Diagnostics & Wrappers** | Wrong CLI default, mislabeled plot/table output, or broken packaging | Unit tests, CLI regression tests, and PR review | 37 |
 
 ## Generated & Byte-Checked Files (Not Hand-Edited Glue)
 
-- `rabbit_jax/_verified_dispatch.py` — emitted from Verus IR; byte-for-byte drift checked in CI.
-- `rabbit_jax/_verified_kernels.py` — emitted from Verus IR; byte-for-byte drift checked in CI.
+- `python/rabbit_jax/_verified_kernels.py` — emitted from Verus IR; byte-for-byte drift checked in CI.
 
 <details><summary>Full File Inventory by Risk Boundary</summary>
 
 ### Model Dispatch, FP Execution & AD
-- `rabbit/constraints/constraints.py`
-- `rabbit/fitter.py`
-- `rabbit/param_models/param_model.py`
-- `rabbit_jax/_verus_native.py`
-- `rabbit_jax/constraints.py`
-- `rabbit_jax/fitter.py`
-- `rabbit_jax/param_models.py`
+- `cuda/codegen_gpu_kernels.py`
+- `python/rabbit_compat/rabbit/constraints/constraints.py`
+- `python/rabbit_compat/rabbit/fitter.py`
+- `python/rabbit_compat/rabbit/param_models/param_model.py`
+- `python/rabbit_jax/_fitter_helpers.py`
+- `python/rabbit_jax/constraints.py`
+- `python/rabbit_jax/fitter.py`
+- `python/rabbit_jax/param_models.py`
+- `python/upstream_param_models.py`
 
 ### Cache, I/O & Serialization
-- `bin/rabbit_text2hdf5.py`
-- `rabbit/io_tools.py`
-- `rabbit/tensorwriter.py`
-- `rabbit_jax/io_and_aux.py`
+- `python/rabbit_compat/bin/rabbit_text2hdf5.py`
+- `python/rabbit_compat/rabbit/io_tools.py`
+- `python/rabbit_compat/rabbit/tensorwriter.py`
+- `python/rabbit_jax/io_and_aux.py`
 
 ### FFI & Native Library Bridge
-- `verus/src/lib.rs`
+- `python/rabbit_verus_cuda.py`
+- `python/rabbit_verus_fit.py`
+- `python/wremnants_rabbit_bridge.py`
+- `src/ffi.rs`
+- `src/lib.rs`
+- `verus_jax/src/emit_jax.rs`
+- `verus_jax/src/main.rs`
 
 ### CLI, Diagnostics & Wrappers
-- `bin/rabbit_fit.py`
-- `rabbit/__init__.py`
-- `rabbit/asymptotic_limits.py`
-- `rabbit/auxiliary.py`
-- `rabbit/bbstat/__init__.py`
-- `rabbit/bbstat/bbstat.py`
-- `rabbit/blinding.py`
-- `rabbit/chi2.py`
-- `rabbit/common.py`
-- `rabbit/constraints/__init__.py`
-- `rabbit/constraints/helpers.py`
-- `rabbit/constraints/postfit.py`
-- `rabbit/constraints/scipy_adapter.py`
-- `rabbit/constraints/warm_start.py`
-- `rabbit/datacard_converter.py`
-- `rabbit/debugdata.py`
-- `rabbit/inputdata.py`
-- `rabbit/mappings/__init__.py`
-- `rabbit/mappings/mapping.py`
-- `rabbit/param_models/__init__.py`
-- `rabbit/param_models/helpers.py`
-- `rabbit/parsing.py`
-- `rabbit/regularization/__init__.py`
-- `rabbit/regularization/regularizer.py`
-- `rabbit/snapshot.py`
-- `rabbit_jax/__init__.py`
-- `rabbit_jax/bbstat.py`
-- `rabbit_jax/bin_dgemm.py`
-- `rabbit_jax/diagnostics.py`
-- `rabbit_jax/gpu_trust_exact.py`
-- `rabbit_jax/hybrid_logk.py`
-- `rabbit_jax/mcstat.py`
-- `tools/hepqual/__init__.py`
-- `tools/hepqual/__main__.py`
-- `tools/hepqual/ad_fuzz.py`
-- `tools/hepqual/adapters/__init__.py`
-- `tools/hepqual/adapters/rabbit.py`
-- `tools/hepqual/audit/__init__.py`
-- `tools/hepqual/audit/diff.py`
-- `tools/hepqual/audit/docs_gen.py`
-- `tools/hepqual/audit/latex_math.py`
-- `tools/hepqual/audit/rust_parse.py`
-- `tools/hepqual/bench.py`
-- `tools/hepqual/check.py`
-- `tools/hepqual/cli.py`
-- `tools/hepqual/compare.py`
-- `tools/hepqual/config.py`
-- `tools/hepqual/contracts.py`
-- `tools/hepqual/delta.py`
-- `tools/hepqual/fuzz.py`
-- `tools/hepqual/guards.py`
-- `tools/hepqual/hardware.py`
-- `tools/hepqual/numerics.py`
-- `tools/hepqual/paths.py`
-- `tools/hepqual/perf.py`
-- `tools/hepqual/receipts.py`
-- `tools/hepqual/review.py`
-- `tools/hepqual/status.py`
-- `tools/ir_ad_fuzzer.py`
-- `tools/verus_audit.py`
+- `cpp/bench_and_verify.cpp`
+- `include/rabbit_verus.hpp`
+- `python/certify_all_rabbit_features.py`
+- `python/rabbit_compat/bin/rabbit_fit.py`
+- `python/rabbit_compat/rabbit/__init__.py`
+- `python/rabbit_compat/rabbit/asymptotic_limits.py`
+- `python/rabbit_compat/rabbit/auxiliary.py`
+- `python/rabbit_compat/rabbit/bbstat/__init__.py`
+- `python/rabbit_compat/rabbit/bbstat/bbstat.py`
+- `python/rabbit_compat/rabbit/blinding.py`
+- `python/rabbit_compat/rabbit/chi2.py`
+- `python/rabbit_compat/rabbit/common.py`
+- `python/rabbit_compat/rabbit/constraints/__init__.py`
+- `python/rabbit_compat/rabbit/constraints/helpers.py`
+- `python/rabbit_compat/rabbit/constraints/postfit.py`
+- `python/rabbit_compat/rabbit/constraints/scipy_adapter.py`
+- `python/rabbit_compat/rabbit/constraints/warm_start.py`
+- `python/rabbit_compat/rabbit/datacard_converter.py`
+- `python/rabbit_compat/rabbit/debugdata.py`
+- `python/rabbit_compat/rabbit/inputdata.py`
+- `python/rabbit_compat/rabbit/mappings/__init__.py`
+- `python/rabbit_compat/rabbit/mappings/mapping.py`
+- `python/rabbit_compat/rabbit/param_models/__init__.py`
+- `python/rabbit_compat/rabbit/param_models/helpers.py`
+- `python/rabbit_compat/rabbit/parsing.py`
+- `python/rabbit_compat/rabbit/regularization/__init__.py`
+- `python/rabbit_compat/rabbit/regularization/regularizer.py`
+- `python/rabbit_compat/rabbit/snapshot.py`
+- `python/rabbit_jax/__init__.py`
+- `python/rabbit_jax/bbstat.py`
+- `python/rabbit_jax/diagnostics.py`
+- `python/rabbit_jax/direct_hessian.py`
+- `python/rabbit_jax/mcstat.py`
+- `python/rabbit_verus.py`
+- `python/run_full_58_upstream_parity.py`
+- `python/run_upstream_rabbit_test_parity.py`
+- `python/verify_1to1_against_rabbit.py`
 
 </details>

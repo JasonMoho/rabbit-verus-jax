@@ -96,8 +96,14 @@ def chi2_pseudo_inverse(
         var = np.maximum(var, eps * vmax)
     else:
         var = np.where(var > 0.0, var, eps * vmax)
-    scale = 1.0 / np.sqrt(var)
-    lam, vecs = np.linalg.eigh(scale[:, None] * cov * scale[None, :])
+    scale = np.asarray(_vk.cov_to_corr_scale(jnp.asarray(var, dtype=jnp.float64)), dtype=np.float64)
+    scaled_cov = np.asarray(
+        _vk.cov_scale_symmetric(
+            jnp.asarray(cov, dtype=jnp.float64), jnp.asarray(scale, dtype=jnp.float64)
+        ),
+        dtype=np.float64,
+    )
+    lam, vecs = np.linalg.eigh(scaled_cov)
     z = vecs.T @ (scale * r)
 
     eigenvalue_scale = float(lam[-1]) if ref_var is None else max(1.0, float(lam[-1]))
@@ -125,7 +131,13 @@ def chi2_pseudo_inverse(
             f"covariance has rank {ndf} of {n}"
         )
 
-    chi2_value = float(np.sum(np.square(z[keep]) / lam[keep]))
+    chi2_value = float(
+        _vk.chi2_from_eigenmodes(
+            jnp.asarray(z, dtype=jnp.float64),
+            jnp.asarray(lam, dtype=jnp.float64),
+            jnp.asarray(keep, dtype=jnp.float64),
+        )
+    )
     return chi2_value, ndf
 
 
@@ -295,11 +307,21 @@ def chi2_fit_response(
             kb2 = np.square(kb_nb * sd.reshape((nbins,) + (1,) * (kb_nb.ndim - 1)))
             curv_nb = curv[:nbins]
             if kb2.ndim == 1:
-                share = np.asarray(_vk.chi2_fit_response_bb_share(jnp.asarray(kb2, dtype=jnp.float64), jnp.asarray(curv_nb, dtype=jnp.float64)), dtype=np.float64)
+                share = np.asarray(
+                    _vk.chi2_fit_response_bb_share(
+                        jnp.asarray(kb2, dtype=jnp.float64),
+                        jnp.asarray(curv_nb, dtype=jnp.float64),
+                    ),
+                    dtype=np.float64,
+                )
             else:
-                ratio = np.where((kb2 > 0.0) & (curv_nb > 0.0), kb2 / np.where(curv_nb > 0.0, curv_nb, 1.0), 0.0)
-                free = (kb2 > 0.0) & ~(curv_nb > 0.0)
-                share = np.where(free.any(axis=-1), 0.0, 1.0 / (1.0 + ratio.sum(axis=-1)))
+                share = np.asarray(
+                    _vk.chi2_fit_response_bb_share_full(
+                        jnp.asarray(kb2, dtype=jnp.float64),
+                        jnp.asarray(curv_nb, dtype=jnp.float64),
+                    ),
+                    dtype=np.float64,
+                )
             blocks_b[1] = blocks_b[1] * np.sqrt(share)
             blocks_k[1] = blocks_k[1] * np.sqrt(share)
 
@@ -428,9 +450,15 @@ def curvature_error(
             + ", ".join(affected)
         )
 
-    scale = np.sqrt(diagonal)
-    normalized = (hess / scale[:, None]) / scale[None, :]
-    normalized = 0.5 * (normalized + normalized.T)
+    inv_scale = np.asarray(
+        _vk.cov_to_corr_scale(jnp.asarray(diagonal, dtype=jnp.float64)), dtype=np.float64
+    )
+    normalized = np.asarray(
+        _vk.cov_scale_symmetric(
+            jnp.asarray(hess, dtype=jnp.float64), jnp.asarray(inv_scale, dtype=jnp.float64)
+        ),
+        dtype=np.float64,
+    )
     values, vectors = np.linalg.eigh(normalized)
     eps_tol = len(values) * np.finfo(hess.dtype).eps * float(np.max(np.abs(values)))
     tolerance = (
@@ -662,7 +690,13 @@ def compute_gaussian_limit(
 
     def residual(mu: float) -> float:
         qmu = float(_vk.gaussian_profile_qmu(jnp.asarray(mu, dtype=jnp.float64), jnp.asarray(mu0, dtype=jnp.float64), jnp.asarray(xobs, dtype=jnp.float64), jnp.asarray(xobs_err, dtype=jnp.float64)))
-        qa = ((mu - mu0) / xerr) ** 2
+        qa = float(
+            _vk.gaussian_asimov_q(
+                jnp.asarray(mu, dtype=jnp.float64),
+                jnp.asarray(mu0, dtype=jnp.float64),
+                jnp.asarray(xerr, dtype=jnp.float64),
+            )
+        )
         return _log_cls(qmu, qa) - log_alpha
 
     limit = _upper_crossing(residual, max(float(xobs), float(mu0)), float(xerr))
@@ -685,8 +719,18 @@ def condition_external_gaussian(
     He = np.atleast_2d(np.asarray(ext_precision, dtype=np.float64))
     mp = np.atleast_1d(np.asarray(prior_mean, dtype=np.float64))
     me = np.atleast_1d(np.asarray(ext_mean, dtype=np.float64))
-    H_comb = 0.5 * ((Hp + He) + (Hp + He).T)
-    rhs = Hp @ mp + He @ me
+    Hp_j = jnp.asarray(Hp, dtype=jnp.float64)
+    He_j = jnp.asarray(He, dtype=jnp.float64)
+    H_comb = np.asarray(_vk.external_gaussian_combine_prec(Hp_j, He_j), dtype=np.float64)
+    rhs = np.asarray(
+        _vk.external_gaussian_combine_rhs(
+            Hp_j,
+            jnp.asarray(mp, dtype=jnp.float64),
+            He_j,
+            jnp.asarray(me, dtype=jnp.float64),
+        ),
+        dtype=np.float64,
+    )
     mean_comb = np.linalg.solve(H_comb, rhs)
     return H_comb, mean_comb
 

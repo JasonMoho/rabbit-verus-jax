@@ -131,7 +131,7 @@ class JaxParamModel:
         paramdefault_j = jnp.asarray(paramdefault, dtype=self.indata.dtype)
         poi_part = paramdefault_j[: self.npoi]
         nui_part = paramdefault_j[self.npoi :]
-        xpoi_part = poi_part if allowNegativeParam else jnp.sqrt(poi_part)
+        xpoi_part = poi_part if allowNegativeParam else _vk.positivity_sqrt_init(poi_part)
         self.xparamdefault = jnp.concatenate([xpoi_part, nui_part], axis=0)
 
 
@@ -526,7 +526,7 @@ class SaturatedProjectModel(JaxParamModel):
         self.is_linear = self.nparams == 0
 
         self.set_param_default(expectSignal)
-        self.xparamdefault = jnp.sqrt(self.xparamdefault)
+        self.xparamdefault = _vk.positivity_sqrt_init(self.xparamdefault)
 
     def compute(self, param: jax.Array, full: bool = False) -> jax.Array:
         param = jnp.asarray(param, dtype=self.indata.dtype)
@@ -539,7 +539,7 @@ class SaturatedProjectModel(JaxParamModel):
                 nbins = self.nbins_channel[k]
                 iparam = jnp.concatenate(
                     [
-                        jnp.square(param[start : start + nbins]),
+                        _vk.positivity_square_map(param[start : start + nbins]),
                         jnp.ones((1,), dtype=self.indata.dtype),
                     ],
                     axis=0,
@@ -646,7 +646,9 @@ class AxisNormModel(JaxParamModel):
                 if len(matches) == 0:
                     raise ValueError(f"{encoded} not in list of params: {self.params}")
                 paramdefault[int(matches[0])] = float(value)
-        self.xparamdefault = jnp.asarray(np.sqrt(paramdefault), dtype=self.indata.dtype)
+        self.xparamdefault = _vk.positivity_sqrt_init(
+            jnp.asarray(paramdefault, dtype=self.indata.dtype)
+        )
 
         self._reshape = tuple(
             a.size if a.name in self.requested_axis_names else 1 for a in axes
@@ -667,7 +669,7 @@ class AxisNormModel(JaxParamModel):
                     ipoi = param[i * self.n_cell : (i + 1) * self.n_cell]
                     scaling = jnp.reshape(
                         jnp.broadcast_to(
-                            jnp.reshape(jnp.square(ipoi), self._reshape),
+                            jnp.reshape(_vk.positivity_square_map(ipoi), self._reshape),
                             self._shape_input,
                         ),
                         (-1, 1),
@@ -964,23 +966,23 @@ class AxisExpPolyModel(JaxParamModel):
 
         basis: list[np.ndarray] = []
         for k in range(1, self.order + 1):
-            v = t.astype(np.float64) ** k
-            v = v - v.mean()
+            v_j = _vk.gram_schmidt_center(
+                jnp.asarray(t.astype(np.float64) ** k, dtype=jnp.float64)
+            )
             for u in basis:
-                v = np.asarray(
-                    _vk.gram_schmidt_project_step(
-                        jnp.asarray(v, dtype=jnp.float64),
-                        jnp.asarray(u, dtype=jnp.float64),
-                    ),
-                    dtype=np.float64,
+                v_j = _vk.gram_schmidt_project_step(
+                    v_j,
+                    jnp.asarray(u, dtype=jnp.float64),
                 )
-            nrm = float(np.sqrt(np.mean(v * v)))
+            nrm = float(_vk.gram_schmidt_rms_norm(v_j))
             if nrm < 1e-12:
                 raise ValueError(
                     f"Order {k} is degenerate on this shape axis "
                     f"({len(centers)} bins): the basis collapsed. Lower the order."
                 )
-            basis.append(v / nrm)
+            basis.append(
+                np.asarray(_vk.gram_schmidt_normalize_by_rms(v_j, nrm), dtype=np.float64)
+            )
         self.p_k = [jnp.asarray(v, dtype=indata.dtype) for v in basis]
 
         self.basis_max_overlap = max(
@@ -1132,7 +1134,7 @@ class AxisBernsteinModel(JaxParamModel):
 
         self.allowNegativeParam = True
         self.is_linear = False
-        _softplus_inv_1 = float(np.log(np.exp(1.0) - 1.0))
+        _softplus_inv_1 = float(_vk.softplus_inv_pos(jnp.asarray(1.0, dtype=jnp.float64)))
         self.xparamdefault = jnp.full((self.npoi,), _softplus_inv_1, dtype=indata.dtype)
 
     def compute(self, param: jax.Array, full: bool = False) -> jax.Array:
@@ -1597,13 +1599,13 @@ class ABCD(JaxParamModel):
     def compute(self, param: jax.Array, full: bool = False) -> jax.Array:
         param = jnp.asarray(param, dtype=self.indata.dtype)
         n = self.n_bins
-        a = jnp.square(param[:n])
-        b = jnp.square(param[n : 2 * n])
-        c = jnp.square(param[2 * n :])
+        a = _vk.positivity_square_map(param[:n])
+        b = _vk.positivity_square_map(param[n : 2 * n])
+        c = _vk.positivity_square_map(param[2 * n :])
 
         d = _vk.abcd_predict_d(a, b, c)
         if self.yield_correction:
-            d = d * self.mc_factor_D
+            d = _vk.abcd_apply_yield_corr(d, self.mc_factor_D)
 
         nbins = int(self.indata.nbinsfull if full else self.indata.nbins)
         region_vals = {"A": a, "B": b, "C": c, "D": d}
@@ -1770,15 +1772,15 @@ class ExtendedABCD(JaxParamModel):
     def compute(self, param: jax.Array, full: bool = False) -> jax.Array:
         param = jnp.asarray(param, dtype=self.indata.dtype)
         n = self.n_bins
-        a = jnp.square(param[0 * n : 1 * n])
-        b = jnp.square(param[1 * n : 2 * n])
-        c = jnp.square(param[2 * n : 3 * n])
-        ax = jnp.square(param[3 * n : 4 * n])
-        bx = jnp.square(param[4 * n :])
+        a = _vk.positivity_square_map(param[0 * n : 1 * n])
+        b = _vk.positivity_square_map(param[1 * n : 2 * n])
+        c = _vk.positivity_square_map(param[2 * n : 3 * n])
+        ax = _vk.positivity_square_map(param[3 * n : 4 * n])
+        bx = _vk.positivity_square_map(param[4 * n :])
 
         d = _vk.extended_abcd_predict_d(a, b, c, ax, bx)
         if self.yield_correction:
-            d = d * self.mc_factor_D
+            d = _vk.abcd_apply_yield_corr(d, self.mc_factor_D)
 
         nbins = int(self.indata.nbinsfull if full else self.indata.nbins)
         region_vals = {"A": a, "B": b, "C": c, "D": d, "Ax": ax, "Bx": bx}
@@ -2047,7 +2049,7 @@ class SmoothABCD(JaxParamModel):
         a_flat, b_flat, c_flat = vals_all[0], vals_all[1], vals_all[2]
         d_flat = _vk.abcd_predict_d(a_flat, b_flat, c_flat)
         if self.yield_correction:
-            d_flat = d_flat * self.mc_factor_D
+            d_flat = _vk.abcd_apply_yield_corr(d_flat, self.mc_factor_D)
 
         nbins = int(self.indata.nbinsfull if full else self.indata.nbins)
         region_vals = {"A": a_flat, "B": b_flat, "C": c_flat, "D": d_flat}
@@ -2324,7 +2326,7 @@ class SmoothExtendedABCD(JaxParamModel):
         )
         d_flat = _vk.extended_abcd_predict_d(a_flat, b_flat, c_flat, ax_flat, bx_flat)
         if self.yield_correction:
-            d_flat = d_flat * self.mc_factor_D
+            d_flat = _vk.abcd_apply_yield_corr(d_flat, self.mc_factor_D)
 
         nbins = int(self.indata.nbinsfull if full else self.indata.nbins)
         region_vals = {

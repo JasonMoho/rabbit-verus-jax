@@ -274,7 +274,11 @@ def seed_fit_hess_from(
                 h_sat[col_i, :] = row_v
                 h_sat[:, col_i] = row_v
 
-    h_sat = 0.5 * (h_sat + h_sat.T)
+    h_sat = np.array(
+        _vk.direct_hessian_symmetrize(jnp.asarray(h_sat, dtype=fitter.dtype)),
+        dtype=np.float64,
+        copy=True,
+    )
     h_sat[fitter.frozen_mask, :] = 0.0
     h_sat[:, fitter.frozen_mask] = 0.0
     if not np.all(np.isfinite(h_sat)):
@@ -314,7 +318,12 @@ def global_impacts_parms(fitter: Any) -> tuple[np.ndarray, np.ndarray]:
     sgroup_idxs = getattr(fitter.indata, "systgroupidxs", [])
     for g_idx, members in enumerate(sgroup_idxs):
         if len(members) > 0:
-            grouped[:, g_idx] = np.sqrt(np.sum(imp_syst[:, members] ** 2, axis=1))
+            grouped[:, g_idx] = np.asarray(
+                _vk.grouped_quadrature_impact(
+                    jnp.asarray(imp_syst[:, members], dtype=fitter.dtype)
+                ),
+                dtype=np.float64,
+            )
 
     # Bin-by-bin stat global impact via exact JAX Jacobian d(grad_x)/d(beta0)
     var_bb = np.zeros(n_t, dtype=np.float64)
@@ -328,8 +337,17 @@ def global_impacts_parms(fitter: Any) -> tuple[np.ndarray, np.ndarray]:
         jac_b0 = jac_b0.reshape((fitter.npar, -1))
         var_b0 = np.asarray(fitter.bbstat.residuals_beta0_variance(beta0_j), dtype=np.float64).ravel()
         dx_db0 = -cov_t @ jac_b0  # (n_t, n_beta)
-        var_bb = np.sum((dx_db0 ** 2) * var_b0[None, :], axis=1)
-    grouped[:, n_groups + 1] = np.sqrt(np.maximum(var_bb, 0.0))
+        var_bb = np.asarray(
+            _vk.global_impacts_bb_var(
+                jnp.asarray(dx_db0, dtype=fitter.dtype),
+                jnp.asarray(var_b0[None, :], dtype=fitter.dtype),
+            ),
+            dtype=np.float64,
+        )
+    grouped[:, n_groups + 1] = np.asarray(
+        _vk.positivity_sqrt_init(jnp.asarray(var_bb, dtype=fitter.dtype)),
+        dtype=np.float64,
+    )
 
     # Data stat remainder (clamped >= 0, Verus-verified kernel)
     var_tot = np.array([fitter.cov[t, t] for t in targets], dtype=np.float64)
@@ -372,7 +390,10 @@ def chi2_mapping_response(
         if varnobs_j is not None
         else np.maximum(fitter.nobs_np, 0.0)
     )
-    var_x0 = np.where(fitter.cw_np > 0.0, 1.0 / np.where(fitter.cw_np > 0.0, fitter.cw_np, 1.0), 0.0)
+    var_x0 = np.asarray(
+        _vk.inv_precision_to_var(jnp.asarray(fitter.cw_np, dtype=fitter.dtype)),
+        dtype=np.float64,
+    )
     return chi2_fit_response(
         res=terms["res"],
         res_n=terms["res_n"],
@@ -411,7 +432,10 @@ def toyassign(
     # Independent normal draws per constrained nuisance centre x0
     x0_new = fitter.x.copy()
     con = fitter.cw_np > 0.0
-    std_x0 = np.where(con, 1.0 / np.sqrt(np.where(con, fitter.cw_np, 1.0)), 0.0)
+    std_x0 = np.asarray(
+        _vk.cov_to_corr_scale(jnp.asarray(fitter.cw_np, dtype=fitter.dtype)),
+        dtype=np.float64,
+    )
     x0_new = x0_new + gen.normal(0.0, 1.0, size=fitter.npar) * std_x0
     fitter.x0 = x0_new
 

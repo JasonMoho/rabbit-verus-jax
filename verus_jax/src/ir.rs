@@ -71,6 +71,8 @@ pub enum Expr {
     EinsumQuad(usize, usize),
     SumAll(usize),
     SumLast(usize),
+    AnyLast(usize),
+    Diag(usize),
     Concat0(usize, usize),
     ExpandLast(usize),
     ExpandFirst(usize),
@@ -126,6 +128,8 @@ pub open spec fn spec_expr_scoped(e: Expr, bound: nat) -> bool {
         | Expr::Not(a)
         | Expr::SumAll(a)
         | Expr::SumLast(a)
+        | Expr::AnyLast(a)
+        | Expr::Diag(a)
         | Expr::ExpandLast(a)
         | Expr::ExpandFirst(a) => (a as nat) < bound,
 
@@ -310,11 +314,23 @@ pub open spec fn spec_infer_expr_rank(e: Expr, ranks: Seq<Rank>) -> Option<Rank>
         Expr::SumAll(a) => {
             if (a as int) < ranks.len() { Some(Rank::Scalar) } else { None }
         },
-        Expr::SumLast(a) => {
+        Expr::SumLast(a) | Expr::AnyLast(a) => {
             if (a as int) < ranks.len() {
                 match ranks[a as int] {
                     Rank::Mat2D => Some(Rank::Vec1D),
                     Rank::Vec1D => Some(Rank::Scalar),
+                    Rank::Any => Some(Rank::Any),
+                    Rank::Scalar => None,
+                }
+            } else {
+                None
+            }
+        },
+        Expr::Diag(a) => {
+            if (a as int) < ranks.len() {
+                match ranks[a as int] {
+                    Rank::Vec1D => Some(Rank::Mat2D),
+                    Rank::Mat2D => Some(Rank::Vec1D),
                     Rank::Any => Some(Rank::Any),
                     Rank::Scalar => None,
                 }
@@ -834,6 +850,16 @@ impl KernelBuilder {
             final(self).reg_ranks@ == old(self).reg_ranks@.push(Rank::Vec1D), r.rank == Rank::Vec1D, final(self).has(r),
     { self.emit_raw(Expr::MatMul(m.id, v.id), Rank::Vec1D) }
 
+    pub fn matmul_mm(&mut self, a: Reg, b: Reg) -> (r: Reg)
+        requires
+            old(self).wf(), old(self).len() < 10000,
+            old(self).has(a), old(self).has(b),
+            a.rank == Rank::Mat2D, b.rank == Rank::Mat2D,
+        ensures
+            final(self).wf(), final(self).name_id == old(self).name_id, final(self).n_params == old(self).n_params,
+            final(self).reg_ranks@ == old(self).reg_ranks@.push(Rank::Mat2D), r.rank == Rank::Mat2D, final(self).has(r),
+    { self.emit_raw(Expr::MatMul(a.id, b.id), Rank::Mat2D) }
+
     pub fn matmul_any(&mut self, a: Reg, b: Reg) -> (r: Reg)
         requires
             old(self).wf(), old(self).len() < 10000,
@@ -843,6 +869,27 @@ impl KernelBuilder {
             final(self).wf(), final(self).name_id == old(self).name_id, final(self).n_params == old(self).n_params,
             final(self).reg_ranks@ == old(self).reg_ranks@.push(Rank::Any), r.rank == Rank::Any, final(self).has(r),
     { self.emit_raw(Expr::MatMul(a.id, b.id), Rank::Any) }
+
+    pub fn diag_1d_to_2d(&mut self, a: Reg) -> (r: Reg)
+        requires old(self).wf(), old(self).len() < 10000, old(self).has(a), a.rank == Rank::Vec1D,
+        ensures
+            final(self).wf(), final(self).name_id == old(self).name_id, final(self).n_params == old(self).n_params,
+            final(self).reg_ranks@ == old(self).reg_ranks@.push(Rank::Mat2D), r.rank == Rank::Mat2D, final(self).has(r),
+    { self.emit_raw(Expr::Diag(a.id), Rank::Mat2D) }
+
+    pub fn diag_2d_to_1d(&mut self, a: Reg) -> (r: Reg)
+        requires old(self).wf(), old(self).len() < 10000, old(self).has(a), a.rank == Rank::Mat2D,
+        ensures
+            final(self).wf(), final(self).name_id == old(self).name_id, final(self).n_params == old(self).n_params,
+            final(self).reg_ranks@ == old(self).reg_ranks@.push(Rank::Vec1D), r.rank == Rank::Vec1D, final(self).has(r),
+    { self.emit_raw(Expr::Diag(a.id), Rank::Vec1D) }
+
+    pub fn any_last_any(&mut self, a: Reg) -> (r: Reg)
+        requires old(self).wf(), old(self).len() < 10000, old(self).has(a), a.rank == Rank::Any,
+        ensures
+            final(self).wf(), final(self).name_id == old(self).name_id, final(self).n_params == old(self).n_params,
+            final(self).reg_ranks@ == old(self).reg_ranks@.push(Rank::Any), r.rank == Rank::Any, final(self).has(r),
+    { self.emit_raw(Expr::AnyLast(a.id), Rank::Any) }
 
     pub fn einsum_quad(&mut self, v: Reg, m: Reg) -> (r: Reg)
         requires

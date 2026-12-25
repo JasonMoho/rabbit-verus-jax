@@ -18,16 +18,17 @@
 | :--- | :--- | :--- |
 | Array/slice bounds & 64-bit integer overflow | **PROVED** | Verified by Verus across Rust core modules (0 `assume`/`admit`/`external_body`) |
 | No `unsafe` inside verified core | **PROVED** | 0 `unsafe` blocks in verified Rust (FFI shims isolated outside proofs) |
-| Emitted Python/JAX matches Verus IR | **PROVED + BYTE-CHECKED** | 27 formulas structurally well-scoped and byte-checked in CI |
+| Emitted Python/JAX matches Verus IR | **PROVED + BYTE-CHECKED** | 163 formulas structurally well-scoped and byte-checked in CI |
 | Sparse/dense layout & indexing equivalence | **PROVED** | Machine-checked Verus equivalence lemmas |
 | Floating-point math, derivatives & GPU codegen | **QUALIFIED BY `hepqual`** | FP64 reference parity, multi-scale Taylor `R1`/`R2`, XLA memory & work budgets |
-| Runtime glue, I/O & wrappers outside proof | **TESTED / REVIEWED** | [Risk-boundary guide (`TRUST.md`)](TRUST.md) (5 core + 66 wrapper files) |
+| Runtime glue, I/O & wrappers outside proof | **TESTED / REVIEWED** | [Risk-boundary guide (`TRUST.md`)](TRUST.md) (8 core + 45 wrapper files) |
 
-## Verus-Emitted Model Families (27 formulas)
+## Verus-Emitted Model Families (163 formulas)
 
 | Physics Family | Formulas | Recorded Parity Note |
 | :--- | :---: | :--- |
-| [Barlow–Beeston Bin-by-Bin Uncertainties](models/barlow_beeston_bin_by_bin_uncertainties.md) | 15 | KKT optimality proved; matches TF2 lite/full fits across 18k bins |
-| [Systematic Morphing & Expected Yields](models/systematic_morphing_expected_yields.md) | 5 | Sparse/dense systematic packing matches dense TF2 table bit-for-bit |
-| [Likelihoods & Nuisance Constraints](models/likelihoods_nuisance_constraints.md) | 5 | Baker-Cousins saturated NLL matches TF2 to 1e-12; delta m_W = 1.4e-5 MeV |
-| [Parameter Impacts](models/parameter_impacts.md) | 2 | Global & nuisance impacts match TF2 on CMS W-mass fits |
+| [Barlow–Beeston Bin-by-Bin Uncertainties](models/barlow_beeston_bin_by_bin_uncertainties.md) | 49 | KKT optimality proved; matches TF2 lite/full fits across 18k bins |
+| [Systematic Morphing & Expected Yields](models/systematic_morphing_expected_yields.md) | 7 | Sparse/dense systematic packing matches dense TF2 table bit-for-bit |
+| [Likelihoods & Nuisance Constraints](models/likelihoods_nuisance_constraints.md) | 12 | Baker-Cousins saturated NLL matches TF2 to 1e-12; delta m_W = 1.4e-5 MeV |
+| [Parameter Impacts](models/parameter_impacts.md) | 3 | Global & nuisance impacts match TF2 on CMS W-mass fits |
+| [Other Verified Formulas](models/other_verified_formulas.md) | 92 | Checked by `hepqual` / unit tests |

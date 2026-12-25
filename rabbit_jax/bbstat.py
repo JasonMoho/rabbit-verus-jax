@@ -94,8 +94,7 @@ def gamma_full_threshold_profile(
     free = ~betamask & ~at_min & ~zero_centre
     den = kstat - norm * r_min[..., None]
     diverges = free & (den <= 0.0)
-    den_safe = jnp.where(free & ~diverges, den, jnp.ones_like(den))
-    beta = jnp.where(free, kstat * beta0 / den_safe, beta0)
+    beta = _vk.bb_gamma_full_thresh_beta(kstat, beta0, norm, r_min[..., None], free)
     beta = jnp.where(at_min, jnp.zeros_like(beta), beta)
     nu_rest = jnp.sum(beta * norm, axis=-1)
 
@@ -107,9 +106,7 @@ def gamma_full_threshold_profile(
     )
 
     norm_min = jnp.sum(jnp.where(at_min, norm, jnp.zeros_like(norm)), axis=-1)
-    beta_min = jnp.where(
-        on_threshold, threshold - nu_rest, jnp.zeros_like(nu_rest)
-    ) / jnp.where(on_threshold, norm_min, jnp.ones_like(norm_min))
+    beta_min = _vk.bb_gamma_full_thresh_beta_min(threshold, nu_rest, norm_min, on_threshold)
     beta = jnp.where(at_min, beta_min[..., None], beta)
 
     newton_beta0 = jnp.where(
@@ -145,10 +142,9 @@ def subtract_beta_variation_variance(
         )
     sumw2 = np.asarray(sumw2_dest, dtype=np.float64)
     explained = np.sum(np.square(var_arr, dtype=np.float64), axis=-1)
-    remaining = sumw2 - explained
+    raw_rem = sumw2 - explained
     tol = tol_rel * np.abs(sumw2)
-    remaining = np.where(np.abs(remaining) <= tol, 0.0, remaining)
-    negative = remaining < 0.0
+    negative = (raw_rem < 0.0) & (np.abs(raw_rem) > tol)
     if np.any(negative):
         with np.errstate(divide="ignore"):
             excess = explained[negative] / sumw2[negative] - 1.0
@@ -157,7 +153,14 @@ def subtract_beta_variation_variance(
             f"in {int(np.sum(negative))} bin(s) (by up to {float(np.max(excess)):.3g} of "
             "it), set its remaining variance there to 0"
         )
-        remaining = np.where(negative, 0.0, remaining)
+    remaining = np.asarray(
+        _vk.bb_subtract_betavar_variance(
+            jnp.asarray(sumw2, dtype=jnp.float64),
+            jnp.asarray(explained, dtype=jnp.float64),
+            float(tol_rel),
+        ),
+        dtype=np.float64,
+    )
     return remaining.astype(np.asarray(sumw2_dest).dtype)
 
 
@@ -190,29 +193,19 @@ def _make_gamma_full_newton_solver(betamask: jax.Array, chisq_fit: bool):
         nobs: jax.Array,
         aux: jax.Array,
     ) -> jax.Array:
-        x = threshold + jnp.exp(u)
+        x = _vk.bb_gamma_full_log_param_x(threshold, u)
         if chisq_fit:
             den = _vk.bb_gamma_full_chisq_den(x, nobs, aux, norm_profile, kstat)
         else:
             den = _vk.bb_gamma_full_poisson_den(x, nobs, norm_profile, kstat)
         beta = gamma_full_beta(kstat, beta0, den)
         beta = jnp.where(betamask, beta0, beta)
-        betasafe = jnp.where(beta0 == 0.0, jnp.ones_like(beta), beta)
-        logbeta = jnp.log(betasafe)
         new_nexp = jnp.sum(beta * norm_profile, axis=-1)
         if chisq_fit:
-            varnobs = aux
-            # jnp.square (not **2) keeps 3rd derivative smooth (0) at r == 0.
-            ln = 0.5 * jnp.square(new_nexp - nobs) / varnobs
+            ln = _vk.bb_per_bin_chisq_nll(new_nexp, nobs, aux)
         else:
-            lognobs = aux
-            nexpsafe = jnp.where(nobs == 0.0, jnp.ones_like(new_nexp), new_nexp)
-            lognexp = jnp.log(nexpsafe)
-            ln = new_nexp - nobs - nobs * (lognexp - lognobs)
-        lbeta = jnp.sum(
-            kstat * (beta - beta0) - kstat * beta0 * (logbeta - logbeta0),
-            axis=-1,
-        )
+            ln = _vk.bb_per_bin_poisson_nll(new_nexp, nobs)
+        lbeta = _vk.bb_per_bin_lbeta_gamma(beta, beta0, logbeta0, kstat)
         return ln + lbeta
 
     def grad_u(
@@ -283,7 +276,7 @@ def _make_gamma_full_newton_solver(betamask: jax.Array, chisq_fit: bool):
         u_star = _solve_u(*primals)
         _, dF_dz = jax.jvp(lambda *args: grad_u(u_star, *args), primals, tangents)
         dF_du = hess_u(u_star, *primals)
-        du = -dF_dz / jnp.maximum(dF_du, 1e-8)
+        du = _vk.bb_gamma_full_implicit_jvp(dF_dz, dF_du)
         return u_star, du
 
     return _solve_u
@@ -529,11 +522,11 @@ class JaxBinByBinStat:
                 eye = jnp.eye(self.data_cov_inv.shape[0], dtype=self.data_cov_inv.dtype)
                 if self.binByBinStatMode == "lite" and not self.dynamic:
                     s_vec = self.sbeta[:nb]
-                    mat = (s_vec[:, None] * self.data_cov_inv) * s_vec[None, :] + eye
+                    mat = _vk.bb_cov_normal_add_lite_system_a(s_vec, self.data_cov_inv)
                     self.betaauxlu = jsp_linalg.lu_factor(mat)
                 elif self.binByBinStatMode == "full":
                     varbetasum = jnp.sum(self.varbeta[:nb], axis=1)
-                    mat = varbetasum[:, None] * self.data_cov_inv + eye
+                    mat = _vk.bb_cov_normal_full_system_a(varbetasum, self.data_cov_inv)
                     self.betaauxlu = jsp_linalg.lu_factor(mat)
 
     # --- helpers -----------------------------------------------------------
@@ -683,14 +676,7 @@ class JaxBinByBinStat:
         else:  # normal-additive
             if not full_nll:
                 return _vk.bb_lbeta_normal_add_reduced(beta, b0)
-            lbeta = 0.5 * jnp.square(beta - b0)
-            sigma2 = 1.0 / self.kstat
-            lbeta = (
-                lbeta
-                + jnp.asarray(sigma2.shape, dtype=self.dtype) * 0.9189385332046727
-                + 0.5 * jnp.log(sigma2)
-            )
-            return jnp.sum(lbeta)
+            return _vk.bb_lbeta_normal_add_full(beta, b0, self.kstat)
 
     # --- dynamic variance helpers (1:1 with --binByBinStatDynamic) ---------
 
@@ -786,7 +772,7 @@ class JaxBinByBinStat:
             if self.dynamic and self.binByBinStatType != "normal-additive":
                 assert s_dyn is not None
                 s = s_dyn[:nbins]
-                n_zero_var = n_zero_var + n_active * (1.0 - s)
+                n_zero_var = _vk.bb_dynamic_split_zero_var(n_zero_var, n_active, s)
                 n_active = n_active * s
 
             n_active_safe = jnp.where(
@@ -829,7 +815,7 @@ class JaxBinByBinStat:
                             jnp.where(has_min_f, min_f_raw, jnp.zeros_like(min_f_raw)),
                             jnp.zeros_like(min_f_raw),
                         )
-                        threshold = nobs_j - varnobs_j * min_f
+                        threshold = _vk.bb_gamma_full_chisq_threshold(nobs_j, varnobs_j, min_f)
 
                         on_threshold, beta_threshold, newton_beta0 = (
                             gamma_full_threshold_profile(
@@ -845,7 +831,7 @@ class JaxBinByBinStat:
                             nobs_j,
                             varnobs_j,
                         )
-                        x_sol = threshold + jnp.exp(u_sol)
+                        x_sol = _vk.bb_gamma_full_log_param_x(threshold, u_sol)
                         den_sol = _vk.bb_gamma_full_chisq_den(
                             x_sol, nobs_j, varnobs_j, norm_profile, kstat
                         )
@@ -878,17 +864,13 @@ class JaxBinByBinStat:
 
             elif self.covarianceFit:
                 assert self.data_cov_inv is not None
-                eye = jnp.eye(self.data_cov_inv.shape[0], dtype=self.data_cov_inv.dtype)
                 if self.binByBinStatType == "normal-multiplicative":
                     if self.binByBinStatMode == "lite":
-                        A = (
-                            (n_active_safe[:, None] * self.data_cov_inv)
-                            * n_active_safe[None, :]
-                            + jnp.diag(kstat)
+                        A = _vk.bb_cov_normal_mult_lite_system_a(
+                            n_active_safe, self.data_cov_inv, kstat
                         )
-                        b_vec = (
-                            n_active_safe * (self.data_cov_inv @ (nobs_j - n_zero_var))
-                            + kstat * b0
+                        b_vec = _vk.bb_cov_normal_mult_lite_rhs(
+                            n_active_safe, n_zero_var, nobs_j, self.data_cov_inv, kstat, b0
                         )
                         beta = jnp.linalg.solve(A, b_vec)
                         beta = jnp.where(betamask, b0, beta)
@@ -902,8 +884,14 @@ class JaxBinByBinStat:
                             jnp.square(norm_profile) / kstat,
                         )
                         n2kstatsum = jnp.sum(n2kstat, axis=1)
-                        A = n2kstatsum[:, None] * self.data_cov_inv + eye
-                        b_vec = n2kstatsum * (self.data_cov_inv @ nobs_j) + nbeta0
+                        A = _vk.bb_cov_normal_full_system_a(n2kstatsum, self.data_cov_inv)
+                        b_vec = _vk.bb_cov_normal_full_rhs(
+                            n2kstatsum,
+                            jnp.zeros_like(nobs_j),
+                            nobs_j,
+                            self.data_cov_inv,
+                            nbeta0,
+                        )
                         nbeta = jnp.linalg.solve(A, b_vec)
                         beta = b0 - (norm_profile / kstat) * (
                             self.data_cov_inv @ (nbeta - nobs_j)
@@ -913,11 +901,11 @@ class JaxBinByBinStat:
                 else:  # normal-additive
                     sbeta = sbeta_profile
                     if self.binByBinStatMode == "lite":
-                        rhs = (
-                            sbeta * (self.data_cov_inv @ (nobs_j - nexp_profile)) + b0
+                        rhs = _vk.bb_cov_normal_add_lite_rhs(
+                            sbeta, nexp_profile, nobs_j, self.data_cov_inv, b0
                         )
                         if self.dynamic or self.betaauxlu is None:
-                            A = (sbeta[:, None] * self.data_cov_inv) * sbeta[None, :] + eye
+                            A = _vk.bb_cov_normal_add_lite_system_a(sbeta, self.data_cov_inv)
                             beta = jnp.linalg.solve(A, rhs)
                         else:
                             beta = jsp_linalg.lu_solve(self.betaauxlu, rhs)
@@ -925,9 +913,8 @@ class JaxBinByBinStat:
                         assert self.betaauxlu is not None
                         sbetabeta0sum = jnp.sum(sbeta * b0, axis=1)
                         varbetasum = jnp.sum(varbeta, axis=1)
-                        rhs = (
-                            varbetasum * (self.data_cov_inv @ (nobs_j - nexp_profile))
-                            + sbetabeta0sum
+                        rhs = _vk.bb_cov_normal_full_rhs(
+                            varbetasum, nexp_profile, nobs_j, self.data_cov_inv, sbetabeta0sum
                         )
                         nbeta = jsp_linalg.lu_solve(self.betaauxlu, rhs)
                         beta = b0 - sbeta * (
@@ -955,10 +942,8 @@ class JaxBinByBinStat:
                         )
                         min_1pr = jnp.min(1.0 + ratio, axis=1)
                         has_min = ~jnp.isinf(min_1pr)
-                        threshold = jnp.where(
-                            has_min,
-                            nobs_j / jnp.where(has_min, min_1pr, jnp.ones_like(min_1pr)),
-                            jnp.zeros_like(nobs_j),
+                        threshold = _vk.bb_gamma_full_poisson_threshold(
+                            nobs_j, min_1pr, has_min
                         )
 
                         on_threshold, beta_threshold, newton_beta0 = (
@@ -975,7 +960,7 @@ class JaxBinByBinStat:
                             nobs_j,
                             lognobs_j,
                         )
-                        x_sol = threshold + jnp.exp(u_sol)
+                        x_sol = _vk.bb_gamma_full_log_param_x(threshold, u_sol)
                         den_sol = _vk.bb_gamma_full_poisson_den(
                             x_sol, nobs_j, norm_profile, kstat
                         )
@@ -1034,19 +1019,15 @@ class JaxBinByBinStat:
                         else self.indata.norm
                     )
                     n0 = jnp.asarray(n0, dtype=self.dtype)
-                    sbeta_bv = jnp.sqrt(self.kstat[:nbins])
-                    dbeta = sbeta_bv * (betasel[:nbins] - 1.0)
-                    dbeta = jnp.where(
-                        self.betamask[:nbins], jnp.zeros_like(dbeta), dbeta
+                    dbeta = _vk.bb_betavar_dbeta(
+                        betasel[:nbins], self.kstat[:nbins], self.betamask[:nbins]
                     )
                     var = jnp.einsum(
                         "ijk,jk->ik",
                         jnp.asarray(self.indata.betavar, dtype=self.dtype),
                         dbeta,
                     )
-                    safe_n0 = jnp.where(n0 > 0.0, n0, 1.0)
-                    ratio = var / safe_n0
-                    norm_j = jnp.where(n0 > 0.0, norm_j * (1.0 + ratio), norm_j)
+                    norm_j = _vk.bb_betavar_apply_norm(norm_j, n0, var)
                 norm_j = jnp.where(betamask_sel, norm_j, betasel * norm_j)
                 nexp = jnp.sum(norm_j, axis=-1)
             elif self.proc_zero_var_mask is not None:
@@ -1077,30 +1058,24 @@ class JaxBinByBinStat:
                 zv_mask = self.proc_zero_var_mask[:nrows]
                 active_norm = jnp.where(zv_mask, jnp.zeros_like(norm_j), norm_j)
                 n_active_bin = jnp.sum(active_norm, axis=-1)
-                n_active_bin_safe = jnp.where(
-                    n_active_bin > 0.0, n_active_bin, jnp.ones_like(n_active_bin)
+                norm_j = _vk.bb_normal_add_redistribute(
+                    norm_j,
+                    active_norm,
+                    n_active_bin[..., None],
+                    sbeta_sel[..., None],
+                    betasel[..., None],
                 )
-                addition = (
-                    sbeta_sel[..., None]
-                    * betasel[..., None]
-                    * active_norm
-                    / n_active_bin_safe[..., None]
-                )
-                norm_j = norm_j + addition
                 nexp = jnp.sum(norm_j, axis=-1)
             else:
                 nexp_prev = nexp
                 nexp = nexp + sbeta_sel * betasel
                 if compute_norm and norm_j is not None:
-                    nexp_safe = jnp.where(
-                        nexp_prev != 0.0, nexp_prev, jnp.ones_like(nexp_prev)
-                    )
-                    norm_j = (
-                        norm_j
-                        + sbeta_sel[..., None]
-                        * betasel[..., None]
-                        * norm_j
-                        / nexp_safe[..., None]
+                    norm_j = _vk.bb_normal_add_redistribute(
+                        norm_j,
+                        norm_j,
+                        nexp_prev[..., None],
+                        sbeta_sel[..., None],
+                        betasel[..., None],
                     )
 
         return nexp, norm_j, beta

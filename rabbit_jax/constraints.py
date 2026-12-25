@@ -1101,8 +1101,8 @@ def face_held_group_impact(
         Cgg = Q.T @ Cgg @ Q
     if Cgg.shape[0] == 0:
         return np.zeros(v_arr.shape[0], dtype=np.float64)
-    quad = np.einsum("ij,ji->i", vg, np.linalg.solve(Cgg, vg.T))
-    return np.sqrt(np.maximum(quad, 0.0))
+    sol = np.linalg.solve(Cgg, vg.T).T
+    return np.asarray(_vk.group_impact_from_solve(_vk_f64(vg), _vk_f64(sol)), dtype=np.float64)
 
 
 def active_faces(
@@ -1304,9 +1304,9 @@ def face_held_covariance(
             continue
         z = a / anorm
         u = Z.T @ (WF @ z)
-        s = float(z @ WF @ z - u @ T @ u)
+        s = float(_vk.schur_face_release_curvature(_vk_f64(z), _vk_f64(WF), _vk_f64(u), _vk_f64(T)))
         q = float(z @ gF - u @ T @ r)
-        gains.append(0.5 * q * q / s if s > 0 else np.inf)
+        gains.append(float(_vk.quad_ratio_half(_vk_f64(q), _vk_f64(s))) if s > 0 else np.inf)
 
     Wi = _chol_inv(WF)
     gain_joint = np.inf if Wi is None else _edm_quad(gF, Wi) - edm_tangent
@@ -1458,8 +1458,8 @@ def face_held_impacts(
             return face_held_group_impact(C, v, g_idx, A, floating)
         vg = v[:, g_idx]
         Cgg = C[np.ix_(g_idx, g_idx)]
-        quad = np.einsum("ij,ji->i", vg, np.linalg.solve(Cgg, vg.T))
-        return np.sqrt(np.maximum(quad, 0.0))
+        sol = np.linalg.solve(Cgg, vg.T).T
+        return np.asarray(_vk.group_impact_from_solve(_vk_f64(vg), _vk_f64(sol)), dtype=np.float64)
 
     if len(systgroupidxs):
         syst_cols = np.stack(
@@ -1478,11 +1478,13 @@ def face_held_impacts(
         var_debias = np.maximum(
             gather_targets(np.asarray(mcstat_extra_var, dtype=np.float64)), 0.0
         )
-        var_mcstat = var_debias + (
-            np.maximum(impacts_bbb_sq, 0.0) if impacts_bbb_sq is not None else 0.0
+        bbb_var = impacts_bbb_sq if impacts_bbb_sq is not None else np.zeros_like(var_debias)
+        sigma_mcstat = np.asarray(
+            _vk.quadrature_sum_sigma(_vk_f64(var_debias), _vk_f64(bbb_var)),
+            dtype=np.float64,
         )
         grouped_parts.append(np.sqrt(var_debias)[:, None])
-        grouped_parts.append(np.sqrt(var_mcstat)[:, None])
+        grouped_parts.append(sigma_mcstat[:, None])
 
     grouped = np.concatenate(grouped_parts, axis=1)
 
@@ -1509,8 +1511,11 @@ def face_held_impacts(
         if len(systgroupidxs):
             s_cols = np.stack(
                 [
-                    np.sqrt(
-                        np.sum(global_sq[:, [nmodel + int(i) for i in grp]], axis=-1)
+                    np.asarray(
+                        _vk.grouped_quadrature_impact(
+                            _vk_f64(global_imp[:, [nmodel + int(i) for i in grp]])
+                        ),
+                        dtype=np.float64,
                     )
                     for grp in systgroupidxs
                 ],
@@ -1523,17 +1528,26 @@ def face_held_impacts(
         if param_groupidxs:
             for grp in param_groupidxs:
                 g_parts.append(
-                    np.sqrt(
-                        np.sum(global_sq[:, [int(i) for i in grp]], axis=-1)
+                    np.asarray(
+                        _vk.grouped_quadrature_impact(
+                            _vk_f64(global_imp[:, [int(i) for i in grp]])
+                        ),
+                        dtype=np.float64,
                     )[:, None]
                 )
         if mcstat_extra_var is not None:
             var_debias = np.maximum(
                 gather_targets(np.asarray(mcstat_extra_var, dtype=np.float64)), 0.0
             )
-            var_mcstat = var_debias + (var_b0 if var_beta0 is not None else 0.0)
+            sigma_mcstat_g = np.asarray(
+                _vk.quadrature_sum_sigma(
+                    _vk_f64(var_debias),
+                    _vk_f64(var_b0 if var_beta0 is not None else np.zeros_like(var_debias)),
+                ),
+                dtype=np.float64,
+            )
             g_parts.append(np.sqrt(var_debias)[:, None])
-            g_parts.append(np.sqrt(var_mcstat)[:, None])
+            g_parts.append(sigma_mcstat_g[:, None])
 
         result["global"] = global_imp
         result["global_grouped"] = np.concatenate(g_parts, axis=1)
@@ -1806,10 +1820,12 @@ def solve_trust_constr(
             return False
         hd = eval_hessp(x_curr, d)
         curv = float(np.dot(d, hd))
-        t = (
-            -slope / curv
-            if curv > 0.0
-            else 1e-3 / max(abs(float(J[rows[bad][0]] @ d)), 1e-300)
+        t = float(
+            _vk.constraint_release_step_size(
+                _vk_f64(slope),
+                _vk_f64(curv),
+                _vk_f64(float(J[rows[bad][0]] @ d)),
+            )
         )
 
         def violation(cv: np.ndarray) -> float:
