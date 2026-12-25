@@ -203,6 +203,28 @@ def _dot_pair(p: jax.Array, z: jax.Array) -> tuple[jax.Array, jax.Array, jax.Arr
 
 
 @jax.jit
+def _secant_residual_stats(
+    H: jax.Array,
+    s: jax.Array,
+    y: jax.Array,
+) -> tuple[jax.Array, jax.Array, jax.Array, jax.Array, jax.Array]:
+    """Compute secant residual ``r = y - H @ s`` and scalar norms/inner product on device."""
+    r = y - (H @ s)
+    return r, jnp.linalg.norm(r), jnp.linalg.norm(y), jnp.linalg.norm(s), jnp.dot(r, s)
+
+
+@jax.jit
+def _sr1_hess_update(
+    H: jax.Array,
+    r: jax.Array,
+    rs: jax.Array,
+) -> jax.Array:
+    """Apply symmetric rank-1 (SR1) Hessian update ``H + (r r^T) / (r^T s)`` on device."""
+    H_new = H + jnp.outer(r, r) / rs
+    return 0.5 * (H_new + H_new.T)
+
+
+@jax.jit
 def _eigh_subproblem_fallback(
     H: jax.Array,
     g: jax.Array,
@@ -497,6 +519,20 @@ class TrustExactSubproblemJAX:
         self.previous_tr_radius = -1.0
         self.lambda_lb: Optional[float] = None
         self.lambda_current: float = 0.0
+        # Cached unshifted PD Cholesky factor L of H (at lam == 0.0) for zero-Cholesky chord reuse
+        self._chol_zero: Optional[jax.Array] = None
+
+    def update_gradient_chord(self, fun_val: float, jac: np.ndarray | jax.Array) -> None:
+        """Reuse ``self.hess``, metadata, and cached ``_chol_zero`` with a new ``(fun, grad)``."""
+        self.fun = float(fun_val)
+        if isinstance(jac, jax.Array) and jac.dtype == jnp.float64:
+            self.jac = jac.reshape(-1)
+        else:
+            self.jac = jnp.asarray(jac, dtype=jnp.float64).reshape(-1)
+        self.jac_mag = float(jnp.linalg.norm(self.jac))
+        self.previous_tr_radius = -1.0
+        self.lambda_lb = None
+        self.lambda_current = 0.0
 
     def _initial_values(self, tr_radius: float) -> tuple[float, float, float]:
         """Initial damping factor and bracket [lambda_lb, lambda_ub] (CGT sec. 7.3.8)."""
@@ -565,6 +601,9 @@ class TrustExactSubproblemJAX:
         while niter < self.max_subproblem_iter:
             if already_factorized:
                 already_factorized = False
+            elif lambda_current == 0.0 and self._chol_zero is not None:
+                L = self._chol_zero
+                factorized_ok = True
             else:
                 L, is_pd = _try_cholesky_factor(
                     self.hess,
@@ -573,6 +612,8 @@ class TrustExactSubproblemJAX:
                     jnp.asarray(lambda_current, dtype=jnp.float64),
                 )
                 factorized_ok = bool(is_pd)
+                if factorized_ok and lambda_current == 0.0:
+                    self._chol_zero = L
 
             niter += 1
 
@@ -782,6 +823,7 @@ def minimize_trust_exact_jax(
     max_subproblem_iter: int = 20,
     k_easy: float = 0.1,
     k_hard: float = 0.2,
+    max_hess_reuse: int = 3,
 ) -> SimpleNamespace:
     """Minimize a scalar objective using GPU-native Moré–Sorensen ``trust-exact``.
 
@@ -917,8 +959,11 @@ def minimize_trust_exact_jax(
             subproblem=None,
         )
 
+    max_hess_reuse = max(0, int(max_hess_reuse))
     diag_idx = jnp.arange(n, dtype=jnp.int32)
     sub: Optional[TrustExactSubproblemJAX] = None
+    sub_is_reused = False
+    reuse_streak = 0
     k = 0
     model_shrinks = 0
     floor_polish_steps = 0
@@ -940,6 +985,8 @@ def minimize_trust_exact_jax(
                 subproblem_tol=subproblem_tol,
                 max_subproblem_iter=max_subproblem_iter,
             )
+            sub_is_reused = False
+            reuse_streak = 0
             if not sub.hess_is_finite:
                 status = 2
                 message = "Hessian contains non-finite values."
@@ -948,6 +995,11 @@ def minimize_trust_exact_jax(
         # Check trust-radius underflow before solving
         min_radius = max(1e-15 * max(1.0, float(np.linalg.norm(x))), 1e-30)
         if trust_radius < min_radius:
+            if sub_is_reused:
+                sub = None
+                sub_is_reused = False
+                reuse_streak = 0
+                continue
             status = 2
             message = (
                 f"Trust radius underflow ({trust_radius:.3e} < {min_radius:.3e})."
@@ -957,16 +1009,31 @@ def minimize_trust_exact_jax(
         try:
             p, hits_boundary, predicted_reduction = sub.solve(trust_radius)
         except (np.linalg.LinAlgError, ValueError) as exc:
+            if sub_is_reused:
+                sub = None
+                sub_is_reused = False
+                reuse_streak = 0
+                continue
             status = 2
             message = f"Trust-region subproblem failed: {exc}"
             break
 
         if not (np.all(np.isfinite(p)) and math.isfinite(predicted_reduction)):
+            if sub_is_reused:
+                sub = None
+                sub_is_reused = False
+                reuse_streak = 0
+                continue
             status = 2
             message = "Trust-region subproblem produced non-finite step."
             break
 
         if predicted_reduction <= 0.0:
+            if sub_is_reused:
+                sub = None
+                sub_is_reused = False
+                reuse_streak = 0
+                continue
             noise = _MODEL_FAILURE_RTOL * max(abs(fun_val), 1.0)
             if trust_radius * jac_mag <= noise or model_shrinks >= _MAX_MODEL_SHRINKS:
                 status = 2
@@ -998,12 +1065,12 @@ def minimize_trust_exact_jax(
             # Near the FP64 objective floor (predicted_reduction < 100 * eps * |fun|),
             # actual_reduction = fun(x) - fun(x + p) suffers complete rounding
             # cancellation even when a pure PD interior Newton step halves ||g||
-            # without increasing fun. Accept up to 2 such exact Newton polish steps
-            # (quadratic convergence), then stop cleanly instead of grinding extra Hessians.
+            # without increasing fun. Only allow floor polish with an EXACT Hessian.
             fun_floor = 100.0 * _EPS * max(1.0, abs(fun_val))
             fun_ulp_tol = 10.0 * _EPS * max(1.0, abs(fun_val))
             if (
-                (not hits_boundary)
+                (not sub_is_reused)
+                and (not hits_boundary)
                 and predicted_reduction <= fun_floor
                 and fun_prop <= fun_val + fun_ulp_tol
                 and grad_prop_mag < 0.5 * jac_mag
@@ -1015,6 +1082,15 @@ def minimize_trust_exact_jax(
                 if not math.isfinite(rho):
                     rho = -math.inf
 
+        # If a reused/approximate Hessian produced a rejected step, immediately
+        # refresh the exact FP64 Hessian at the current x before shrinking Delta.
+        accepted = prop_finite and (rho > eta)
+        if (not accepted) and sub_is_reused:
+            sub = None
+            sub_is_reused = False
+            reuse_streak = 0
+            continue
+
         # Trust-radius update (Conn-Gould-Toint / SciPy / TF base.py)
         if rho < 0.25:
             if (not prop_finite) and (not hits_boundary) and p_norm > 0.0:
@@ -1024,18 +1100,81 @@ def minimize_trust_exact_jax(
         elif rho > 0.75 and hits_boundary:
             trust_radius = min(2.0 * trust_radius, max_trust_radius)
 
-        # Acceptance decision (never accept a non-finite trial point)
-        accepted = prop_finite and (rho > eta)
         if accepted:
+            prev_grad = grad
+            prev_jac_mag = jac_mag
             x = x_proposed
             fun_val = fun_prop
             grad = grad_prop.copy()
             jac_mag = grad_prop_mag
-            sub = None  # invalidate cached Hessian at previous x
+
             if used_floor_polish:
                 floor_polish_steps += 1
             else:
                 floor_polish_steps = 0
+
+            # Safeguarded Shamanskii chord / SR1 Hessian reuse on well-behaved PD steps:
+            # only reuse when model fidelity (rho in [0.75, 1.25]), strict gradient
+            # contraction, PD Cholesky factor, and exact secant residual all pass.
+            # Never reuse when already converged or on floor-polish steps.
+            reused_next = False
+            if (
+                max_hess_reuse > 0
+                and reuse_streak < max_hess_reuse
+                and (not used_floor_polish)
+                and jac_mag >= gtol
+                and 0.75 <= rho <= 1.25
+                and grad_prop_mag < 0.85 * prev_jac_mag
+                and sub._chol_zero is not None
+            ):
+                y_diff = grad - prev_grad
+                r_vec, r_norm_a, y_norm_a, s_norm_a, rs_a = _secant_residual_stats(
+                    sub.hess,
+                    jnp.asarray(p, dtype=jnp.float64),
+                    jnp.asarray(y_diff, dtype=jnp.float64),
+                )
+                r_norm = float(r_norm_a)
+                y_norm = float(y_norm_a)
+                s_norm = float(s_norm_a)
+                rs = float(rs_a)
+                rel_sec = r_norm / max(y_norm, 1e-12)
+                if math.isfinite(rel_sec):
+                    if rel_sec <= 0.12 and ((not hits_boundary) or rel_sec <= 1e-3):
+                        # Pure Shamanskii chord reuse: keeps H AND cached Cholesky L!
+                        sub.update_gradient_chord(fun_val, grad)
+                        sub_is_reused = True
+                        reuse_streak += 1
+                        reused_next = True
+                    elif (
+                        rel_sec <= 0.35
+                        and (not hits_boundary)
+                        and reuse_streak < min(2, max_hess_reuse)
+                        and abs(rs) >= 1e-6 * r_norm * s_norm
+                    ):
+                        # Safeguarded SR1 rank-1 update on device
+                        H_sr1 = _sr1_hess_update(
+                            sub.hess, r_vec, jnp.asarray(rs, dtype=jnp.float64)
+                        )
+                        sub_sr1 = TrustExactSubproblemJAX(
+                            fun_val,
+                            grad,
+                            H_sr1,
+                            diag_idx=diag_idx,
+                            k_easy=k_easy,
+                            k_hard=k_hard,
+                            subproblem_tol=subproblem_tol,
+                            max_subproblem_iter=max_subproblem_iter,
+                        )
+                        if sub_sr1.hess_is_finite and sub_sr1.hess_diag_min > 0.0:
+                            sub = sub_sr1
+                            sub_is_reused = True
+                            reuse_streak += 1
+                            reused_next = True
+
+            if not reused_next:
+                sub = None  # refresh exact FP64 Hessian at new x
+                sub_is_reused = False
+                reuse_streak = 0
 
         k += 1
 
@@ -1047,10 +1186,7 @@ def minimize_trust_exact_jax(
             message = _STATUS_MESSAGES[0]
             break
 
-        # Interior PD Newton step at the FP64 objective floor: predicted_reduction == EDM.
-        # Once 2 quadratic polish steps have run and EDM is already <= 1e-12 (or below
-        # the FP64 rounding floor), further Hessian evaluations cannot improve x beyond
-        # rounding noise — exit cleanly like TF/SciPy instead of burning extra Hessians.
+        # Interior PD Newton step at the FP64 objective floor (exact Hessian only).
         if (
             accepted
             and used_floor_polish
@@ -1061,11 +1197,10 @@ def minimize_trust_exact_jax(
             message = "Optimization converged to the FP64 objective floor (EDM <= 1e-12)."
             break
 
-        # If an interior PD Newton step at the FP64 objective floor (EDM <= 1e-12) is
-        # rejected purely due to FP64 rounding cancellation in fun(x) - fun(x+p), stop
-        # immediately rather than shrinking trust_radius 25 times down to 1e-15.
+        # Rejected interior PD exact-Hessian step at the FP64 objective floor.
         if (
             (not accepted)
+            and (not sub_is_reused)
             and prop_finite
             and (not hits_boundary)
             and predicted_reduction <= min(1e-12, 100.0 * _EPS * max(1.0, abs(fun_val)))
@@ -1088,7 +1223,7 @@ def minimize_trust_exact_jax(
         message=message,
         nit=k,
         tr_radius=trust_radius,
-        subproblem=sub,
+        subproblem=None if sub_is_reused else sub,
     )
 
 

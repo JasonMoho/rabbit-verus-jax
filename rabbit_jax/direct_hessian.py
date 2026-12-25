@@ -53,6 +53,11 @@ import jax.numpy as jnp
 import numpy as np
 
 from . import _verified_kernels as _vk
+from .bin_dgemm import (
+    _mirror_upper_tiles,
+    _sym_upper_matmul_update,
+    _sym_upper_tiles,
+)
 from .param_models import (
     ABCD,
     CompositeParamModel,
@@ -941,11 +946,17 @@ def build_direct_hessian_kernels(
                 M = jnp.einsum("bp,bpk->bk", weight_bp, logk_obs)
                 return _vk.direct_hessian_asym_combine(M[:, :nsyst], M[:, nsyst:], fp[None, :])
 
+            tiles_tt = _sym_upper_tiles(nsyst)
             if not has_zero_var_procs:
                 J_a_theta = _contract_theta(s_fac)  # (nb, nsyst)
                 grad_theta = jnp.matmul(g_a, J_a_theta)  # (nsyst,)
                 W_a_theta = w_aa[:, None] * J_a_theta
-                H_tt = jnp.matmul(J_a_theta.T, W_a_theta)
+                if tiles_tt:
+                    H_tt = _sym_upper_matmul_update(
+                        jnp.zeros((nsyst, nsyst), dtype=dtype), J_a_theta, W_a_theta, tiles_tt
+                    )
+                else:
+                    H_tt = jnp.matmul(J_a_theta.T, W_a_theta)
             else:
                 assert zv_mask is not None
                 J_a_theta = _contract_theta(jnp.where(zv_mask, 0.0, s_fac))
@@ -957,7 +968,13 @@ def build_direct_hessian_kernels(
                 W_z_theta = _vk.direct_hessian_weighted_jac_2ch(
                     w_az[:, None], J_a_theta, w_zz[:, None], J_z_theta
                 )
-                H_tt = jnp.matmul(J_a_theta.T, W_a_theta) + jnp.matmul(J_z_theta.T, W_z_theta)
+                if tiles_tt:
+                    H_tt = _sym_upper_matmul_update(
+                        jnp.zeros((nsyst, nsyst), dtype=dtype), J_a_theta, W_a_theta, tiles_tt
+                    )
+                    H_tt = _sym_upper_matmul_update(H_tt, J_z_theta, W_z_theta, tiles_tt)
+                else:
+                    H_tt = jnp.matmul(J_a_theta.T, W_a_theta) + jnp.matmul(J_z_theta.T, W_z_theta)
 
             if not is_fisher:
                 # 2nd-order log-normal process loop: sum_p E_p^T diag(g_p * c_p) E_p
@@ -976,9 +993,12 @@ def build_direct_hessian_kernels(
                             E_p = _vk.direct_hessian_asym_combine(
                                 lk_p[:, :nsyst], lk_p[:, nsyst:], fp[None, :]
                             )
-                        return H_acc + jnp.matmul((u_p[:, None] * E_p).T, E_p)
+                        return _sym_upper_matmul_update(H_acc, u_p[:, None] * E_p, E_p, tiles_tt)
 
                     H_tt = jax.lax.fori_loop(0, nproc, _accum_proc, H_tt)
+
+                if tiles_tt:
+                    H_tt = _mirror_upper_tiles(H_tt, tiles_tt)
 
                 # 2nd-order diagonal RabbitHalf hinge curvature
                 if not symmetric:
@@ -987,6 +1007,8 @@ def build_direct_hessian_kernels(
                     diag_m2 = fpp * jnp.einsum("bp,bps->s", gs_bp, logk_obs[:, :, nsyst:])
                     s_idx = jnp.arange(nsyst, dtype=jnp.int32)
                     H_tt = H_tt.at[s_idx, s_idx].add(diag_m2)
+            elif tiles_tt:
+                H_tt = _mirror_upper_tiles(H_tt, tiles_tt)
         elif nsyst > 0:
             grad_theta = jnp.zeros((nsyst,), dtype=dtype)
             H_tt = jnp.zeros((nsyst, nsyst), dtype=dtype)

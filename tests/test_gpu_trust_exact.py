@@ -636,3 +636,37 @@ def test_jit_compiles_once_per_dimension():
     assert _gershgorin_and_metadata._cache_size() - c_meta_0 == 1
     assert _try_cholesky_factor._cache_size() - c_chol_0 == 1
     assert _shifted_cholesky_newton_step._cache_size() - c_step_0 == 1
+
+
+def test_hessian_reuse_reduces_nhev_with_exact_convergence():
+    """Safeguarded chord/SR1 Hessian reuse cuts nhev while matching exact Newton to <= 1e-10."""
+    fg, hess_jax, _hess_np, x0 = _make_ill_conditioned_poisson(n=50, cond=1e8, seed=42)
+
+    res_exact = minimize_trust_exact_jax(
+        fg,
+        x0,
+        hess_jax,
+        gtol=1e-10,
+        initial_trust_radius=1.0,
+        max_trust_radius=1000.0,
+        max_hess_reuse=0,
+    )
+    res_reuse = minimize_trust_exact_jax(
+        fg,
+        x0,
+        hess_jax,
+        gtol=1e-10,
+        initial_trust_radius=1.0,
+        max_trust_radius=1000.0,
+        max_hess_reuse=3,
+    )
+
+    assert res_exact.success is True
+    assert res_reuse.success is True
+    assert res_reuse.nhev < res_exact.nhev, (
+        f"Expected Hessian reuse to cut nhev: reuse={res_reuse.nhev} vs exact={res_exact.nhev}"
+    )
+    assert float(np.linalg.norm(res_reuse.jac)) < 1e-10
+    assert abs(res_reuse.fun - res_exact.fun) < 1e-12
+    assert float(np.linalg.norm(res_reuse.x - res_exact.x)) < 1e-10
+

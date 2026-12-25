@@ -1602,6 +1602,8 @@ class JaxFitter:
         self._lin_pm_table_built: bool = False
         self._jit_bin_dgemm_hess_kernels: dict[tuple[Any, ...], tuple[Any, ...]] = {}
         self._jit_bin_dgemm_fisher_kernels: dict[tuple[Any, ...], tuple[Any, ...]] = {}
+        self._jit_bin_dgemm_split_meat_kernels: dict[tuple[Any, ...], tuple[Any, ...]] = {}
+        self._bin_dgemm_k_partition_cache: dict[tuple[Any, ...], Any] = {}
 
     def _can_use_linearized_hvp(self) -> bool:
         """True when exact per-bin cached linearization applies (zero approximation)."""

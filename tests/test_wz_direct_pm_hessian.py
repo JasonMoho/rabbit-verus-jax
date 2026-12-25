@@ -807,3 +807,160 @@ def test_multiproc_multichunk_and_fisher_has_marg_zero_hvp(monkeypatch: pytest.M
         F_lin = f._assemble_hessian_linearized_chunked(chunk_f, cache_f, f._model_tensors())
         assert _max_rel_err(F_dg, F_lin) < 1e-12
 
+
+def test_split_dense_sparse_k_half_triangle_and_split_meat_no_rejit() -> None:
+    """Verify exact (<= 1e-13) parity of split dense/sparse K + half-triangle + cached split-meat."""
+    rng = np.random.default_rng(707)
+    nbins = 256
+    nproc = 3
+    k_dense = 20
+    k_sparse = 100
+    k_zero = 8
+    nsyst = k_dense + k_sparse + k_zero  # 128
+
+    axes = [
+        SimpleAxis.regular(4, -2.4, 2.4, name="eta"),
+        SimpleAxis.regular(4, 26.0, 56.0, name="pt"),
+        SimpleAxis.regular(2, -1.0, 1.0, name="charge"),
+        SimpleAxis.integer(0, 2, name="relIso"),
+        SimpleAxis.integer(0, 4, name="mt"),
+    ]  # 4*4*2*2*4 = 256 bins
+    procs = ["Wmunu", "Top", "Fake"]
+    systs = [f"s_{i}" for i in range(nsyst)]
+
+    norm = rng.uniform(30.0, 110.0, size=(nbins, nproc)).astype(np.float64)
+    sumw = norm.copy()
+    sumw2 = (norm ** 2) / 200.0
+    sumw2[:, 2] = 0.0
+
+    logk = np.zeros((nbins, nproc, nsyst), dtype=np.float64)
+    # Dense cols: dense on proc 0; sparse on proc 1 (exercises has_d_sparse=True!)
+    logk[:, 0, :k_dense] = rng.normal(0.0, 0.025, size=(nbins, k_dense))
+    logk[:16, 1, :k_dense] = rng.normal(0.0, 0.015, size=(16, k_dense))
+    # Localized purely-sparse cols across 8 disjoint bin blocks (12.5% nonzero -> >87% sparse)
+    for j in range(k_sparse):
+        r = j % 8
+        b0, b1 = r * 32, (r + 1) * 32
+        logk[b0:b1, j % 2, k_dense + j] = rng.normal(0.0, 0.03, size=(32,))
+    # Interleave dense, sparse, and all-zero columns
+    perm = rng.permutation(nsyst)
+    logk = logk[:, :, perm]
+
+    data_obs = np.maximum(np.sum(norm, axis=-1) + rng.normal(0.0, 4.0, size=nbins), 1.0)
+    delta_f = rng.normal(0.0, 0.02, size=(nbins, nproc)) * norm
+    delta_f[:, 2] = 0.0
+    norm_folds = np.maximum(np.stack([0.5 * norm + delta_f, 0.5 * norm - delta_f], axis=0), 1e-3)
+    norm_folds[:, :, 2] = 0.5 * norm[:, 2][None, :]
+    sumw2_folds = np.stack([0.5 * sumw2, 0.5 * sumw2], axis=0)
+    lk_delta = np.where(logk != 0.0, rng.normal(0.0, 0.008, size=logk.shape), 0.0)
+    logk_folds = np.stack([logk + lk_delta, logk - lk_delta], axis=0)
+
+    with tempfile.TemporaryDirectory() as td:
+        h5 = Path(td) / "split_k.hdf5"
+        meta = {
+            "symmetric_tensor": True,
+            "systematic_type": "log_normal",
+            "channel_info": {"ch0": {"axes": axes, "masked": False, "flow": False}},
+        }
+        with h5py.File(str(h5), "w") as hf:
+            dt = h5py.special_dtype(vlen=bytes)
+            for key, vals in (
+                ("hprocs", procs),
+                ("hsignals", ["Wmunu"]),
+                ("hsysts", systs),
+                ("hsystsnoconstraint", []),
+                ("hsystgroups", ["g_all"]),
+            ):
+                ds = hf.create_dataset(key, (len(vals),), dtype=dt)
+                ds[...] = [v.encode("utf-8") for v in vals]
+            vlen_i = h5py.special_dtype(vlen=np.dtype("int32"))
+            gds = hf.create_dataset("hsystgroupidxs", (1,), dtype=vlen_i)
+            gds[0] = np.arange(nsyst, dtype=np.int32)
+            hf.create_dataset("hnoiidxs", data=np.array([], dtype=np.int32))
+            write_flat_in_chunks(data_obs, hf, "hdata_obs", compress=False)
+            write_flat_in_chunks(np.ones(nsyst, dtype=np.float64), hf, "hconstraintweights", compress=False)
+            write_flat_in_chunks(norm, hf, "hnorm", compress=False)
+            write_flat_in_chunks(logk, hf, "hlogk", compress=False)
+            write_flat_in_chunks(sumw, hf, "hsumw", compress=False)
+            write_flat_in_chunks(sumw2, hf, "hsumw2", compress=False)
+            write_flat_in_chunks(norm_folds, hf, "hnorm_folds", compress=False)
+            write_flat_in_chunks(sumw2_folds, hf, "hsumw2_folds", compress=False)
+            write_flat_in_chunks(logk_folds, hf, "hlogk_folds", compress=False)
+            _dump_meta_to_h5(hf, "meta", meta)
+
+        indata = JaxFitInputData(h5)
+        pm = AxisExpPolyModel(indata, "ch0", "Fake", "pt", "eta", 1)
+        opts_hyb = _default_options(
+            binByBinStatMode="lite",
+            binByBinStatType="gamma",
+            mcStatDebias="kfold",
+            mcStatDebiasCov="sandwich",
+            mcStatFoldBound=0.5,
+            forceHybridLogk=True,
+            forceBinDgemm=True,
+        )
+        opts_ref = _default_options(
+            binByBinStatMode="lite",
+            binByBinStatType="gamma",
+            mcStatDebias="kfold",
+            mcStatDebiasCov="sandwich",
+            mcStatFoldBound=0.5,
+            disableHybridLogk=True,
+            forceBinDgemm=True,
+        )
+        f_hyb = JaxFitter(indata, pm, opts_hyb)
+        f_ref = JaxFitter(indata, pm, opts_ref)
+        calls = _install_pm_hvp_spy(f_hyb)
+
+        x = f_hyb.x + rng.normal(0.0, 0.06, size=f_hyb.npar)
+
+        # 1. K-fold split_lk + fold_bound Hessian
+        _, _, H_hyb = f_hyb.loss_val_grad_hess(x)
+        _, _, H_ref = f_ref.loss_val_grad_hess(x)
+        assert _max_rel_err(H_hyb, H_ref) <= 1e-13
+        # Confirm split-K plan actually activated (cap_s < k_s)
+        plan = next(iter(f_hyb._bin_dgemm_k_partition_cache.values()))
+        assert plan is not None and plan.k_d == k_dense and plan.k_s == k_sparse
+        assert plan.cap_s < k_sparse and plan.has_d_sparse_obs is True
+
+        # 2. Ordinary meat Hessian (non-split_lk)
+        M_hyb = f_hyb.hess_ordinary_meat(x)
+        M_ref = f_ref.hess_ordinary_meat(x)
+        assert _max_rel_err(M_hyb, M_ref) <= 1e-13
+
+        # 3. Fisher curvature (debiased=True and False)
+        for deb in (True, False):
+            F_hyb = f_hyb.fisher_curvature(x, debiased=deb)
+            F_ref = f_ref.fisher_curvature(x, debiased=deb)
+            assert _max_rel_err(F_hyb, F_ref) <= 1e-13
+
+        # 4. Split-meat: exact parity + ZERO PM HVP + ZERO Re-JIT across repeated calls
+        SM_hyb_1 = f_hyb.mcstat_split_meat(x)
+        SM_ref = f_ref.mcstat_split_meat(x)
+        assert _max_rel_err(SM_hyb_1, SM_ref) <= 1e-13
+        assert len(f_hyb._jit_bin_dgemm_split_meat_kernels) == 1
+        SM_hyb_2 = f_hyb.mcstat_split_meat(x + 1e-3)
+        assert len(f_hyb._jit_bin_dgemm_split_meat_kernels) == 1
+        assert SM_hyb_2.shape == SM_hyb_1.shape
+        assert len(calls) == 0, f"Expected ZERO PM HVP calls, got {len(calls)}"
+
+        # 5. Symmetric half-triangle full-K unit check (N=600 >= 512)
+        from rabbit_jax.bin_dgemm import _mirror_upper_tiles, _sym_upper_matmul_update, _sym_upper_tiles
+
+        U_t = jnp.asarray(rng.standard_normal((40, 600)), dtype=jnp.float64)
+        L_t = jnp.asarray(rng.standard_normal((40, 600)), dtype=jnp.float64)
+        # Symmetrized Gram product A^T M A
+        M_sym = rng.standard_normal((40, 40))
+        M_sym = 0.5 * (M_sym + M_sym.T)
+        U_sym = jnp.asarray(M_sym, dtype=jnp.float64) @ L_t
+        tiles = _sym_upper_tiles(600)
+        assert len(tiles) >= 2
+        H_tri = _mirror_upper_tiles(
+            _sym_upper_matmul_update(jnp.zeros((600, 600), dtype=jnp.float64), U_sym, L_t, tiles),
+            tiles,
+        )
+        H_full = U_sym.T @ L_t
+        assert _max_rel_err(np.asarray(H_tri), np.asarray(H_full)) <= 1e-14
+        del U_t
+
+

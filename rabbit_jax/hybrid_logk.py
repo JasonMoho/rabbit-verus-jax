@@ -302,6 +302,100 @@ def materialize_hybrid_bin_chunk(
     return L_c
 
 
+def materialize_hybrid_bin_chunk_split(
+    arrays: tuple[Any, ...],
+    spec: HybridLogkSpec,
+    r0: jax.Array,
+    rc: jax.Array,
+    ptr0_per_proc: jax.Array,
+    cnt_per_proc: jax.Array,
+    inv_s_map: jax.Array,
+    *,
+    cb: int,
+    caps_per_proc: tuple[int, ...],
+    k_d: int,
+    cap_s: int,
+    dense_local_idxs: tuple[jax.Array, ...],
+    col_to_d: jax.Array,
+    has_d_sparse: bool,
+) -> tuple[jax.Array, jax.Array]:
+    """Materialize a bin chunk split into `(L_d, L_s)` without densifying inactive sparse columns.
+
+    - ``L_d`` has shape ``(cb, nproc, k_d)`` holding all global-dense columns (including any
+      per-process sparse entries belonging to those columns).
+    - ``L_s`` has shape ``(cb, nproc, cap_s)`` holding only the chunk-active purely-sparse
+      columns, compacted via ``inv_s_map`` (mapping inactive/dense columns to sentinel ``cap_s``
+      and dropped via ``mode='drop'``).
+
+    Rows ``>= rc`` and padded sparse slots ``>= n_act`` are strictly zeroed, preserving
+    exact algebraic identity with ``materialize_hybrid_bin_chunk``.
+    """
+    dense_blocks, _, s_data, s_indices, _, s_local_rows = arrays
+    row_mask = (jnp.arange(cb, dtype=jnp.int32) < rc)[:, None]
+
+    # 1. Global-dense columns (k_d)
+    if k_d > 0:
+        L_d = jnp.zeros((cb, spec.nproc, k_d), dtype=jnp.float64)
+        safe_r0 = jnp.minimum(r0, jnp.int32(max(0, spec.n_rows - cb)))
+        row_shift = r0 - safe_r0
+        zero_i32 = jnp.int32(0)
+        for p, blk, d_loc_idx in zip(spec.dense_proc_ids, dense_blocks, dense_local_idxs):
+            d_cols = int(blk.shape[1])
+            if spec.n_rows >= cb:
+                sl = jax.lax.dynamic_slice(blk, (safe_r0, zero_i32), (cb, d_cols))
+                gather_idx = jnp.minimum(jnp.arange(cb, dtype=jnp.int32) + row_shift, cb - 1)
+                sl_aligned = jnp.where(row_mask, sl[gather_idx], 0.0)
+            else:
+                sl_aligned = jnp.zeros((cb, d_cols), dtype=jnp.float64).at[: spec.n_rows, :].set(blk)
+                sl_aligned = jnp.where(row_mask, sl_aligned, 0.0)
+            L_d = L_d.at[:, p, d_loc_idx].set(sl_aligned)
+    else:
+        L_d = jnp.zeros((cb, spec.nproc, 0), dtype=jnp.float64)
+
+    # 2. Sparse entries: scatter into L_d (for cols in D that are sparse on this proc)
+    #    and into chunk-compacted L_s (for chunk-active purely-sparse cols in S).
+    L_s = (
+        jnp.zeros((cb, spec.nproc, cap_s), dtype=jnp.float64)
+        if cap_s > 0
+        else jnp.zeros((cb, spec.nproc, 0), dtype=jnp.float64)
+    )
+    if spec.has_sparse and ((k_d > 0 and has_d_sparse) or cap_s > 0):
+        s_len = int(s_data.shape[0])
+        for p in range(spec.nproc):
+            cap = int(caps_per_proc[p])
+            if cap <= 0:
+                continue
+            p0 = ptr0_per_proc[p]
+            cnt = cnt_per_proc[p]
+            if s_len >= cap:
+                safe_p0 = jnp.minimum(p0, jnp.int32(s_len - cap))
+                p_shift = p0 - safe_p0
+                vals_w = jax.lax.dynamic_slice(s_data, (safe_p0,), (cap,))
+                cols_w = jax.lax.dynamic_slice(s_indices, (safe_p0,), (cap,))
+                rows_w = jax.lax.dynamic_slice(s_local_rows, (safe_p0,), (cap,))
+                g_idx = jnp.minimum(jnp.arange(cap, dtype=jnp.int32) + p_shift, cap - 1)
+                vals = vals_w[g_idx]
+                cols = cols_w[g_idx]
+                rows = rows_w[g_idx] - r0
+            else:
+                g_idx = jnp.minimum(p0 + jnp.arange(cap, dtype=jnp.int32), max(0, s_len - 1))
+                vals = s_data[g_idx]
+                cols = s_indices[g_idx]
+                rows = s_local_rows[g_idx] - r0
+
+            valid = (jnp.arange(cap, dtype=jnp.int32) < cnt) & (rows >= 0) & (rows < rc)
+            vals_m = jnp.where(valid, vals, 0.0)
+            rows_m = jnp.where(valid, rows, 0)
+            if k_d > 0 and has_d_sparse:
+                d_cols_m = jnp.where(valid, col_to_d[cols], jnp.int32(k_d))
+                L_d = L_d.at[rows_m, p, d_cols_m].add(vals_m, mode="drop")
+            if cap_s > 0:
+                s_cols_m = jnp.where(valid, inv_s_map[cols], jnp.int32(cap_s))
+                L_s = L_s.at[rows_m, p, s_cols_m].add(vals_m, mode="drop")
+
+    return L_d, L_s
+
+
 __all__ = [
     "HybridLogkSpec",
     "build_hybrid_logk_from_host",
@@ -309,4 +403,5 @@ __all__ = [
     "hybrid_logk_rmatvec",
     "compute_chunk_sparse_caps",
     "materialize_hybrid_bin_chunk",
+    "materialize_hybrid_bin_chunk_split",
 ]
