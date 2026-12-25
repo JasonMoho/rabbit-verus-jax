@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "rabbit-verus-jax"
-version = "2.1.0"
+version = "2.2.0"
 description = "Drop-in TensorFlow-free implementation of WMass/rabbit whose core JAX FP64 kernels are generated from a Verus-verified IR"
 readme = "README.md"
 license = {text = "Apache-2.0"}

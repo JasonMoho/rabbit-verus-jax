@@ -18,7 +18,7 @@ $$
 
 - **Edge-case / AD guards:** when $t_{1} \le 0$, returns $0$ (AD-safe)
 - **Structurally proved (Verus):** AD-safe (finite value and reverse-mode gradient on all inputs); well-scoped IR and valid op arity; scalar or array output; 3 inputs
-- **Navigate:** [`verus_jax/src/kernels.rs::build_solve_quad_eq`](../../../../engine/fit/verus_jax/src/kernels.rs) · tests: `tests/test_direct_hessian_and_sat_reuse.py::test_seed_fit_hess_from_exact_parity_and_fail_closed_refusals`, `tests/test_wremnants_bridge_and_packaging.py::test_certify_cli_exits_nonzero_on_parity_failure`
+- **Navigate:** [`verus/src/kernels.rs::build_solve_quad_eq`](../../../verus/src/kernels.rs) · tests: `tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts`, `tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback`
 
 ## `gamma_full_beta`
 
@@ -28,7 +28,7 @@ $$
 
 - **Edge-case / AD guards:** when $\beta_0 = 0$, returns $1$ (AD-safe)
 - **Structurally proved (Verus):** AD-safe (finite value and reverse-mode gradient on all inputs); well-scoped IR and valid op arity; scalar or array output; 3 inputs
-- **Navigate:** [`verus_jax/src/kernels.rs::build_gamma_full_beta`](../../../../engine/fit/verus_jax/src/kernels.rs) · tests: `tests/test_direct_hessian_and_sat_reuse.py::test_seed_fit_hess_from_exact_parity_and_fail_closed_refusals`, `tests/test_wremnants_bridge_and_packaging.py::test_certify_cli_exits_nonzero_on_parity_failure`
+- **Navigate:** [`verus/src/kernels.rs::build_gamma_full_beta`](../../../verus/src/kernels.rs) · tests: `tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts`, `tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback`
 
 ## `bb_profile_poisson_gamma_lite`
 
@@ -43,7 +43,7 @@ $$
 
 - **Edge-case / AD guards:** when $t_{3} \le 0$, returns $0$ (AD-safe)
 - **Structurally proved (Verus):** AD-safe (finite value and reverse-mode gradient on all inputs); well-scoped IR and valid op arity; vec1d array output; 6 inputs
-- **Navigate:** [`verus_jax/src/kernels.rs::build_bb_profile_poisson_gamma_lite`](../../../../engine/fit/verus_jax/src/kernels.rs) · tests: `tests/test_direct_hessian_and_sat_reuse.py::test_seed_fit_hess_from_exact_parity_and_fail_closed_refusals`, `tests/test_wremnants_bridge_and_packaging.py::test_certify_cli_exits_nonzero_on_parity_failure`
+- **Navigate:** [`verus/src/kernels.rs::build_bb_profile_poisson_gamma_lite`](../../../verus/src/kernels.rs) · tests: `tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts`, `tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback`
 
 ## `bb_profile_poisson_normal_mult_lite`
 
@@ -57,7 +57,7 @@ $$
 
 - **Edge-case / AD guards:** when $t_{2} \le 0$, returns $0$ (AD-safe)
 - **Structurally proved (Verus):** AD-safe (finite value and reverse-mode gradient on all inputs); well-scoped IR and valid op arity; vec1d array output; 6 inputs
-- **Navigate:** [`verus_jax/src/kernels.rs::build_bb_profile_poisson_normal_mult_lite`](../../../../engine/fit/verus_jax/src/kernels.rs) · tests: `tests/test_direct_hessian_and_sat_reuse.py::test_seed_fit_hess_from_exact_parity_and_fail_closed_refusals`, `tests/test_wremnants_bridge_and_packaging.py::test_certify_cli_exits_nonzero_on_parity_failure`
+- **Navigate:** [`verus/src/kernels.rs::build_bb_profile_poisson_normal_mult_lite`](../../../verus/src/kernels.rs) · tests: `tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts`, `tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback`
 
 ## `bb_profile_poisson_normal_mult_full`
 
@@ -72,7 +72,7 @@ $$
 
 - **Edge-case / AD guards:** when $t_{3} \le 0$, returns $0$ (AD-safe)
 - **Structurally proved (Verus):** AD-safe (finite value and reverse-mode gradient on all inputs); well-scoped IR and valid op arity; mat2d array output; 5 inputs
-- **Navigate:** [`verus_jax/src/kernels.rs::build_bb_profile_poisson_normal_mult_full`](../../../../engine/fit/verus_jax/src/kernels.rs) · tests: `tests/test_direct_hessian_and_sat_reuse.py::test_seed_fit_hess_from_exact_parity_and_fail_closed_refusals`, `tests/test_wremnants_bridge_and_packaging.py::test_certify_cli_exits_nonzero_on_parity_failure`
+- **Navigate:** [`verus/src/kernels.rs::build_bb_profile_poisson_normal_mult_full`](../../../verus/src/kernels.rs) · tests: `tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts`, `tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback`
 
 ## `bb_profile_poisson_normal_add_lite`
 
@@ -86,7 +86,7 @@ $$
 
 - **Edge-case / AD guards:** when $t_{2} \le 0$, returns $0$ (AD-safe); when $\mathrm{varbeta} = 0$, returns $1$ (AD-safe)
 - **Structurally proved (Verus):** AD-safe (finite value and reverse-mode gradient on all inputs); well-scoped IR and valid op arity; vec1d array output; 5 inputs
-- **Navigate:** [`verus_jax/src/kernels.rs::build_bb_profile_poisson_normal_add_lite`](../../../../engine/fit/verus_jax/src/kernels.rs) · tests: `tests/test_direct_hessian_and_sat_reuse.py::test_seed_fit_hess_from_exact_parity_and_fail_closed_refusals`, `tests/test_wremnants_bridge_and_packaging.py::test_certify_cli_exits_nonzero_on_parity_failure`
+- **Navigate:** [`verus/src/kernels.rs::build_bb_profile_poisson_normal_add_lite`](../../../verus/src/kernels.rs) · tests: `tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts`, `tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback`
 
 ## `bb_profile_poisson_normal_add_full`
 
@@ -100,7 +100,7 @@ $$
 
 - **Edge-case / AD guards:** when $t_{2} \le 0$, returns $0$ (AD-safe)
 - **Structurally proved (Verus):** AD-safe (finite value and reverse-mode gradient on all inputs); well-scoped IR and valid op arity; mat2d array output; 5 inputs
-- **Navigate:** [`verus_jax/src/kernels.rs::build_bb_profile_poisson_normal_add_full`](../../../../engine/fit/verus_jax/src/kernels.rs) · tests: `tests/test_direct_hessian_and_sat_reuse.py::test_seed_fit_hess_from_exact_parity_and_fail_closed_refusals`, `tests/test_wremnants_bridge_and_packaging.py::test_certify_cli_exits_nonzero_on_parity_failure`
+- **Navigate:** [`verus/src/kernels.rs::build_bb_profile_poisson_normal_add_full`](../../../verus/src/kernels.rs) · tests: `tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts`, `tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback`
 
 ## `bb_profile_chisq_gamma_lite`
 
@@ -115,7 +115,7 @@ $$
 
 - **Edge-case / AD guards:** when $t_{3} \le 0$, returns $0$ (AD-safe)
 - **Structurally proved (Verus):** AD-safe (finite value and reverse-mode gradient on all inputs); well-scoped IR and valid op arity; vec1d array output; 7 inputs
-- **Navigate:** [`verus_jax/src/kernels.rs::build_bb_profile_chisq_gamma_lite`](../../../../engine/fit/verus_jax/src/kernels.rs) · tests: `tests/test_direct_hessian_and_sat_reuse.py::test_seed_fit_hess_from_exact_parity_and_fail_closed_refusals`, `tests/test_wremnants_bridge_and_packaging.py::test_certify_cli_exits_nonzero_on_parity_failure`
+- **Navigate:** [`verus/src/kernels.rs::build_bb_profile_chisq_gamma_lite`](../../../verus/src/kernels.rs) · tests: `tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts`, `tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback`
 
 ## `bb_profile_chisq_normal_mult_lite`
 
@@ -124,7 +124,7 @@ f(n_{\mathrm{active\_safe}}, n_{\mathrm{zero\_var}}, n_{\mathrm{obs}}, \sigma_{\
 $$
 
 - **Structurally proved (Verus):** AD-safe (finite value and reverse-mode gradient on all inputs); well-scoped IR and valid op arity; vec1d array output; 7 inputs
-- **Navigate:** [`verus_jax/src/kernels.rs::build_bb_profile_chisq_normal_mult_lite`](../../../../engine/fit/verus_jax/src/kernels.rs) · tests: `tests/test_direct_hessian_and_sat_reuse.py::test_seed_fit_hess_from_exact_parity_and_fail_closed_refusals`, `tests/test_wremnants_bridge_and_packaging.py::test_certify_cli_exits_nonzero_on_parity_failure`
+- **Navigate:** [`verus/src/kernels.rs::build_bb_profile_chisq_normal_mult_lite`](../../../verus/src/kernels.rs) · tests: `tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts`, `tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback`
 
 ## `bb_profile_chisq_normal_mult_full`
 
@@ -136,7 +136,7 @@ f(\mathrm{norm}_{\mathrm{profile}}, n_{\mathrm{obs}}, \sigma_{\mathrm{obs}}^2, k
 $$
 
 - **Structurally proved (Verus):** AD-safe (finite value and reverse-mode gradient on all inputs); well-scoped IR and valid op arity; mat2d array output; 6 inputs
-- **Navigate:** [`verus_jax/src/kernels.rs::build_bb_profile_chisq_normal_mult_full`](../../../../engine/fit/verus_jax/src/kernels.rs) · tests: `tests/test_direct_hessian_and_sat_reuse.py::test_seed_fit_hess_from_exact_parity_and_fail_closed_refusals`, `tests/test_wremnants_bridge_and_packaging.py::test_certify_cli_exits_nonzero_on_parity_failure`
+- **Navigate:** [`verus/src/kernels.rs::build_bb_profile_chisq_normal_mult_full`](../../../verus/src/kernels.rs) · tests: `tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts`, `tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback`
 
 ## `bb_profile_chisq_normal_add_lite`
 
@@ -145,7 +145,7 @@ f({n_{\mathrm{exp}}}_{\mathrm{profile}}, n_{\mathrm{obs}}, \sigma_{\mathrm{obs}}
 $$
 
 - **Structurally proved (Verus):** AD-safe (finite value and reverse-mode gradient on all inputs); well-scoped IR and valid op arity; vec1d array output; 6 inputs
-- **Navigate:** [`verus_jax/src/kernels.rs::build_bb_profile_chisq_normal_add_lite`](../../../../engine/fit/verus_jax/src/kernels.rs) · tests: `tests/test_direct_hessian_and_sat_reuse.py::test_seed_fit_hess_from_exact_parity_and_fail_closed_refusals`, `tests/test_wremnants_bridge_and_packaging.py::test_certify_cli_exits_nonzero_on_parity_failure`
+- **Navigate:** [`verus/src/kernels.rs::build_bb_profile_chisq_normal_add_lite`](../../../verus/src/kernels.rs) · tests: `tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts`, `tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback`
 
 ## `bb_profile_chisq_normal_add_full`
 
@@ -157,7 +157,7 @@ f({n_{\mathrm{exp}}}_{\mathrm{profile}}, n_{\mathrm{obs}}, \sigma_{\mathrm{obs}}
 $$
 
 - **Structurally proved (Verus):** AD-safe (finite value and reverse-mode gradient on all inputs); well-scoped IR and valid op arity; mat2d array output; 6 inputs
-- **Navigate:** [`verus_jax/src/kernels.rs::build_bb_profile_chisq_normal_add_full`](../../../../engine/fit/verus_jax/src/kernels.rs) · tests: `tests/test_direct_hessian_and_sat_reuse.py::test_seed_fit_hess_from_exact_parity_and_fail_closed_refusals`, `tests/test_wremnants_bridge_and_packaging.py::test_certify_cli_exits_nonzero_on_parity_failure`
+- **Navigate:** [`verus/src/kernels.rs::build_bb_profile_chisq_normal_add_full`](../../../verus/src/kernels.rs) · tests: `tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts`, `tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback`
 
 ## `bb_lbeta_gamma_reduced`
 
@@ -167,7 +167,7 @@ $$
 
 - **Edge-case / AD guards:** when $\beta_0 = 0$, returns $1$ (AD-safe)
 - **Structurally proved (Verus):** AD-safe (finite value and reverse-mode gradient on all inputs); well-scoped IR and valid op arity; scalar output; 4 inputs
-- **Navigate:** [`verus_jax/src/kernels.rs::build_bb_lbeta_gamma_reduced`](../../../../engine/fit/verus_jax/src/kernels.rs) · tests: `tests/test_direct_hessian_and_sat_reuse.py::test_seed_fit_hess_from_exact_parity_and_fail_closed_refusals`, `tests/test_wremnants_bridge_and_packaging.py::test_certify_cli_exits_nonzero_on_parity_failure`
+- **Navigate:** [`verus/src/kernels.rs::build_bb_lbeta_gamma_reduced`](../../../verus/src/kernels.rs) · tests: `tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts`, `tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback`
 
 ## `bb_lbeta_normal_mult`
 
@@ -176,7 +176,7 @@ f(\beta, \beta_0, k_{\mathrm{stat}}, \mathrm{betamask}) = \sum \left(\begin{case
 $$
 
 - **Structurally proved (Verus):** AD-safe (finite value and reverse-mode gradient on all inputs); well-scoped IR and valid op arity; scalar output; 4 inputs
-- **Navigate:** [`verus_jax/src/kernels.rs::build_bb_lbeta_normal_mult`](../../../../engine/fit/verus_jax/src/kernels.rs) · tests: `tests/test_direct_hessian_and_sat_reuse.py::test_seed_fit_hess_from_exact_parity_and_fail_closed_refusals`, `tests/test_wremnants_bridge_and_packaging.py::test_certify_cli_exits_nonzero_on_parity_failure`
+- **Navigate:** [`verus/src/kernels.rs::build_bb_lbeta_normal_mult`](../../../verus/src/kernels.rs) · tests: `tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts`, `tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback`
 
 ## `bb_lbeta_normal_add_reduced`
 
@@ -185,7 +185,7 @@ f(\beta, \beta_0) = \sum \left(\frac{1}{2} \cdot \left(\beta - \beta_0\right)^2\
 $$
 
 - **Structurally proved (Verus):** AD-safe (finite value and reverse-mode gradient on all inputs); well-scoped IR and valid op arity; scalar output; 2 inputs
-- **Navigate:** [`verus_jax/src/kernels.rs::build_bb_lbeta_normal_add_reduced`](../../../../engine/fit/verus_jax/src/kernels.rs) · tests: `tests/test_direct_hessian_and_sat_reuse.py::test_seed_fit_hess_from_exact_parity_and_fail_closed_refusals`, `tests/test_wremnants_bridge_and_packaging.py::test_certify_cli_exits_nonzero_on_parity_failure`
+- **Navigate:** [`verus/src/kernels.rs::build_bb_lbeta_normal_add_reduced`](../../../verus/src/kernels.rs) · tests: `tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts`, `tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback`
 
 ## `bb_kstat_from_moments`
 *.*
@@ -195,7 +195,7 @@ f(\mathrm{sumw}, sumw2, \mathrm{betamask}) = \begin{cases} 1, & \mathrm{betamask
 $$
 
 - **Structurally proved (Verus):** AD-safe (finite value and reverse-mode gradient on all inputs); well-scoped IR and valid op arity; scalar or array output; 3 inputs
-- **Navigate:** [`verus_jax/src/kernels.rs::build_bb_kstat_from_moments`](../../../../engine/fit/verus_jax/src/kernels.rs) · tests: `tests/test_direct_hessian_and_sat_reuse.py::test_seed_fit_hess_from_exact_parity_and_fail_closed_refusals`, `tests/test_wremnants_bridge_and_packaging.py::test_certify_cli_exits_nonzero_on_parity_failure`
+- **Navigate:** [`verus/src/kernels.rs::build_bb_kstat_from_moments`](../../../verus/src/kernels.rs) · tests: `tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts`, `tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback`
 
 ## `bb_dynamic_variance`
 *.*
@@ -206,7 +206,7 @@ $$
 
 - **Edge-case / AD guards:** when $\mathrm{sumw} = 0$, returns $1$ (AD-safe)
 - **Structurally proved (Verus):** AD-safe (finite value and reverse-mode gradient on all inputs); well-scoped IR and valid op arity; scalar or array output; 3 inputs
-- **Navigate:** [`verus_jax/src/kernels.rs::build_bb_dynamic_variance`](../../../../engine/fit/verus_jax/src/kernels.rs) · tests: `tests/test_direct_hessian_and_sat_reuse.py::test_seed_fit_hess_from_exact_parity_and_fail_closed_refusals`, `tests/test_wremnants_bridge_and_packaging.py::test_certify_cli_exits_nonzero_on_parity_failure`
+- **Navigate:** [`verus/src/kernels.rs::build_bb_dynamic_variance`](../../../verus/src/kernels.rs) · tests: `tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts`, `tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback`
 
 ## `bb_dynamic_scale_factor`
 *.*
@@ -221,7 +221,7 @@ $$
 
 - **Edge-case / AD guards:** when $t_{2} \le 0$, returns $0$ (AD-safe)
 - **Structurally proved (Verus):** AD-safe (finite value and reverse-mode gradient on all inputs); well-scoped IR and valid op arity; scalar or array output; 4 inputs
-- **Navigate:** [`verus_jax/src/kernels.rs::build_bb_dynamic_scale_factor`](../../../../engine/fit/verus_jax/src/kernels.rs) · tests: `tests/test_direct_hessian_and_sat_reuse.py::test_seed_fit_hess_from_exact_parity_and_fail_closed_refusals`, `tests/test_wremnants_bridge_and_packaging.py::test_certify_cli_exits_nonzero_on_parity_failure`
+- **Navigate:** [`verus/src/kernels.rs::build_bb_dynamic_scale_factor`](../../../verus/src/kernels.rs) · tests: `tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts`, `tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback`
 
 ## `bb_dynamic_reparam_beta`
 *`1 + s_dyn * (beta - 1)`.*
@@ -231,7 +231,7 @@ f(\beta, s_{\mathrm{dyn}}) = 1 + s_{\mathrm{dyn}} \cdot \left(\beta - 1\right)
 $$
 
 - **Structurally proved (Verus):** AD-safe (finite value and reverse-mode gradient on all inputs); well-scoped IR and valid op arity; scalar or array output; 2 inputs
-- **Navigate:** [`verus_jax/src/kernels.rs::build_bb_dynamic_reparam_beta`](../../../../engine/fit/verus_jax/src/kernels.rs) · tests: `tests/test_direct_hessian_and_sat_reuse.py::test_seed_fit_hess_from_exact_parity_and_fail_closed_refusals`, `tests/test_wremnants_bridge_and_packaging.py::test_certify_cli_exits_nonzero_on_parity_failure`
+- **Navigate:** [`verus/src/kernels.rs::build_bb_dynamic_reparam_beta`](../../../verus/src/kernels.rs) · tests: `tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts`, `tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback`
 
 ## `bb_gamma_full_poisson_den`
 *.*
@@ -242,7 +242,7 @@ $$
 
 - **Edge-case / AD guards:** when $x_{\mathrm{val}} \le 0$, returns $1$ (AD-safe)
 - **Structurally proved (Verus):** AD-safe (finite value and reverse-mode gradient on all inputs); well-scoped IR and valid op arity; mat2d array output; 4 inputs
-- **Navigate:** [`verus_jax/src/kernels.rs::build_bb_gamma_full_poisson_den`](../../../../engine/fit/verus_jax/src/kernels.rs) · tests: `tests/test_direct_hessian_and_sat_reuse.py::test_seed_fit_hess_from_exact_parity_and_fail_closed_refusals`, `tests/test_wremnants_bridge_and_packaging.py::test_certify_cli_exits_nonzero_on_parity_failure`
+- **Navigate:** [`verus/src/kernels.rs::build_bb_gamma_full_poisson_den`](../../../verus/src/kernels.rs) · tests: `tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts`, `tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback`
 
 ## `bb_gamma_full_chisq_den`
 *.*
@@ -252,7 +252,7 @@ f(x_{\mathrm{val}}, n_{\mathrm{obs}}, \sigma_{\mathrm{obs}}^2, \mathrm{norm}_{\m
 $$
 
 - **Structurally proved (Verus):** AD-safe (finite value and reverse-mode gradient on all inputs); well-scoped IR and valid op arity; mat2d array output; 5 inputs
-- **Navigate:** [`verus_jax/src/kernels.rs::build_bb_gamma_full_chisq_den`](../../../../engine/fit/verus_jax/src/kernels.rs) · tests: `tests/test_direct_hessian_and_sat_reuse.py::test_seed_fit_hess_from_exact_parity_and_fail_closed_refusals`, `tests/test_wremnants_bridge_and_packaging.py::test_certify_cli_exits_nonzero_on_parity_failure`
+- **Navigate:** [`verus/src/kernels.rs::build_bb_gamma_full_chisq_den`](../../../verus/src/kernels.rs) · tests: `tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts`, `tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback`
 
 ## `bb_gamma_full_newton_step`
 *`clip(g / max(h, 1e-8), -1, 1)`.*
@@ -262,7 +262,7 @@ f(g_{\mathrm{val}}, h_{\mathrm{val}}) = \operatorname{clip}\!\left(\frac{g_{\mat
 $$
 
 - **Structurally proved (Verus):** AD-safe (finite value and reverse-mode gradient on all inputs); well-scoped IR and valid op arity; scalar or array output; 2 inputs
-- **Navigate:** [`verus_jax/src/kernels.rs::build_bb_gamma_full_newton_step`](../../../../engine/fit/verus_jax/src/kernels.rs) · tests: `tests/test_direct_hessian_and_sat_reuse.py::test_seed_fit_hess_from_exact_parity_and_fail_closed_refusals`, `tests/test_wremnants_bridge_and_packaging.py::test_certify_cli_exits_nonzero_on_parity_failure`
+- **Navigate:** [`verus/src/kernels.rs::build_bb_gamma_full_newton_step`](../../../verus/src/kernels.rs) · tests: `tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts`, `tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback`
 
 ## `bb_gamma_full_newton_edm`
 *`0.5 * g^2 / max(h, 1e-8)`.*
@@ -272,7 +272,7 @@ f(g_{\mathrm{val}}, h_{\mathrm{val}}) = \frac{\frac{1}{2} \cdot g_{\mathrm{val}}
 $$
 
 - **Structurally proved (Verus):** AD-safe (finite value and reverse-mode gradient on all inputs); well-scoped IR and valid op arity; scalar or array output; 2 inputs
-- **Navigate:** [`verus_jax/src/kernels.rs::build_bb_gamma_full_newton_edm`](../../../../engine/fit/verus_jax/src/kernels.rs) · tests: `tests/test_direct_hessian_and_sat_reuse.py::test_seed_fit_hess_from_exact_parity_and_fail_closed_refusals`, `tests/test_wremnants_bridge_and_packaging.py::test_certify_cli_exits_nonzero_on_parity_failure`
+- **Navigate:** [`verus/src/kernels.rs::build_bb_gamma_full_newton_edm`](../../../verus/src/kernels.rs) · tests: `tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts`, `tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback`
 
 ## `bb_residuals_beta0_var_gamma`
 *.*
@@ -282,7 +282,7 @@ f(\beta_0, k_{\mathrm{stat}}, \mathrm{betamask}) = \begin{cases} 0, & \mathrm{be
 $$
 
 - **Structurally proved (Verus):** AD-safe (finite value and reverse-mode gradient on all inputs); well-scoped IR and valid op arity; scalar or array output; 3 inputs
-- **Navigate:** [`verus_jax/src/kernels.rs::build_bb_residuals_beta0_var_gamma`](../../../../engine/fit/verus_jax/src/kernels.rs) · tests: `tests/test_direct_hessian_and_sat_reuse.py::test_seed_fit_hess_from_exact_parity_and_fail_closed_refusals`, `tests/test_wremnants_bridge_and_packaging.py::test_certify_cli_exits_nonzero_on_parity_failure`
+- **Navigate:** [`verus/src/kernels.rs::build_bb_residuals_beta0_var_gamma`](../../../verus/src/kernels.rs) · tests: `tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts`, `tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback`
 
 ## `bb_residuals_beta0_var_normal_mult`
 *.*
@@ -292,7 +292,7 @@ f(k_{\mathrm{stat}}, \mathrm{betamask}) = \begin{cases} 0, & \mathrm{betamask} \
 $$
 
 - **Structurally proved (Verus):** AD-safe (finite value and reverse-mode gradient on all inputs); well-scoped IR and valid op arity; scalar or array output; 2 inputs
-- **Navigate:** [`verus_jax/src/kernels.rs::build_bb_residuals_beta0_var_normal_mult`](../../../../engine/fit/verus_jax/src/kernels.rs) · tests: `tests/test_direct_hessian_and_sat_reuse.py::test_seed_fit_hess_from_exact_parity_and_fail_closed_refusals`, `tests/test_wremnants_bridge_and_packaging.py::test_certify_cli_exits_nonzero_on_parity_failure`
+- **Navigate:** [`verus/src/kernels.rs::build_bb_residuals_beta0_var_normal_mult`](../../../verus/src/kernels.rs) · tests: `tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts`, `tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback`
 
 ## `bb_constraint_width_gamma`
 *.*
@@ -306,7 +306,7 @@ $$
 
 - **Edge-case / AD guards:** when $t_{1} \le 0$, returns $0$ (AD-safe)
 - **Structurally proved (Verus):** AD-safe (finite value and reverse-mode gradient on all inputs); well-scoped IR and valid op arity; scalar or array output; 3 inputs
-- **Navigate:** [`verus_jax/src/kernels.rs::build_bb_constraint_width_gamma`](../../../../engine/fit/verus_jax/src/kernels.rs) · tests: `tests/test_direct_hessian_and_sat_reuse.py::test_seed_fit_hess_from_exact_parity_and_fail_closed_refusals`, `tests/test_wremnants_bridge_and_packaging.py::test_certify_cli_exits_nonzero_on_parity_failure`
+- **Navigate:** [`verus/src/kernels.rs::build_bb_constraint_width_gamma`](../../../verus/src/kernels.rs) · tests: `tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts`, `tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback`
 
 ## `bb_constraint_width_normal_mult`
 *.*
@@ -320,7 +320,7 @@ $$
 
 - **Edge-case / AD guards:** when $t_{1} \le 0$, returns $0$ (AD-safe)
 - **Structurally proved (Verus):** AD-safe (finite value and reverse-mode gradient on all inputs); well-scoped IR and valid op arity; scalar or array output; 2 inputs
-- **Navigate:** [`verus_jax/src/kernels.rs::build_bb_constraint_width_normal_mult`](../../../../engine/fit/verus_jax/src/kernels.rs) · tests: `tests/test_direct_hessian_and_sat_reuse.py::test_seed_fit_hess_from_exact_parity_and_fail_closed_refusals`, `tests/test_wremnants_bridge_and_packaging.py::test_certify_cli_exits_nonzero_on_parity_failure`
+- **Navigate:** [`verus/src/kernels.rs::build_bb_constraint_width_normal_mult`](../../../verus/src/kernels.rs) · tests: `tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts`, `tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback`
 
 ## `bb_gamma_full_log_param_x`
 *`threshold + exp(clip(u))`.*
@@ -330,7 +330,7 @@ f(\mathrm{threshold}, u_{\mathrm{val}}) = \mathrm{threshold} + \exp\!\left(\oper
 $$
 
 - **Structurally proved (Verus):** AD-safe (finite value and reverse-mode gradient on all inputs); well-scoped IR and valid op arity; scalar or array output; 2 inputs
-- **Navigate:** [`verus_jax/src/kernels.rs::build_bb_gamma_full_log_param_x`](../../../../engine/fit/verus_jax/src/kernels.rs) · tests: `tests/test_direct_hessian_and_sat_reuse.py::test_seed_fit_hess_from_exact_parity_and_fail_closed_refusals`, `tests/test_wremnants_bridge_and_packaging.py::test_certify_cli_exits_nonzero_on_parity_failure`
+- **Navigate:** [`verus/src/kernels.rs::build_bb_gamma_full_log_param_x`](../../../verus/src/kernels.rs) · tests: `tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts`, `tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback`
 
 ## `bb_gamma_full_implicit_jvp`
 *implicit JVP `-df_dz / max(df_du, 1e-8)`.*
@@ -340,7 +340,7 @@ f(df_{\mathrm{dz}}, df_{\mathrm{du}}) = -\frac{df_{\mathrm{dz}}}{\max\!\left(df_
 $$
 
 - **Structurally proved (Verus):** AD-safe (finite value and reverse-mode gradient on all inputs); well-scoped IR and valid op arity; scalar or array output; 2 inputs
-- **Navigate:** [`verus_jax/src/kernels.rs::build_bb_gamma_full_implicit_jvp`](../../../../engine/fit/verus_jax/src/kernels.rs) · tests: `tests/test_direct_hessian_and_sat_reuse.py::test_seed_fit_hess_from_exact_parity_and_fail_closed_refusals`, `tests/test_wremnants_bridge_and_packaging.py::test_certify_cli_exits_nonzero_on_parity_failure`
+- **Navigate:** [`verus/src/kernels.rs::build_bb_gamma_full_implicit_jvp`](../../../verus/src/kernels.rs) · tests: `tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts`, `tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback`
 
 ## `bb_gamma_full_chisq_threshold`
 *`nobs - varnobs * min_f`.*
@@ -350,7 +350,7 @@ f(n_{\mathrm{obs}}, \sigma_{\mathrm{obs}}^2, \mathrm{min}_{\mathrm{f}}) = n_{\ma
 $$
 
 - **Structurally proved (Verus):** AD-safe (finite value and reverse-mode gradient on all inputs); well-scoped IR and valid op arity; scalar or array output; 3 inputs
-- **Navigate:** [`verus_jax/src/kernels.rs::build_bb_gamma_full_chisq_threshold`](../../../../engine/fit/verus_jax/src/kernels.rs) · tests: `tests/test_direct_hessian_and_sat_reuse.py::test_seed_fit_hess_from_exact_parity_and_fail_closed_refusals`, `tests/test_wremnants_bridge_and_packaging.py::test_certify_cli_exits_nonzero_on_parity_failure`
+- **Navigate:** [`verus/src/kernels.rs::build_bb_gamma_full_chisq_threshold`](../../../verus/src/kernels.rs) · tests: `tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts`, `tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback`
 
 ## `bb_gamma_full_poisson_threshold`
 *.*
@@ -363,7 +363,7 @@ f(n_{\mathrm{obs}}, \mathrm{min}_{\mathrm{1pr}}, \mathrm{has}_{\mathrm{min}}) &=
 $$
 
 - **Structurally proved (Verus):** AD-safe (finite value and reverse-mode gradient on all inputs); well-scoped IR and valid op arity; scalar or array output; 3 inputs
-- **Navigate:** [`verus_jax/src/kernels.rs::build_bb_gamma_full_poisson_threshold`](../../../../engine/fit/verus_jax/src/kernels.rs) · tests: `tests/test_direct_hessian_and_sat_reuse.py::test_seed_fit_hess_from_exact_parity_and_fail_closed_refusals`, `tests/test_wremnants_bridge_and_packaging.py::test_certify_cli_exits_nonzero_on_parity_failure`
+- **Navigate:** [`verus/src/kernels.rs::build_bb_gamma_full_poisson_threshold`](../../../verus/src/kernels.rs) · tests: `tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts`, `tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback`
 
 ## `bb_gamma_full_thresh_beta`
 *.*
@@ -376,7 +376,7 @@ f(k_{\mathrm{stat}}, \beta_0, \mathrm{norm}_{\mathrm{val}}, r_{\mathrm{min}}, \m
 $$
 
 - **Structurally proved (Verus):** AD-safe (finite value and reverse-mode gradient on all inputs); well-scoped IR and valid op arity; scalar or array output; 5 inputs
-- **Navigate:** [`verus_jax/src/kernels.rs::build_bb_gamma_full_thresh_beta`](../../../../engine/fit/verus_jax/src/kernels.rs) · tests: `tests/test_direct_hessian_and_sat_reuse.py::test_seed_fit_hess_from_exact_parity_and_fail_closed_refusals`, `tests/test_wremnants_bridge_and_packaging.py::test_certify_cli_exits_nonzero_on_parity_failure`
+- **Navigate:** [`verus/src/kernels.rs::build_bb_gamma_full_thresh_beta`](../../../verus/src/kernels.rs) · tests: `tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts`, `tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback`
 
 ## `bb_gamma_full_thresh_beta_min`
 *.*
@@ -389,7 +389,7 @@ f(\mathrm{threshold}, \nu_{\mathrm{rest}}, \mathrm{norm}_{\mathrm{min}}, on_{\ma
 $$
 
 - **Structurally proved (Verus):** AD-safe (finite value and reverse-mode gradient on all inputs); well-scoped IR and valid op arity; scalar or array output; 4 inputs
-- **Navigate:** [`verus_jax/src/kernels.rs::build_bb_gamma_full_thresh_beta_min`](../../../../engine/fit/verus_jax/src/kernels.rs) · tests: `tests/test_direct_hessian_and_sat_reuse.py::test_seed_fit_hess_from_exact_parity_and_fail_closed_refusals`, `tests/test_wremnants_bridge_and_packaging.py::test_certify_cli_exits_nonzero_on_parity_failure`
+- **Navigate:** [`verus/src/kernels.rs::build_bb_gamma_full_thresh_beta_min`](../../../verus/src/kernels.rs) · tests: `tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts`, `tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback`
 
 ## `bb_subtract_betavar_variance`
 *.*
@@ -399,7 +399,7 @@ f(sumw2, \mathrm{var}_{\mathrm{sq\_sum}}, \mathrm{tol}_{\mathrm{rel}}) = \max\!\
 $$
 
 - **Structurally proved (Verus):** AD-safe (finite value and reverse-mode gradient on all inputs); well-scoped IR and valid op arity; scalar or array output; 3 inputs
-- **Navigate:** [`verus_jax/src/kernels.rs::build_bb_subtract_betavar_variance`](../../../../engine/fit/verus_jax/src/kernels.rs) · tests: `tests/test_direct_hessian_and_sat_reuse.py::test_seed_fit_hess_from_exact_parity_and_fail_closed_refusals`, `tests/test_wremnants_bridge_and_packaging.py::test_certify_cli_exits_nonzero_on_parity_failure`
+- **Navigate:** [`verus/src/kernels.rs::build_bb_subtract_betavar_variance`](../../../verus/src/kernels.rs) · tests: `tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts`, `tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback`
 
 ## `bb_per_bin_chisq_nll`
 *per-bin `0.5 * (nexp - nobs)^2 / varnobs`.*
@@ -410,7 +410,7 @@ $$
 
 - **Edge-case / AD guards:** when $\sigma_{\mathrm{obs}}^2 \le 0$, returns $0$ (AD-safe)
 - **Structurally proved (Verus):** AD-safe (finite value and reverse-mode gradient on all inputs); well-scoped IR and valid op arity; scalar or array output; 3 inputs
-- **Navigate:** [`verus_jax/src/kernels.rs::build_bb_per_bin_chisq_nll`](../../../../engine/fit/verus_jax/src/kernels.rs) · tests: `tests/test_direct_hessian_and_sat_reuse.py::test_seed_fit_hess_from_exact_parity_and_fail_closed_refusals`, `tests/test_wremnants_bridge_and_packaging.py::test_certify_cli_exits_nonzero_on_parity_failure`
+- **Navigate:** [`verus/src/kernels.rs::build_bb_per_bin_chisq_nll`](../../../verus/src/kernels.rs) · tests: `tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts`, `tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback`
 
 ## `bb_per_bin_poisson_nll`
 *per-bin cancellation-free Baker-Cousins NLL / 2.*
@@ -425,7 +425,7 @@ $$
 
 - **Edge-case / AD guards:** when $n_{\mathrm{obs}} \le 0$, returns $1$ (AD-safe)
 - **Structurally proved (Verus):** AD-safe (finite value and reverse-mode gradient on all inputs); well-scoped IR and valid op arity; vec1d array output; 2 inputs
-- **Navigate:** [`verus_jax/src/kernels.rs::build_bb_per_bin_poisson_nll`](../../../../engine/fit/verus_jax/src/kernels.rs) · tests: `tests/test_direct_hessian_and_sat_reuse.py::test_seed_fit_hess_from_exact_parity_and_fail_closed_refusals`, `tests/test_wremnants_bridge_and_packaging.py::test_certify_cli_exits_nonzero_on_parity_failure`
+- **Navigate:** [`verus/src/kernels.rs::build_bb_per_bin_poisson_nll`](../../../verus/src/kernels.rs) · tests: `tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts`, `tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback`
 
 ## `bb_per_bin_lbeta_gamma`
 *per-bin reduced Gamma constraint NLL.*
@@ -436,7 +436,7 @@ $$
 
 - **Edge-case / AD guards:** when $\beta_0 = 0$, returns $0$ (AD-safe)
 - **Structurally proved (Verus):** AD-safe (finite value and reverse-mode gradient on all inputs); well-scoped IR and valid op arity; scalar or array output; 4 inputs
-- **Navigate:** [`verus_jax/src/kernels.rs::build_bb_per_bin_lbeta_gamma`](../../../../engine/fit/verus_jax/src/kernels.rs) · tests: `tests/test_direct_hessian_and_sat_reuse.py::test_seed_fit_hess_from_exact_parity_and_fail_closed_refusals`, `tests/test_wremnants_bridge_and_packaging.py::test_certify_cli_exits_nonzero_on_parity_failure`
+- **Navigate:** [`verus/src/kernels.rs::build_bb_per_bin_lbeta_gamma`](../../../verus/src/kernels.rs) · tests: `tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts`, `tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback`
 
 ## `bb_lbeta_normal_add_full`
 *full normal-additive constraint NLL.*
@@ -447,7 +447,7 @@ $$
 
 - **Edge-case / AD guards:** when $k_{\mathrm{stat}} \le 0$, returns $0$ (AD-safe)
 - **Structurally proved (Verus):** AD-safe (finite value and reverse-mode gradient on all inputs); well-scoped IR and valid op arity; scalar output; 3 inputs
-- **Navigate:** [`verus_jax/src/kernels.rs::build_bb_lbeta_normal_add_full`](../../../../engine/fit/verus_jax/src/kernels.rs) · tests: `tests/test_direct_hessian_and_sat_reuse.py::test_seed_fit_hess_from_exact_parity_and_fail_closed_refusals`, `tests/test_wremnants_bridge_and_packaging.py::test_certify_cli_exits_nonzero_on_parity_failure`
+- **Navigate:** [`verus/src/kernels.rs::build_bb_lbeta_normal_add_full`](../../../verus/src/kernels.rs) · tests: `tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts`, `tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback`
 
 ## `bb_dynamic_split_zero_var`
 *`n_zero_var + n_active * (1 - s_dyn)`.*
@@ -457,7 +457,7 @@ f(n_{\mathrm{zero\_var}}, n_{\mathrm{active}}, s_{\mathrm{dyn}}) = n_{\mathrm{ze
 $$
 
 - **Structurally proved (Verus):** AD-safe (finite value and reverse-mode gradient on all inputs); well-scoped IR and valid op arity; scalar or array output; 3 inputs
-- **Navigate:** [`verus_jax/src/kernels.rs::build_bb_dynamic_split_zero_var`](../../../../engine/fit/verus_jax/src/kernels.rs) · tests: `tests/test_direct_hessian_and_sat_reuse.py::test_seed_fit_hess_from_exact_parity_and_fail_closed_refusals`, `tests/test_wremnants_bridge_and_packaging.py::test_certify_cli_exits_nonzero_on_parity_failure`
+- **Navigate:** [`verus/src/kernels.rs::build_bb_dynamic_split_zero_var`](../../../verus/src/kernels.rs) · tests: `tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts`, `tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback`
 
 ## `bb_cov_normal_mult_lite_system_a`
 *.*
@@ -467,7 +467,7 @@ f(n_{\mathrm{active}}, \mathrm{data}_{\mathrm{cov\_inv}}, k_{\mathrm{stat}}) = n
 $$
 
 - **Structurally proved (Verus):** AD-safe (finite value and reverse-mode gradient on all inputs); well-scoped IR and valid op arity; mat2d array output; 3 inputs
-- **Navigate:** [`verus_jax/src/kernels.rs::build_bb_cov_normal_mult_lite_system_a`](../../../../engine/fit/verus_jax/src/kernels.rs) · tests: `tests/test_direct_hessian_and_sat_reuse.py::test_seed_fit_hess_from_exact_parity_and_fail_closed_refusals`, `tests/test_wremnants_bridge_and_packaging.py::test_certify_cli_exits_nonzero_on_parity_failure`
+- **Navigate:** [`verus/src/kernels.rs::build_bb_cov_normal_mult_lite_system_a`](../../../verus/src/kernels.rs) · tests: `tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts`, `tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback`
 
 ## `bb_cov_normal_mult_lite_rhs`
 *.*
@@ -477,7 +477,7 @@ f(n_{\mathrm{active}}, n_{\mathrm{zero\_var}}, n_{\mathrm{obs}}, \mathrm{data}_{
 $$
 
 - **Structurally proved (Verus):** AD-safe (finite value and reverse-mode gradient on all inputs); well-scoped IR and valid op arity; vec1d array output; 6 inputs
-- **Navigate:** [`verus_jax/src/kernels.rs::build_bb_cov_normal_mult_lite_rhs`](../../../../engine/fit/verus_jax/src/kernels.rs) · tests: `tests/test_direct_hessian_and_sat_reuse.py::test_seed_fit_hess_from_exact_parity_and_fail_closed_refusals`, `tests/test_wremnants_bridge_and_packaging.py::test_certify_cli_exits_nonzero_on_parity_failure`
+- **Navigate:** [`verus/src/kernels.rs::build_bb_cov_normal_mult_lite_rhs`](../../../verus/src/kernels.rs) · tests: `tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts`, `tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback`
 
 ## `bb_cov_normal_add_lite_system_a`
 *.*
@@ -487,7 +487,7 @@ f(\mathrm{sbeta}, \mathrm{data}_{\mathrm{cov\_inv}}) = \mathrm{sbeta} \cdot \mat
 $$
 
 - **Structurally proved (Verus):** AD-safe (finite value and reverse-mode gradient on all inputs); well-scoped IR and valid op arity; mat2d array output; 2 inputs
-- **Navigate:** [`verus_jax/src/kernels.rs::build_bb_cov_normal_add_lite_system_a`](../../../../engine/fit/verus_jax/src/kernels.rs) · tests: `tests/test_direct_hessian_and_sat_reuse.py::test_seed_fit_hess_from_exact_parity_and_fail_closed_refusals`, `tests/test_wremnants_bridge_and_packaging.py::test_certify_cli_exits_nonzero_on_parity_failure`
+- **Navigate:** [`verus/src/kernels.rs::build_bb_cov_normal_add_lite_system_a`](../../../verus/src/kernels.rs) · tests: `tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts`, `tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback`
 
 ## `bb_cov_normal_add_lite_rhs`
 *.*
@@ -497,7 +497,7 @@ f(\mathrm{sbeta}, n_{\mathrm{exp}}, n_{\mathrm{obs}}, \mathrm{data}_{\mathrm{cov
 $$
 
 - **Structurally proved (Verus):** AD-safe (finite value and reverse-mode gradient on all inputs); well-scoped IR and valid op arity; vec1d array output; 5 inputs
-- **Navigate:** [`verus_jax/src/kernels.rs::build_bb_cov_normal_add_lite_rhs`](../../../../engine/fit/verus_jax/src/kernels.rs) · tests: `tests/test_direct_hessian_and_sat_reuse.py::test_seed_fit_hess_from_exact_parity_and_fail_closed_refusals`, `tests/test_wremnants_bridge_and_packaging.py::test_certify_cli_exits_nonzero_on_parity_failure`
+- **Navigate:** [`verus/src/kernels.rs::build_bb_cov_normal_add_lite_rhs`](../../../verus/src/kernels.rs) · tests: `tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts`, `tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback`
 
 ## `bb_cov_normal_full_system_a`
 *.*
@@ -507,7 +507,7 @@ f(\mathrm{diag}_{\mathrm{weights}}, \mathrm{data}_{\mathrm{cov\_inv}}) = \mathrm
 $$
 
 - **Structurally proved (Verus):** AD-safe (finite value and reverse-mode gradient on all inputs); well-scoped IR and valid op arity; mat2d array output; 2 inputs
-- **Navigate:** [`verus_jax/src/kernels.rs::build_bb_cov_normal_full_system_a`](../../../../engine/fit/verus_jax/src/kernels.rs) · tests: `tests/test_direct_hessian_and_sat_reuse.py::test_seed_fit_hess_from_exact_parity_and_fail_closed_refusals`, `tests/test_wremnants_bridge_and_packaging.py::test_certify_cli_exits_nonzero_on_parity_failure`
+- **Navigate:** [`verus/src/kernels.rs::build_bb_cov_normal_full_system_a`](../../../verus/src/kernels.rs) · tests: `tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts`, `tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback`
 
 ## `bb_cov_normal_full_rhs`
 *.*
@@ -517,7 +517,7 @@ f(\mathrm{diag}_{\mathrm{weights}}, {n_{\mathrm{exp}}}_{\mathrm{shift}}, n_{\mat
 $$
 
 - **Structurally proved (Verus):** AD-safe (finite value and reverse-mode gradient on all inputs); well-scoped IR and valid op arity; vec1d array output; 5 inputs
-- **Navigate:** [`verus_jax/src/kernels.rs::build_bb_cov_normal_full_rhs`](../../../../engine/fit/verus_jax/src/kernels.rs) · tests: `tests/test_direct_hessian_and_sat_reuse.py::test_seed_fit_hess_from_exact_parity_and_fail_closed_refusals`, `tests/test_wremnants_bridge_and_packaging.py::test_certify_cli_exits_nonzero_on_parity_failure`
+- **Navigate:** [`verus/src/kernels.rs::build_bb_cov_normal_full_rhs`](../../../verus/src/kernels.rs) · tests: `tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts`, `tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback`
 
 ## `bb_betavar_dbeta`
 *.*
@@ -528,7 +528,7 @@ $$
 
 - **Edge-case / AD guards:** when $k_{\mathrm{stat}} \le 0$, returns $0$ (AD-safe)
 - **Structurally proved (Verus):** AD-safe (finite value and reverse-mode gradient on all inputs); well-scoped IR and valid op arity; scalar or array output; 3 inputs
-- **Navigate:** [`verus_jax/src/kernels.rs::build_bb_betavar_dbeta`](../../../../engine/fit/verus_jax/src/kernels.rs) · tests: `tests/test_direct_hessian_and_sat_reuse.py::test_seed_fit_hess_from_exact_parity_and_fail_closed_refusals`, `tests/test_wremnants_bridge_and_packaging.py::test_certify_cli_exits_nonzero_on_parity_failure`
+- **Navigate:** [`verus/src/kernels.rs::build_bb_betavar_dbeta`](../../../verus/src/kernels.rs) · tests: `tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts`, `tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback`
 
 ## `bb_betavar_apply_norm`
 *.*
@@ -538,7 +538,7 @@ f(\mathrm{norm}_{\mathrm{val}}, n0, \mathrm{var}_{\mathrm{val}}) = \begin{cases}
 $$
 
 - **Structurally proved (Verus):** AD-safe (finite value and reverse-mode gradient on all inputs); well-scoped IR and valid op arity; scalar or array output; 3 inputs
-- **Navigate:** [`verus_jax/src/kernels.rs::build_bb_betavar_apply_norm`](../../../../engine/fit/verus_jax/src/kernels.rs) · tests: `tests/test_direct_hessian_and_sat_reuse.py::test_seed_fit_hess_from_exact_parity_and_fail_closed_refusals`, `tests/test_wremnants_bridge_and_packaging.py::test_certify_cli_exits_nonzero_on_parity_failure`
+- **Navigate:** [`verus/src/kernels.rs::build_bb_betavar_apply_norm`](../../../verus/src/kernels.rs) · tests: `tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts`, `tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback`
 
 ## `bb_normal_add_redistribute`
 *.*
@@ -549,7 +549,7 @@ $$
 
 - **Edge-case / AD guards:** when $n_{\mathrm{active\_bin}} = 0$, returns $0$ (AD-safe)
 - **Structurally proved (Verus):** AD-safe (finite value and reverse-mode gradient on all inputs); well-scoped IR and valid op arity; scalar or array output; 5 inputs
-- **Navigate:** [`verus_jax/src/kernels.rs::build_bb_normal_add_redistribute`](../../../../engine/fit/verus_jax/src/kernels.rs) · tests: `tests/test_direct_hessian_and_sat_reuse.py::test_seed_fit_hess_from_exact_parity_and_fail_closed_refusals`, `tests/test_wremnants_bridge_and_packaging.py::test_certify_cli_exits_nonzero_on_parity_failure`
+- **Navigate:** [`verus/src/kernels.rs::build_bb_normal_add_redistribute`](../../../verus/src/kernels.rs) · tests: `tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts`, `tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback`
 
 ## `bb_sumw2_from_kstat`
 *legacy `sumw^2 / kstat` where `kstat != 0`, else `sumw`.*
@@ -559,4 +559,4 @@ f(\mathrm{sumw}, k_{\mathrm{stat}}) = \begin{cases} \frac{\mathrm{sumw}^2}{k_{\m
 $$
 
 - **Structurally proved (Verus):** AD-safe (finite value and reverse-mode gradient on all inputs); well-scoped IR and valid op arity; scalar or array output; 2 inputs
-- **Navigate:** [`verus_jax/src/kernels.rs::build_bb_sumw2_from_kstat`](../../../../engine/fit/verus_jax/src/kernels.rs) · tests: `tests/test_direct_hessian_and_sat_reuse.py::test_seed_fit_hess_from_exact_parity_and_fail_closed_refusals`, `tests/test_wremnants_bridge_and_packaging.py::test_certify_cli_exits_nonzero_on_parity_failure`
+- **Navigate:** [`verus/src/kernels.rs::build_bb_sumw2_from_kstat`](../../../verus/src/kernels.rs) · tests: `tests/fuzz_rabbit_adversarial.py::test_adversarial_matrix_cov_modes_debias_and_impacts`, `tests/fuzz_rabbit_adversarial.py::test_global_impacts_hard_error_zero_silent_fallback`

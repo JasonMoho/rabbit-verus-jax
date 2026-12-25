@@ -21,7 +21,7 @@
 | Emitted Python/JAX matches Verus IR | **PROVED + BYTE-CHECKED** | 163 formulas structurally well-scoped and byte-checked in CI |
 | Sparse/dense layout & indexing equivalence | **PROVED** | Machine-checked Verus equivalence lemmas |
 | Floating-point math, derivatives & GPU codegen | **QUALIFIED BY `hepqual`** | FP64 reference parity, multi-scale Taylor `R1`/`R2`, XLA memory & work budgets |
-| Runtime glue, I/O & wrappers outside proof | **TESTED / REVIEWED** | [Risk-boundary guide (`TRUST.md`)](TRUST.md) (8 core + 45 wrapper files) |
+| Runtime glue, I/O & wrappers outside proof | **TESTED / REVIEWED** | [Risk-boundary guide (`TRUST.md`)](TRUST.md) (6 core + 67 wrapper files) |
 
 ## Verus-Emitted Model Families (163 formulas)
 

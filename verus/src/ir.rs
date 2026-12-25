@@ -15,6 +15,9 @@ pub enum ConstVal {
     TaylorThresh1e4,
     ExpClip500,
     NegExpClip500,
+    Floor1e10,
+    Floor1e8,
+    Floor1e6,
 }
 
 /// Static tensor rank (`Rank::Any` is polymorphic across 0D/1D/2D arrays).
@@ -38,6 +41,9 @@ pub enum Expr {
     Exp(usize),
     ClippedExp(usize),
     DoubleWhereSqrt(usize),
+    Softplus(usize),
+    Tanh(usize),
+    Transpose(usize),
     SafeLog(usize, usize),
     SafeLog1p(usize, usize),
     PosLog(usize),
@@ -65,8 +71,11 @@ pub enum Expr {
     EinsumQuad(usize, usize),
     SumAll(usize),
     SumLast(usize),
+    AnyLast(usize),
+    Diag(usize),
     Concat0(usize, usize),
     ExpandLast(usize),
+    ExpandFirst(usize),
     Reshape2D(usize, usize, usize),
     SliceHead(usize, usize),
     Gather1D(usize, usize),
@@ -110,13 +119,19 @@ pub open spec fn spec_expr_scoped(e: Expr, bound: nat) -> bool {
         | Expr::Exp(a)
         | Expr::ClippedExp(a)
         | Expr::DoubleWhereSqrt(a)
+        | Expr::Softplus(a)
+        | Expr::Tanh(a)
+        | Expr::Transpose(a)
         | Expr::PosLog(a)
         | Expr::ZerosLike(a)
         | Expr::OnesLike(a)
         | Expr::Not(a)
         | Expr::SumAll(a)
         | Expr::SumLast(a)
-        | Expr::ExpandLast(a) => (a as nat) < bound,
+        | Expr::AnyLast(a)
+        | Expr::Diag(a)
+        | Expr::ExpandLast(a)
+        | Expr::ExpandFirst(a) => (a as nat) < bound,
 
         Expr::SafeLog(a, b)
         | Expr::SafeLog1p(a, b)
@@ -219,11 +234,24 @@ pub open spec fn spec_infer_expr_rank(e: Expr, ranks: Seq<Rank>) -> Option<Rank>
         | Expr::Exp(a)
         | Expr::ClippedExp(a)
         | Expr::DoubleWhereSqrt(a)
+        | Expr::Softplus(a)
+        | Expr::Tanh(a)
         | Expr::PosLog(a)
         | Expr::ZerosLike(a)
         | Expr::OnesLike(a)
         | Expr::Not(a) => {
             if (a as int) < ranks.len() { Some(ranks[a as int]) } else { None }
+        },
+        Expr::Transpose(a) => {
+            if (a as int) < ranks.len() {
+                match ranks[a as int] {
+                    Rank::Mat2D => Some(Rank::Mat2D),
+                    Rank::Any => Some(Rank::Any),
+                    _ => None,
+                }
+            } else {
+                None
+            }
         },
         Expr::SafeLog(a, g) | Expr::SafeLog1p(a, g) => {
             if (a as int) < ranks.len() && (g as int) < ranks.len() {
@@ -264,6 +292,9 @@ pub open spec fn spec_infer_expr_rank(e: Expr, ranks: Seq<Rank>) -> Option<Rank>
                 match (ranks[a as int], ranks[b as int]) {
                     (Rank::Mat2D, Rank::Vec1D) => Some(Rank::Vec1D),
                     (Rank::Mat2D, Rank::Mat2D) => Some(Rank::Mat2D),
+                    (Rank::Any, Rank::Any) => Some(Rank::Any),
+                    (Rank::Any, Rank::Vec1D) => Some(Rank::Any),
+                    (Rank::Mat2D, Rank::Any) => Some(Rank::Any),
                     _ => None,
                 }
             } else {
@@ -283,11 +314,23 @@ pub open spec fn spec_infer_expr_rank(e: Expr, ranks: Seq<Rank>) -> Option<Rank>
         Expr::SumAll(a) => {
             if (a as int) < ranks.len() { Some(Rank::Scalar) } else { None }
         },
-        Expr::SumLast(a) => {
+        Expr::SumLast(a) | Expr::AnyLast(a) => {
             if (a as int) < ranks.len() {
                 match ranks[a as int] {
                     Rank::Mat2D => Some(Rank::Vec1D),
                     Rank::Vec1D => Some(Rank::Scalar),
+                    Rank::Any => Some(Rank::Any),
+                    Rank::Scalar => None,
+                }
+            } else {
+                None
+            }
+        },
+        Expr::Diag(a) => {
+            if (a as int) < ranks.len() {
+                match ranks[a as int] {
+                    Rank::Vec1D => Some(Rank::Mat2D),
+                    Rank::Mat2D => Some(Rank::Vec1D),
                     Rank::Any => Some(Rank::Any),
                     Rank::Scalar => None,
                 }
@@ -305,7 +348,7 @@ pub open spec fn spec_infer_expr_rank(e: Expr, ranks: Seq<Rank>) -> Option<Rank>
                 None
             }
         },
-        Expr::ExpandLast(a) => {
+        Expr::ExpandLast(a) | Expr::ExpandFirst(a) => {
             if (a as int) < ranks.len() {
                 match ranks[a as int] {
                     Rank::Vec1D => Some(Rank::Mat2D),
@@ -591,6 +634,27 @@ impl KernelBuilder {
             final(self).reg_ranks@ == old(self).reg_ranks@.push(a.rank), r.rank == a.rank, final(self).has(r),
     { self.emit_raw(Expr::DoubleWhereSqrt(a.id), a.rank) }
 
+    pub fn softplus(&mut self, a: Reg) -> (r: Reg)
+        requires old(self).wf(), old(self).len() < 10000, old(self).has(a),
+        ensures
+            final(self).wf(), final(self).name_id == old(self).name_id, final(self).n_params == old(self).n_params,
+            final(self).reg_ranks@ == old(self).reg_ranks@.push(a.rank), r.rank == a.rank, final(self).has(r),
+    { self.emit_raw(Expr::Softplus(a.id), a.rank) }
+
+    pub fn tanh(&mut self, a: Reg) -> (r: Reg)
+        requires old(self).wf(), old(self).len() < 10000, old(self).has(a),
+        ensures
+            final(self).wf(), final(self).name_id == old(self).name_id, final(self).n_params == old(self).n_params,
+            final(self).reg_ranks@ == old(self).reg_ranks@.push(a.rank), r.rank == a.rank, final(self).has(r),
+    { self.emit_raw(Expr::Tanh(a.id), a.rank) }
+
+    pub fn transpose_2d(&mut self, a: Reg) -> (r: Reg)
+        requires old(self).wf(), old(self).len() < 10000, old(self).has(a), a.rank == Rank::Mat2D,
+        ensures
+            final(self).wf(), final(self).name_id == old(self).name_id, final(self).n_params == old(self).n_params,
+            final(self).reg_ranks@ == old(self).reg_ranks@.push(Rank::Mat2D), r.rank == Rank::Mat2D, final(self).has(r),
+    { self.emit_raw(Expr::Transpose(a.id), Rank::Mat2D) }
+
     pub fn zeros_like(&mut self, a: Reg) -> (r: Reg)
         requires old(self).wf(), old(self).len() < 10000, old(self).has(a),
         ensures
@@ -652,6 +716,14 @@ impl KernelBuilder {
             final(self).reg_ranks@ == old(self).reg_ranks@.push(r.rank), final(self).has(r),
     { let rk = broadcast_rank(a.rank, b.rank); self.emit_raw(Expr::Max(a.id, b.id), rk) }
 
+    pub fn min(&mut self, a: Reg, b: Reg) -> (r: Reg)
+        requires old(self).wf(), old(self).len() < 10000, old(self).has(a), old(self).has(b),
+        ensures
+            final(self).wf(), final(self).name_id == old(self).name_id, final(self).n_params == old(self).n_params,
+            Some(r.rank) == spec_broadcast_rank(a.rank, b.rank),
+            final(self).reg_ranks@ == old(self).reg_ranks@.push(r.rank), final(self).has(r),
+    { let rk = broadcast_rank(a.rank, b.rank); self.emit_raw(Expr::Min(a.id, b.id), rk) }
+
     pub fn gt(&mut self, a: Reg, b: Reg) -> (r: Reg)
         requires old(self).wf(), old(self).len() < 10000, old(self).has(a), old(self).has(b),
         ensures
@@ -660,6 +732,14 @@ impl KernelBuilder {
             final(self).reg_ranks@ == old(self).reg_ranks@.push(r.rank), final(self).has(r),
     { let rk = broadcast_rank(a.rank, b.rank); self.emit_raw(Expr::Gt(a.id, b.id), rk) }
 
+    pub fn ge(&mut self, a: Reg, b: Reg) -> (r: Reg)
+        requires old(self).wf(), old(self).len() < 10000, old(self).has(a), old(self).has(b),
+        ensures
+            final(self).wf(), final(self).name_id == old(self).name_id, final(self).n_params == old(self).n_params,
+            Some(r.rank) == spec_broadcast_rank(a.rank, b.rank),
+            final(self).reg_ranks@ == old(self).reg_ranks@.push(r.rank), final(self).has(r),
+    { let rk = broadcast_rank(a.rank, b.rank); self.emit_raw(Expr::Ge(a.id, b.id), rk) }
+
     pub fn lt(&mut self, a: Reg, b: Reg) -> (r: Reg)
         requires old(self).wf(), old(self).len() < 10000, old(self).has(a), old(self).has(b),
         ensures
@@ -667,6 +747,14 @@ impl KernelBuilder {
             Some(r.rank) == spec_broadcast_rank(a.rank, b.rank),
             final(self).reg_ranks@ == old(self).reg_ranks@.push(r.rank), final(self).has(r),
     { let rk = broadcast_rank(a.rank, b.rank); self.emit_raw(Expr::Lt(a.id, b.id), rk) }
+
+    pub fn le(&mut self, a: Reg, b: Reg) -> (r: Reg)
+        requires old(self).wf(), old(self).len() < 10000, old(self).has(a), old(self).has(b),
+        ensures
+            final(self).wf(), final(self).name_id == old(self).name_id, final(self).n_params == old(self).n_params,
+            Some(r.rank) == spec_broadcast_rank(a.rank, b.rank),
+            final(self).reg_ranks@ == old(self).reg_ranks@.push(r.rank), final(self).has(r),
+    { let rk = broadcast_rank(a.rank, b.rank); self.emit_raw(Expr::Le(a.id, b.id), rk) }
 
     pub fn eq_(&mut self, a: Reg, b: Reg) -> (r: Reg)
         requires old(self).wf(), old(self).len() < 10000, old(self).has(a), old(self).has(b),
@@ -683,6 +771,22 @@ impl KernelBuilder {
             Some(r.rank) == spec_broadcast_rank(a.rank, b.rank),
             final(self).reg_ranks@ == old(self).reg_ranks@.push(r.rank), final(self).has(r),
     { let rk = broadcast_rank(a.rank, b.rank); self.emit_raw(Expr::Ne(a.id, b.id), rk) }
+
+    pub fn and_(&mut self, a: Reg, b: Reg) -> (r: Reg)
+        requires old(self).wf(), old(self).len() < 10000, old(self).has(a), old(self).has(b),
+        ensures
+            final(self).wf(), final(self).name_id == old(self).name_id, final(self).n_params == old(self).n_params,
+            Some(r.rank) == spec_broadcast_rank(a.rank, b.rank),
+            final(self).reg_ranks@ == old(self).reg_ranks@.push(r.rank), final(self).has(r),
+    { let rk = broadcast_rank(a.rank, b.rank); self.emit_raw(Expr::And(a.id, b.id), rk) }
+
+    pub fn or_(&mut self, a: Reg, b: Reg) -> (r: Reg)
+        requires old(self).wf(), old(self).len() < 10000, old(self).has(a), old(self).has(b),
+        ensures
+            final(self).wf(), final(self).name_id == old(self).name_id, final(self).n_params == old(self).n_params,
+            Some(r.rank) == spec_broadcast_rank(a.rank, b.rank),
+            final(self).reg_ranks@ == old(self).reg_ranks@.push(r.rank), final(self).has(r),
+    { let rk = broadcast_rank(a.rank, b.rank); self.emit_raw(Expr::Or(a.id, b.id), rk) }
 
     pub fn safe_log(&mut self, a: Reg, g: Reg) -> (r: Reg)
         requires old(self).wf(), old(self).len() < 10000, old(self).has(a), old(self).has(g),
@@ -746,6 +850,47 @@ impl KernelBuilder {
             final(self).reg_ranks@ == old(self).reg_ranks@.push(Rank::Vec1D), r.rank == Rank::Vec1D, final(self).has(r),
     { self.emit_raw(Expr::MatMul(m.id, v.id), Rank::Vec1D) }
 
+    pub fn matmul_mm(&mut self, a: Reg, b: Reg) -> (r: Reg)
+        requires
+            old(self).wf(), old(self).len() < 10000,
+            old(self).has(a), old(self).has(b),
+            a.rank == Rank::Mat2D, b.rank == Rank::Mat2D,
+        ensures
+            final(self).wf(), final(self).name_id == old(self).name_id, final(self).n_params == old(self).n_params,
+            final(self).reg_ranks@ == old(self).reg_ranks@.push(Rank::Mat2D), r.rank == Rank::Mat2D, final(self).has(r),
+    { self.emit_raw(Expr::MatMul(a.id, b.id), Rank::Mat2D) }
+
+    pub fn matmul_any(&mut self, a: Reg, b: Reg) -> (r: Reg)
+        requires
+            old(self).wf(), old(self).len() < 10000,
+            old(self).has(a), old(self).has(b),
+            a.rank == Rank::Any, b.rank == Rank::Any || b.rank == Rank::Vec1D,
+        ensures
+            final(self).wf(), final(self).name_id == old(self).name_id, final(self).n_params == old(self).n_params,
+            final(self).reg_ranks@ == old(self).reg_ranks@.push(Rank::Any), r.rank == Rank::Any, final(self).has(r),
+    { self.emit_raw(Expr::MatMul(a.id, b.id), Rank::Any) }
+
+    pub fn diag_1d_to_2d(&mut self, a: Reg) -> (r: Reg)
+        requires old(self).wf(), old(self).len() < 10000, old(self).has(a), a.rank == Rank::Vec1D,
+        ensures
+            final(self).wf(), final(self).name_id == old(self).name_id, final(self).n_params == old(self).n_params,
+            final(self).reg_ranks@ == old(self).reg_ranks@.push(Rank::Mat2D), r.rank == Rank::Mat2D, final(self).has(r),
+    { self.emit_raw(Expr::Diag(a.id), Rank::Mat2D) }
+
+    pub fn diag_2d_to_1d(&mut self, a: Reg) -> (r: Reg)
+        requires old(self).wf(), old(self).len() < 10000, old(self).has(a), a.rank == Rank::Mat2D,
+        ensures
+            final(self).wf(), final(self).name_id == old(self).name_id, final(self).n_params == old(self).n_params,
+            final(self).reg_ranks@ == old(self).reg_ranks@.push(Rank::Vec1D), r.rank == Rank::Vec1D, final(self).has(r),
+    { self.emit_raw(Expr::Diag(a.id), Rank::Vec1D) }
+
+    pub fn any_last_any(&mut self, a: Reg) -> (r: Reg)
+        requires old(self).wf(), old(self).len() < 10000, old(self).has(a), a.rank == Rank::Any,
+        ensures
+            final(self).wf(), final(self).name_id == old(self).name_id, final(self).n_params == old(self).n_params,
+            final(self).reg_ranks@ == old(self).reg_ranks@.push(Rank::Any), r.rank == Rank::Any, final(self).has(r),
+    { self.emit_raw(Expr::AnyLast(a.id), Rank::Any) }
+
     pub fn einsum_quad(&mut self, v: Reg, m: Reg) -> (r: Reg)
         requires
             old(self).wf(), old(self).len() < 10000,
@@ -770,6 +915,13 @@ impl KernelBuilder {
             final(self).reg_ranks@ == old(self).reg_ranks@.push(Rank::Vec1D), r.rank == Rank::Vec1D, final(self).has(r),
     { self.emit_raw(Expr::SumLast(a.id), Rank::Vec1D) }
 
+    pub fn sum_last_any(&mut self, a: Reg) -> (r: Reg)
+        requires old(self).wf(), old(self).len() < 10000, old(self).has(a), a.rank == Rank::Any,
+        ensures
+            final(self).wf(), final(self).name_id == old(self).name_id, final(self).n_params == old(self).n_params,
+            final(self).reg_ranks@ == old(self).reg_ranks@.push(Rank::Any), r.rank == Rank::Any, final(self).has(r),
+    { self.emit_raw(Expr::SumLast(a.id), Rank::Any) }
+
     pub fn concat0(&mut self, a: Reg, b: Reg) -> (r: Reg)
         requires
             old(self).wf(), old(self).len() < 10000,
@@ -786,6 +938,27 @@ impl KernelBuilder {
             final(self).wf(), final(self).name_id == old(self).name_id, final(self).n_params == old(self).n_params,
             final(self).reg_ranks@ == old(self).reg_ranks@.push(Rank::Mat2D), r.rank == Rank::Mat2D, final(self).has(r),
     { self.emit_raw(Expr::ExpandLast(a.id), Rank::Mat2D) }
+
+    pub fn expand_first_1d(&mut self, a: Reg) -> (r: Reg)
+        requires old(self).wf(), old(self).len() < 10000, old(self).has(a), a.rank == Rank::Vec1D,
+        ensures
+            final(self).wf(), final(self).name_id == old(self).name_id, final(self).n_params == old(self).n_params,
+            final(self).reg_ranks@ == old(self).reg_ranks@.push(Rank::Mat2D), r.rank == Rank::Mat2D, final(self).has(r),
+    { self.emit_raw(Expr::ExpandFirst(a.id), Rank::Mat2D) }
+
+    pub fn expand_last_any(&mut self, a: Reg) -> (r: Reg)
+        requires old(self).wf(), old(self).len() < 10000, old(self).has(a), a.rank == Rank::Any,
+        ensures
+            final(self).wf(), final(self).name_id == old(self).name_id, final(self).n_params == old(self).n_params,
+            final(self).reg_ranks@ == old(self).reg_ranks@.push(Rank::Any), r.rank == Rank::Any, final(self).has(r),
+    { self.emit_raw(Expr::ExpandLast(a.id), Rank::Any) }
+
+    pub fn expand_first_any(&mut self, a: Reg) -> (r: Reg)
+        requires old(self).wf(), old(self).len() < 10000, old(self).has(a), a.rank == Rank::Any,
+        ensures
+            final(self).wf(), final(self).name_id == old(self).name_id, final(self).n_params == old(self).n_params,
+            final(self).reg_ranks@ == old(self).reg_ranks@.push(Rank::Any), r.rank == Rank::Any, final(self).has(r),
+    { self.emit_raw(Expr::ExpandFirst(a.id), Rank::Any) }
 
     pub fn reshape2d(&mut self, x: Reg, nb: Reg, np: Reg) -> (r: Reg)
         requires

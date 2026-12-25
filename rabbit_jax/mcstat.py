@@ -19,7 +19,11 @@ surrogate functions are pure JAX in float64 and compose with ``jax.jit``,
 from __future__ import annotations
 
 import logging
+import os
 from typing import Any, Callable, Mapping, Sequence
+
+os.environ.setdefault("JAX_USE_SIMPLIFIED_JAXPR_CONSTANTS", "1")
+os.environ.setdefault("XLA_PYTHON_CLIENT_PREALLOCATE", "false")
 
 import jax
 
@@ -34,6 +38,7 @@ import scipy.sparse.linalg
 import scipy.stats
 
 from . import _verified_kernels as _vk
+from . import _verus_native as _vn
 
 logger = logging.getLogger(__name__)
 
@@ -231,13 +236,17 @@ def mcstat_bb_noise_scales(
         return _vk.mcstat_bb_noise_scale(norm_arr, sumw_arr, sumw2_arr, bmask)
 
     # Lite multiplicative
+    if proc_zero_var_mask is None and sumw2_arr.ndim > 1:
+        proc_zero_var_mask = sumw2_arr == 0.0
     if proc_zero_var_mask is not None:
         zv = jnp.asarray(proc_zero_var_mask, dtype=bool)[:nb]
         n_active = jnp.sum(jnp.where(zv, 0.0, norm_arr), axis=-1)
+        sumw_active = jnp.where(zv, 0.0, sumw_arr) if sumw_arr.ndim > 1 else sumw_arr
     else:
         n_active = jnp.sum(norm_arr, axis=-1)
+        sumw_active = sumw_arr
 
-    sumw_bin = jnp.sum(sumw_arr, axis=-1) if sumw_arr.ndim > 1 else sumw_arr
+    sumw_bin = jnp.sum(sumw_active, axis=-1) if sumw_active.ndim > 1 else sumw_active
     varbeta = jnp.sum(sumw2_arr, axis=-1) if sumw2_arr.ndim > 1 else sumw2_arr
     bmask = (
         jnp.zeros_like(sumw_bin, dtype=bool)
@@ -349,40 +358,26 @@ def opt_out_low_kstat_fold_templates(
     logk_folds: np.ndarray | None = None,
     min_kstat: float = 0.0,
     systematic_type: str = "log_normal",
+    in_place: bool = False,
+    chunk_bins: int = 1024,
 ) -> dict[str, Any]:
     """Take ``(bin, process)`` templates with ``kstat < min_kstat`` out of the fold structure.
 
-    Matches ``Fitter._opt_out_low_kstat_fold_templates`` 1:1.
+    Delegates in-place streaming execution to Verus-verified Rust (`verus/src/preprocess.rs`).
     """
-    norm_arr = np.asarray(norm, dtype=np.float64)
-    sumw_arr = np.asarray(sumw, dtype=np.float64)
-    sumw2_arr = np.asarray(sumw2, dtype=np.float64)
-    nf = np.asarray(norm_folds, dtype=np.float64)
-    sw2f = np.asarray(sumw2_folds, dtype=np.float64)
-    k = nf.shape[0]
-    nbf = nf.shape[1]
-
-    with np.errstate(divide="ignore", invalid="ignore"):
-        kstat = np.where(
-            sumw2_arr > 0.0,
-            np.where(sumw2_arr > 0.0, np.square(sumw_arr) / np.where(sumw2_arr > 0.0, sumw2_arr, 1.0), 0.0),
-            np.inf,
-        )
-    has_folds = np.any(sw2f > 0.0, axis=0)
-    flag = (kstat[:nbf] < float(min_kstat)) & has_folds
-
-    nf_out = np.where(flag[None], np.broadcast_to(norm_arr[None, :nbf] / k, nf.shape), nf)
-    sw2f_out = np.where(flag[None], 0.0, sw2f)
-
-    lf_out = None
-    if logk_folds is not None:
-        lf = np.asarray(logk_folds, dtype=np.float64)
-        lk = np.asarray(logk, dtype=np.float64)
-        shared_lk = lk / k if systematic_type == "normal" else lk
-        extra_dims = lf.ndim - 3
-        shape = (1, nbf, lf.shape[2]) + (1,) * extra_dims
-        lf_out = np.where(flag.reshape(shape), shared_lk[None], lf)
-
+    del chunk_bins
+    nf_out, sw2f_out, lf_out, flag = _vn.opt_out_low_kstat_folds_native(
+        np.asarray(norm, dtype=np.float64),
+        np.asarray(sumw, dtype=np.float64),
+        np.asarray(sumw2, dtype=np.float64),
+        np.asarray(norm_folds, dtype=np.float64),
+        np.asarray(sumw2_folds, dtype=np.float64),
+        None if logk is None else np.asarray(logk, dtype=np.float64),
+        None if logk_folds is None else np.asarray(logk_folds, dtype=np.float64),
+        min_kstat=float(min_kstat),
+        is_normal=(systematic_type == "normal"),
+        in_place=in_place,
+    )
     return {
         "norm_folds": nf_out,
         "sumw2_folds": sw2f_out,
@@ -399,47 +394,30 @@ def share_noisy_fold_templates(
     *,
     max_dev: float = 0.0,
     systematic_type: str = "log_normal",
+    in_place: bool = False,
+    chunk_bins: int = 1024,
 ) -> dict[str, Any]:
     """Replace ``logk_folds`` with the shared ``logk`` for templates whose fold deviation norm > ``max_dev``.
 
-    Matches ``Fitter._share_noisy_fold_templates`` 1:1 (symmetric & asymmetric,
-    ``log_normal`` & ``normal``). Emits a warning if noisy templates are clamped/shared.
+    Delegates streaming deviation norm & in-place replacement to Verus-verified Rust.
     """
+    del chunk_bins
     tau = float(max_dev)
-    lf = np.asarray(logk_folds, dtype=np.float64)
-    lk = np.asarray(logk, dtype=np.float64)
     norm_arr = np.asarray(norm, dtype=np.float64)
-    nf = np.asarray(norm_folds, dtype=np.float64)
-    k, nbf, nproc = lf.shape[:3]
-    shared_lk = lk / k if systematic_type == "normal" else lk
-    asym = lf.ndim == 5
-    normal = systematic_type == "normal"
-
-    d = lf - shared_lk[None]
-    if asym:
-        d = np.sum(np.abs(d), axis=3)
-    dev_f = np.sqrt(np.sum(np.square(d), axis=-1))
-    if normal:
-        denom = np.abs(norm_arr[None, :nbf]) / k
-        dev_f = np.where(denom > 0.0, dev_f / np.where(denom > 0.0, denom, 1.0), 0.0)
-    else:
-        dev_f = np.where(nf[:, :nbf] == 0.0, 0.0, dev_f)
-    dev = np.max(dev_f, axis=0)  # [nbf, nproc]
-
-    if tau <= 0.0:
-        return {
-            "logk_folds": lf.copy(),
-            "shared_mask": np.zeros((nbf, nproc), dtype=bool),
-            "dev_norms": dev,
-            "max_dev_norm": float(np.max(dev)) if dev.size else 0.0,
-        }
-
-    flag = dev > tau
-    shape = (1, nbf, nproc) + (1,) * (lf.ndim - 3)
-    lf_out = np.where(flag.reshape(shape), shared_lk[None], lf)
-    n_flagged = int(np.sum(flag))
+    lf = np.asarray(logk_folds, dtype=np.float64)
+    nbf = lf.shape[1]
+    lf_out, flag, dev = _vn.share_noisy_folds_native(
+        norm_arr,
+        np.asarray(norm_folds, dtype=np.float64),
+        np.asarray(logk, dtype=np.float64),
+        lf,
+        max_dev=tau,
+        is_normal=(systematic_type == "normal"),
+        in_place=in_place,
+    )
     max_norm = float(np.max(dev)) if dev.size else 0.0
-    if n_flagged > 0:
+    n_flagged = int(np.sum(flag))
+    if tau > 0.0 and n_flagged > 0:
         share = float(norm_arr[:nbf][flag].sum()) / max(float(norm_arr[:nbf].sum()), 1e-300)
         logger.warning(
             f"k-fold de-biasing: {n_flagged} (bin, process) templates exceeded "
@@ -455,7 +433,7 @@ def share_noisy_fold_templates(
 
 
 def _mthetaalpha_jax(theta: jnp.ndarray, symmetric: bool = True) -> jnp.ndarray:
-    """Systematic coefficient vector ``theta`` or ``[theta, theta*alpha(theta)]`` (Verus-verified kernel)."""
+    """Systematic coefficient vector ``theta`` or ``[theta, theta*alpha(theta)]`` (Verus-verified)."""
     theta_arr = jnp.asarray(theta, dtype=jnp.float64).reshape(-1)
     return theta_arr if symmetric else _vk.rabbit_half_mthetaalpha(theta_arr)
 
@@ -548,7 +526,7 @@ def compute_fold_yields(
 
 
 def _solve_quad_eq_jax(a: jnp.ndarray, b: jnp.ndarray, c: jnp.ndarray) -> jnp.ndarray:
-    """Positive root of ``a x^2 + b x + c = 0`` (Verus-verified AD-safe kernel)."""
+    """Positive root of ``a x^2 + b x + c = 0`` (Verus-verified double-where AD-safe)."""
     return _vk.solve_quad_eq(a, b, c)
 
 
@@ -573,7 +551,15 @@ def bbstat_profile_lite(
     sumw_arr = jnp.asarray(sumw, dtype=jnp.float64)[:nb]
     sumw2_arr = jnp.asarray(sumw2, dtype=jnp.float64)[:nb]
 
-    sumw_bin = jnp.sum(sumw_arr, axis=-1) if sumw_arr.ndim > 1 else sumw_arr
+    if proc_zero_var_mask is None and sumw2_arr.ndim > 1 and norm is not None:
+        proc_zero_var_mask = sumw2_arr == 0.0
+    if proc_zero_var_mask is not None and norm is not None:
+        zv_init = jnp.asarray(proc_zero_var_mask, dtype=bool)[:nb]
+        sumw_active = jnp.where(zv_init, 0.0, sumw_arr) if sumw_arr.ndim > 1 else sumw_arr
+    else:
+        sumw_active = sumw_arr
+
+    sumw_bin = jnp.sum(sumw_active, axis=-1) if sumw_active.ndim > 1 else sumw_active
     varbeta = jnp.sum(sumw2_arr, axis=-1) if sumw2_arr.ndim > 1 else sumw2_arr
     betamask = (varbeta <= 0.0) | (sumw_bin == 0.0)
     kstat = _vk.bb_kstat_from_moments(sumw_bin, varbeta, betamask)
@@ -631,16 +617,14 @@ def bbstat_profile_lite(
             raise ValueError(f"Unsupported binByBinStatType: {stat_type!r}")
 
     if stat_type == "normal-additive":
-        nexp_prof = nexp_arr + sbeta * beta
-        lbeta = _vk.bb_lbeta_normal_add_reduced(beta, b0)
-    elif stat_type == "normal-multiplicative":
-        nexp_prof = n_zero_var + n_active * beta
-        lbeta = _vk.bb_lbeta_normal_mult(beta, b0, kstat, betamask)
-    else:
-        nexp_prof = n_zero_var + n_active * beta
-        lb0 = jnp.log(jnp.where(b0 == 0.0, 1.0, b0))
-        lbeta = _vk.bb_lbeta_gamma_reduced(jnp.where(betamask, b0, beta), b0, lb0, kstat)
-    return nexp_prof, beta, lbeta
+        return nexp_arr + sbeta * beta, beta, _vk.bb_lbeta_normal_add_reduced(beta, b0)
+    if stat_type == "normal-multiplicative":
+        return n_zero_var + n_active * beta, beta, _vk.bb_lbeta_normal_mult(beta, b0, kstat, betamask)
+    b0_safe = jnp.where(b0 == 0.0, 1.0, b0)
+    lbeta = _vk.bb_lbeta_gamma_reduced(
+        jnp.where(betamask, b0, beta), b0, jnp.log(b0_safe), jnp.where(betamask, 0.0, kstat)
+    )
+    return n_zero_var + n_active * beta, beta, lbeta
 
 
 def _data_nll_jax(
@@ -719,6 +703,12 @@ def kfold_jackknife_nll(
         norm_c = _vk.mcstat_fold_yield_normal(nf_full, rnorm_arr, logsnorm, 1.0)
     nexp_full = jnp.sum(norm_c, axis=-1)
 
+    proc_zv = None
+    if sumw2 is not None:
+        sw2_j = jnp.asarray(sumw2, dtype=jnp.float64)[:nbins]
+        if sw2_j.ndim > 1:
+            proc_zv = sw2_j == 0.0
+
     def _term_nll(nexp_t: jnp.ndarray, norm_t: jnp.ndarray) -> jnp.ndarray:
         if bbstat:
             assert sumw is not None and sumw2 is not None
@@ -732,6 +722,7 @@ def kfold_jackknife_nll(
                 varnobs=varnobs,
                 norm=norm_t,
                 dynamic=bbstat_dynamic,
+                proc_zero_var_mask=proc_zv,
             )
             return _data_nll_jax(n_p, nobs, chisq=chisq, varnobs=varnobs) + lbeta
         return _data_nll_jax(nexp_t, nobs, chisq=chisq, varnobs=varnobs)
@@ -765,7 +756,13 @@ def kfold_jackknife_nll(
 
     if bbstat and sumw is not None and sumw2 is not None and dref is not None and vref is not None:
         u = mcstat_bb_noise_scales(
-            norm_c, sumw, sumw2, mode="lite", stat_type=bbstat_type, dynamic=bbstat_dynamic
+            norm_c,
+            sumw,
+            sumw2,
+            mode="lite",
+            stat_type=bbstat_type,
+            dynamic=bbstat_dynamic,
+            proc_zero_var_mask=proc_zv,
         )
         total = total + _compute_mcstat_bb_compensator(
             u, dref, vref, fold_debias=debiased, meat=not debiased
@@ -837,6 +834,8 @@ def mcstat_split_meat(
     half_loss_fn: Callable[[jnp.ndarray, jnp.ndarray], jnp.ndarray],
     norm_folds: np.ndarray | jnp.ndarray,
     sumw2_folds: np.ndarray | jnp.ndarray,
+    *,
+    chunk_size: int = 16,
 ) -> np.ndarray:
     """Split-contrast meat ``B_split = L C L^T + 0.5 Q C Q^T`` matching ``Fitter.mcstat_split_meat``.
 
@@ -863,7 +862,6 @@ def mcstat_split_meat(
     def x_times(F: jnp.ndarray, w: jnp.ndarray) -> jnp.ndarray:
         return jax.grad(lambda x_: jnp.sum(grad_F(x_, F) * w))(x_jax)
 
-    @jax.jit
     def one_col(p: jnp.ndarray) -> jnp.ndarray:
         u_z = x_transpose(F0, p)
         u_0 = x_transpose(Fmean, p)
@@ -871,8 +869,22 @@ def mcstat_split_meat(
         wq = jax.lax.stop_gradient(cov_apply(u_z - u_0))
         return x_times(Fmean, wl - 0.5 * wq) + x_times(F0, 0.5 * wq)
 
-    eye = jnp.eye(n, dtype=jnp.float64)
-    B = np.asarray(jax.vmap(one_col)(eye), dtype=np.float64)
+    chunk = max(1, min(int(chunk_size), max(n, 1)))
+    if n <= chunk:
+        eye = jnp.eye(n, dtype=jnp.float64)
+        B = np.asarray(jax.jit(jax.vmap(one_col))(eye), dtype=np.float64)
+        return 0.5 * (B + B.T)
+
+    batch_fn = jax.jit(jax.vmap(one_col))
+    B = np.zeros((n, n), dtype=np.float64)
+    buf = np.zeros((chunk, n), dtype=np.float64)
+    for start in range(0, n, chunk):
+        end = min(n, start + chunk)
+        buf.fill(0.0)
+        for ri, ci in enumerate(range(start, end)):
+            buf[ri, ci] = 1.0
+        blk = np.asarray(batch_fn(jnp.asarray(buf, dtype=jnp.float64)), dtype=np.float64)
+        B[start:end, :] = blk[: end - start, :]
     return 0.5 * (B + B.T)
 
 
