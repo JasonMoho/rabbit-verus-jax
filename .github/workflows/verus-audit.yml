@@ -27,7 +27,7 @@ jobs:
           PYTHONPATH: tools
         run: |
           set -euo pipefail
-          python -m verikon guard --framework rabbit --auto --json
+          python -m verikon guard --framework rabbit --json
           python -m verikon docs rabbit --check
           python - <<'PY'
           from verikon.status import collect_repo_status
