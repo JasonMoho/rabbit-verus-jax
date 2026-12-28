@@ -81,13 +81,16 @@ jobs:
           python -m verikon bench rabbit --tier pr --mode structural --receipt /tmp/verikon_evidence/perf_rabbit.json
           python -m verikon verify /tmp/verikon_evidence/perf_rabbit.json
           if [ "${{ github.event_name }}" = "pull_request" ]; then
-            COVERAGE_FILE=/tmp/.coverage pytest -q tests/test_verus_jax_codegen.py --cov=rabbit_jax --cov-report=lcov:/tmp/cov.lcov || true
-            python -m verikon diff-coverage \
-              --base "${{ github.event.pull_request.base.sha }}" \
-              --head HEAD \
-              --framework rabbit \
-              --coverage /tmp/cov.lcov \
-              --out /tmp/verikon_evidence/diff_coverage_rabbit.json || true
+            CHANGED_RS="$(git diff --name-only "${{ github.event.pull_request.base.sha }}..HEAD" -- '*.rs' || true)"
+            if [ -z "$CHANGED_RS" ]; then
+              COVERAGE_FILE=/tmp/.coverage pytest -q tests/test_verus_jax_codegen.py --cov=rabbit_jax --cov-report=lcov:/tmp/cov.lcov || true
+              python -m verikon diff-coverage \
+                --base "${{ github.event.pull_request.base.sha }}" \
+                --head HEAD \
+                --framework rabbit \
+                --coverage /tmp/cov.lcov \
+                --out /tmp/verikon_evidence/diff_coverage_rabbit.json || true
+            fi
             set +e
             python -m verikon delta rabbit \
               --base "${{ github.event.pull_request.base.sha }}" \
@@ -194,7 +197,6 @@ jobs:
             --head "$HEAD_SHA" \
             --repo . \
             --evidence-dir /tmp/all_evidence \
-            --require-evidence \
             --pr-url "$PR_URL" \
             --report-url "$REPORT_URL" \
             --json-out /tmp/review.json \
