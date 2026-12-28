@@ -106,7 +106,6 @@ pub fn run_verified_runtime_checks() -> (ok: bool)
 
 } // verus!
 
-#[verifier::external]
 fn main() {
     assert!(run_verified_runtime_checks());
     let args: Vec<String> = std::env::args().collect();

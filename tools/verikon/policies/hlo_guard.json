@@ -1,0 +1,282 @@
+{
+  "schema": 1,
+  "description": "Locked static XLA HLO precision, cuBLAS mixed-dtype, dot operand_precision={highest,highest}, and compiled temp_size_in_bytes ceilings across all 4 JAX repositories (scetlib, rabbit, egm_tnp, recoil).",
+  "kernels": [
+    {
+      "id": "scetlib:alphas_run_l2",
+      "framework": "scetlib",
+      "kernel": "alphas_run_l2",
+      "args": [
+        {"name": "as0", "shape": [64], "dtype": "float64"},
+        {"name": "mu", "shape": [64], "dtype": "float64"},
+        {"name": "mu0_start", "shape": [64], "dtype": "float64"},
+        {"name": "b0", "shape": [], "dtype": "float64"},
+        {"name": "b1", "shape": [], "dtype": "float64"}
+      ],
+      "max_temp_bytes": 16384
+    },
+    {
+      "id": "scetlib:cusp_kernels_l3",
+      "framework": "scetlib",
+      "kernel": "cusp_kernels_l3",
+      "args": [
+        {"name": "asB", "shape": [64], "dtype": "float64"},
+        {"name": "as_", "shape": [64], "dtype": "float64"},
+        {"name": "b0", "shape": [], "dtype": "float64"},
+        {"name": "G0", "shape": [], "dtype": "float64"},
+        {"name": "b1", "shape": [], "dtype": "float64"},
+        {"name": "G1", "shape": [], "dtype": "float64"},
+        {"name": "b2", "shape": [], "dtype": "float64"},
+        {"name": "G2", "shape": [], "dtype": "float64"}
+      ],
+      "max_temp_bytes": 16384
+    },
+    {
+      "id": "scetlib:np_effective_tanh2_softplus",
+      "framework": "scetlib",
+      "kernel": "np_effective_tanh2_softplus",
+      "args": [
+        {"name": "lam_inf", "shape": [], "dtype": "float64"},
+        {"name": "lam2", "shape": [], "dtype": "float64"},
+        {"name": "lam4", "shape": [], "dtype": "float64"},
+        {"name": "dlam2", "shape": [], "dtype": "float64"},
+        {"name": "Y", "shape": [128], "dtype": "float64"},
+        {"name": "bT", "shape": [128], "dtype": "float64"},
+        {"name": "softplus_s", "shape": [], "dtype": "float64"}
+      ],
+      "max_temp_bytes": 16384
+    },
+    {
+      "id": "scetlib:_contract_dvar_chunked_f64",
+      "framework": "scetlib",
+      "module": "scetlib_jax._sharding_kernels",
+      "kernel": "_contract_dvar_chunked",
+      "expect_dot_ops": true,
+      "args": [
+        {"name": "wrow", "shape": [12], "dtype": "float64"},
+        {"name": "dvar_uniq", "shape": [256, 12, 2, 2, 4, 4], "dtype": "float64"}
+      ],
+      "max_temp_bytes": 65536
+    },
+    {
+      "id": "scetlib:_contract_dvar_chunked_f32_storage",
+      "framework": "scetlib",
+      "module": "scetlib_jax._sharding_kernels",
+      "kernel": "_contract_dvar_chunked",
+      "expect_dot_ops": true,
+      "allow_storage_upcast_dtypes": ["f32"],
+      "args": [
+        {"name": "wrow", "shape": [12], "dtype": "float64"},
+        {"name": "dvar_uniq", "shape": [256, 12, 2, 2, 4, 4], "dtype": "float32"}
+      ],
+      "max_temp_bytes": 65536
+    },
+    {
+      "id": "scetlib:_contract_gdch_dvar_f64",
+      "framework": "scetlib",
+      "module": "scetlib_jax._sharding_kernels",
+      "kernel": "_contract_gdch_dvar",
+      "expect_dot_ops": true,
+      "args": [
+        {"name": "gdch_t", "shape": [512, 2, 2, 4, 4], "dtype": "float64"},
+        {"name": "dvar_t", "shape": [512, 12, 2, 2, 4, 4], "dtype": "float64"}
+      ],
+      "max_temp_bytes": 131072
+    },
+    {
+      "id": "rabbit:expected_norm_dense_log_normal",
+      "framework": "rabbit",
+      "kernel": "expected_norm_dense_log_normal",
+      "expect_dot_ops": true,
+      "args": [
+        {"name": "norm_dense", "shape": [32, 8], "dtype": "float64"},
+        {"name": "logk_2d", "shape": [256, 40], "dtype": "float64"},
+        {"name": "mta", "shape": [40], "dtype": "float64"},
+        {"name": "rnorm", "shape": [1, 8], "dtype": "float64"},
+        {"name": "nb", "static": 32},
+        {"name": "nproc", "static": 8}
+      ],
+      "max_temp_bytes": 32768
+    },
+    {
+      "id": "rabbit:covariance_nll",
+      "framework": "rabbit",
+      "kernel": "covariance_nll",
+      "expect_dot_ops": true,
+      "args": [
+        {"name": "nexp", "shape": [64], "dtype": "float64"},
+        {"name": "nobs", "shape": [64], "dtype": "float64"},
+        {"name": "data_cov_inv", "shape": [64, 64], "dtype": "float64"}
+      ],
+      "max_temp_bytes": 32768
+    },
+    {
+      "id": "rabbit:sandwich_cov_form",
+      "framework": "rabbit",
+      "kernel": "sandwich_cov_form",
+      "expect_dot_ops": true,
+      "args": [
+        {"name": "ainv_mat", "shape": [48, 48], "dtype": "float64"},
+        {"name": "meat_cov", "shape": [48, 48], "dtype": "float64"}
+      ],
+      "max_temp_bytes": 65536
+    },
+    {
+      "id": "rabbit:poisson_saturated_nll",
+      "framework": "rabbit",
+      "kernel": "poisson_saturated_nll",
+      "args": [
+        {"name": "nexp", "shape": [128], "dtype": "float64"},
+        {"name": "nobs", "shape": [128], "dtype": "float64"}
+      ],
+      "max_temp_bytes": 32768
+    },
+    {
+      "id": "rabbit:trust_region_pred_reduction",
+      "framework": "rabbit",
+      "kernel": "trust_region_pred_reduction",
+      "expect_dot_ops": true,
+      "args": [
+        {"name": "grad_vec", "shape": [64], "dtype": "float64"},
+        {"name": "step_vec", "shape": [64], "dtype": "float64"},
+        {"name": "hess_mat", "shape": [64, 64], "dtype": "float64"}
+      ],
+      "max_temp_bytes": 32768
+    },
+    {
+      "id": "egm_tnp:cms_shape",
+      "framework": "egm_tnp",
+      "kernel": "cms_shape",
+      "args": [
+        {"name": "x", "shape": [128], "dtype": "float64"},
+        {"name": "alpha", "shape": [], "dtype": "float64"},
+        {"name": "beta", "shape": [], "dtype": "float64"},
+        {"name": "gamma", "shape": [], "dtype": "float64"},
+        {"name": "peak", "shape": [], "dtype": "float64"}
+      ],
+      "max_temp_bytes": 16384
+    },
+    {
+      "id": "egm_tnp:double_cb_fast",
+      "framework": "egm_tnp",
+      "kernel": "double_cb_fast",
+      "args": [
+        {"name": "x", "shape": [128], "dtype": "float64"},
+        {"name": "mean", "shape": [], "dtype": "float64"},
+        {"name": "width", "shape": [], "dtype": "float64"},
+        {"name": "alpha1", "shape": [], "dtype": "float64"},
+        {"name": "n1", "shape": [], "dtype": "float64"},
+        {"name": "alpha2", "shape": [], "dtype": "float64"},
+        {"name": "n2", "shape": [], "dtype": "float64"}
+      ],
+      "max_temp_bytes": 16384
+    },
+    {
+      "id": "egm_tnp:fft_conv_apply",
+      "framework": "egm_tnp",
+      "kernel": "fft_conv_apply",
+      "args": [
+        {"name": "f_raw", "shape": [256], "dtype": "float64"},
+        {"name": "g_raw", "shape": [256], "dtype": "float64"},
+        {"name": "grid_x", "shape": [256], "dtype": "float64"},
+        {"name": "x_eval", "shape": [64], "dtype": "float64"},
+        {"name": "dx", "shape": [], "dtype": "float64"},
+        {"name": "n_total", "static": 256},
+        {"name": "n_buf", "static": 32},
+        {"name": "n_cache", "static": 192}
+      ],
+      "max_temp_bytes": 32768
+    },
+    {
+      "id": "egm_tnp:binned_extended_nll",
+      "framework": "egm_tnp",
+      "kernel": "binned_extended_nll",
+      "args": [
+        {"name": "mu", "shape": [128], "dtype": "float64"},
+        {"name": "y_obs", "shape": [128], "dtype": "float64"}
+      ],
+      "max_temp_bytes": 16384
+    },
+    {
+      "id": "egm_tnp:lm_active_set_grad",
+      "framework": "egm_tnp",
+      "kernel": "lm_active_set_grad",
+      "args": [
+        {"name": "vals", "shape": [32], "dtype": "float64"},
+        {"name": "grad_vals", "shape": [32], "dtype": "float64"},
+        {"name": "lo_vals", "shape": [32], "dtype": "float64"},
+        {"name": "hi_vals", "shape": [32], "dtype": "float64"}
+      ],
+      "max_temp_bytes": 16384
+    },
+    {
+      "id": "recoil:cubic_spline_solve_z",
+      "framework": "recoil",
+      "kernel": "cubic_spline_solve_z",
+      "args": [
+        {"name": "xi", "shape": [16, 32], "dtype": "float64"},
+        {"name": "yi", "shape": [16, 32], "dtype": "float64"}
+      ],
+      "max_temp_bytes": 524288
+    },
+    {
+      "id": "recoil:pchip_interpolate_last_axis",
+      "framework": "recoil",
+      "kernel": "pchip_interpolate_last_axis",
+      "args": [
+        {"name": "xi", "shape": [16, 32], "dtype": "float64"},
+        {"name": "yi", "shape": [16, 32], "dtype": "float64"},
+        {"name": "x", "shape": [16, 64], "dtype": "float64"}
+      ],
+      "max_temp_bytes": 131072
+    },
+    {
+      "id": "recoil:stat_unc_weights",
+      "framework": "recoil",
+      "kernel": "stat_unc_weights",
+      "expect_dot_ops": true,
+      "args": [
+        {"name": "g_src", "shape": [64, 16], "dtype": "float64"},
+        {"name": "v_src", "shape": [16, 16], "dtype": "float64"},
+        {"name": "g_tgt", "shape": [64, 16], "dtype": "float64"},
+        {"name": "v_tgt", "shape": [16, 16], "dtype": "float64"},
+        {"name": "pdf_s", "shape": [128, 16], "dtype": "float64"},
+        {"name": "pdf_t", "shape": [128, 16], "dtype": "float64"},
+        {"name": "ut", "shape": [128, 16], "dtype": "float64"},
+        {"name": "ut_lo", "shape": [], "dtype": "float64"},
+        {"name": "ut_hi", "shape": [], "dtype": "float64"},
+        {"name": "ones_nom", "shape": [128, 16], "dtype": "float64"}
+      ],
+      "max_temp_bytes": 65536
+    },
+    {
+      "id": "recoil:chunk_nll_loss_with_bkg",
+      "framework": "recoil",
+      "kernel": "chunk_nll_loss_with_bkg",
+      "args": [
+        {"name": "cdf_sig", "shape": [16, 65], "dtype": "float64"},
+        {"name": "bkg_c", "shape": [16, 65], "dtype": "float64"},
+        {"name": "fs_c", "shape": [16], "dtype": "float64"},
+        {"name": "fb_c", "shape": [16], "dtype": "float64"},
+        {"name": "yv_c", "shape": [16, 64], "dtype": "float64"},
+        {"name": "ss_c", "shape": [16, 64], "dtype": "float64"},
+        {"name": "isn_c", "shape": [16, 64], "dtype": "bool"},
+        {"name": "las_c", "shape": [16, 64], "dtype": "float64"},
+        {"name": "qt_mask_c", "shape": [16], "dtype": "float64"}
+      ],
+      "max_temp_bytes": 32768
+    },
+    {
+      "id": "recoil:multi_gaussian_pdf_cdf",
+      "framework": "recoil",
+      "kernel": "multi_gaussian_pdf_cdf",
+      "args": [
+        {"name": "x", "shape": [128], "dtype": "float64"},
+        {"name": "weights", "shape": [128, 4], "dtype": "float64"},
+        {"name": "mus", "shape": [128, 4], "dtype": "float64"},
+        {"name": "sigmas", "shape": [128, 4], "dtype": "float64"}
+      ],
+      "max_temp_bytes": 32768
+    }
+  ]
+}

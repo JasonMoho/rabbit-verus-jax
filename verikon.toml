@@ -1,17 +1,24 @@
-# Declarative repository manifest for `hepqual` (qualification, verification, docs, and CI).
+# Declarative repository manifest for `verikon` (verification, compiler-boundary guards, docs, and CI).
 schema = 1
+
+[domain]
+name = "hep"
 
 [frameworks.rabbit]
 path = "."
 title = "Rabbit (Profile Likelihood Fits)"
+adapter = "verikon.adapters.rabbit:RabbitSpec"
+backends = ["rust-cpu", "jax-xla", "lean4"]
 build_cmd = "bash verus/build.sh --check"
 docs_dir = "docs/verification"
 parity_file = "docs/verification/parity.json"
-policy = "tools/hepqual/policies/rabbit.json"
+policy = "tools/verikon/policies/rabbit.json"
 jax_init = "rabbit_jax/__init__.py"
 kernels_file = "rabbit_jax/_verified_kernels.py"
 ad_fuzz = true
 native_glob = ""
+lean_dir = "proofs"
+lean_cmd = "lake build"
 
 [frameworks.rabbit.ratchets]
 "rabbit_jax/fitter.py" = 4954

@@ -1,4 +1,4 @@
-name: Verus Audit & hepqual CI
+name: Verikon Verification & PR Governance
 
 on:
   pull_request:
@@ -18,6 +18,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
 
       - name: Set up Python
@@ -25,78 +26,88 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Install Rust 1.100.1 & Verus (pinned release)
-        env:
-          VERUS_TAG: "release/0.2026.12.13.c2ee748"
+      - name: Install Rust 1.100.1 & Verus (SHA-256 pinned release)
         run: |
           rustup toolchain install 1.100.1
-          VERUS_URL="https://github.com/verus-lang/verus/releases/download/${VERUS_TAG}/verus-0.2026.12.13.c2ee748-x86-linux.zip"
-          mkdir -p "$HOME/.local/verus"
-          curl -fsSL "$VERUS_URL" -o /tmp/verus.zip
-          unzip -q /tmp/verus.zip -d "$HOME/.local/verus"
-          VERUS_BIN="$(find "$HOME/.local/verus" -name verus -type f | head -n 1)"
-          chmod +x "$VERUS_BIN"
-          echo "VERUS_BIN=${VERUS_BIN}" >> "$GITHUB_ENV"
-          echo "$(dirname "$VERUS_BIN")" >> "$GITHUB_PATH"
           echo "$HOME/.rustup/toolchains/1.100.1-x86_64-unknown-linux-gnu/bin" >> "$GITHUB_PATH"
+          bash tools/install_verus.sh
 
       - name: Install Python dependencies
-        run: python -m pip install --quiet pytest numpy scipy h5py jax
+        run: python -m pip install --quiet pytest numpy scipy h5py jax mpmath
 
       - name: Verify Verus proofs & build native core
         run: |
-          mkdir -p /tmp/hepqual_evidence
+          mkdir -p /tmp/verikon_evidence
           HEAD_SHA="$(git rev-parse HEAD)"
           set +e
           bash verus/build.sh --check
           RC=$?
           set -e
           python - "$RC" "rabbit" "$HEAD_SHA" <<'PY'
-          import json, sys
+          import json, subprocess, sys
           from pathlib import Path
           rc, fw, sha = int(sys.argv[1]), sys.argv[2], sys.argv[3]
-          Path(f"/tmp/hepqual_evidence/verus_status_{fw}.json").write_text(json.dumps({
+          st = subprocess.run(
+              ["git", "status", "--porcelain=v1", "--untracked-files=normal"],
+              capture_output=True,
+              text=True,
+              check=False,
+          )
+          dirty = (st.returncode != 0) or bool(st.stdout.strip())
+          passed = rc == 0
+          Path(f"/tmp/verikon_evidence/verus_status_{fw}.json").write_text(json.dumps({
               "schema": 1,
               "kind": "verus_build",
               "framework": fw,
               "git_revision": sha,
-              "verdict": "PASS" if rc == 0 else "FAIL",
-              "detail": "Verus proofs & native build succeeded" if rc == 0 else f"Verus build failed with exit code {rc}",
+              "worktree_dirty": dirty,
+              "verdict": "PASS" if passed else "FAIL",
+              "pass": passed,
+              "results": [{"target": fw, "pass": passed}],
+              "detail": "Verus proofs & native build succeeded" if passed else f"Verus build failed with exit code {rc}",
           }, indent=2) + "\n", encoding="utf-8")
           PY
           exit "$RC"
 
-      - name: Run hepqual docs check, guards, qualification, structural perf, and delta
+      - name: Run Verikon docs check, guards, qualification, structural perf, and delta
         env:
           PYTHONPATH: tools
         run: |
-          mkdir -p /tmp/hepqual_evidence
-          python -m hepqual docs rabbit --check
-          python -m hepqual guard --framework rabbit --ad-fuzz --json > /tmp/hepqual_evidence/guard_rabbit.json
-          python -m hepqual run rabbit --tier pr --target cpu --seeds 2 --steps 6 --receipt /tmp/hepqual_evidence/qual_rabbit.json
-          python -m hepqual verify /tmp/hepqual_evidence/qual_rabbit.json
-          python -m hepqual bench rabbit --tier pr --mode structural --receipt /tmp/hepqual_evidence/perf_rabbit.json
-          python -m hepqual verify /tmp/hepqual_evidence/perf_rabbit.json
+          mkdir -p /tmp/verikon_evidence
+          python -m verikon docs rabbit --check
+          python -m verikon guard --framework rabbit --auto --ad-fuzz --json > /tmp/verikon_evidence/guard_rabbit.json
+          python -m verikon run rabbit --tier pr --target cpu --seeds 2 --steps 6 --receipt /tmp/verikon_evidence/qual_rabbit.json
+          python -m verikon verify /tmp/verikon_evidence/qual_rabbit.json
+          python -m verikon bench rabbit --tier pr --mode structural --receipt /tmp/verikon_evidence/perf_rabbit.json
+          python -m verikon verify /tmp/verikon_evidence/perf_rabbit.json
           if [ "${{ github.event_name }}" = "pull_request" ]; then
             set +e
-            python -m hepqual delta rabbit \
+            python -m verikon delta rabbit \
               --base "${{ github.event.pull_request.base.sha }}" \
               --head HEAD \
-              --receipt /tmp/hepqual_evidence/delta_rabbit.json
+              --receipt /tmp/verikon_evidence/delta_rabbit.json
             DRC=$?
             set -e
-            if [ ! -f "/tmp/hepqual_evidence/delta_rabbit.json" ]; then
+            if [ ! -f "/tmp/verikon_evidence/delta_rabbit.json" ]; then
               python - "rabbit" "$DRC" "$(git rev-parse HEAD)" <<'PY'
-          import json, sys
+          import json, subprocess, sys
           from pathlib import Path
           fw, rc, sha = sys.argv[1], int(sys.argv[2]), sys.argv[3]
-          Path(f"/tmp/hepqual_evidence/delta_{fw}.json").write_text(json.dumps({
+          st = subprocess.run(
+              ["git", "status", "--porcelain=v1", "--untracked-files=normal"],
+              capture_output=True,
+              text=True,
+              check=False,
+          )
+          dirty = (st.returncode != 0) or bool(st.stdout.strip())
+          Path(f"/tmp/verikon_evidence/delta_{fw}.json").write_text(json.dumps({
               "schema": 1,
               "kind": "delta",
               "framework": fw,
               "git_revision": sha,
+              "worktree_dirty": dirty,
               "verdict": "ERROR",
-              "detail": f"hepqual delta exited {rc} without writing receipt",
+              "detail": f"verikon delta exited {rc} without writing receipt",
           }, indent=2) + "\n", encoding="utf-8")
           PY
             fi
@@ -107,7 +118,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: evidence-rabbit
-          path: /tmp/hepqual_evidence/*.json
+          path: /tmp/verikon_evidence/*.json
           if-no-files-found: ignore
 
   pr-review-card:
@@ -119,6 +130,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
 
       - name: Set up Python
@@ -140,14 +152,35 @@ jobs:
           HEAD_SHA="${{ github.event.pull_request.head.sha }}"
           TRUSTED_DIR="/tmp/trusted_review"
           rm -rf "$TRUSTED_DIR" && mkdir -p "$TRUSTED_DIR"
-          if git cat-file -e "${BASE_SHA}:tools/hepqual/review.py" 2>/dev/null; then
+          if git cat-file -e "${BASE_SHA}:tools/verikon/review.py" 2>/dev/null; then
+            git archive "$BASE_SHA" tools/verikon | tar -xf - -C "$TRUSTED_DIR"
+            REVIEW_PYTHONPATH="$TRUSTED_DIR/tools"
+          elif git cat-file -e "${BASE_SHA}:tools/hepqual/review.py" 2>/dev/null; then
             git archive "$BASE_SHA" tools/hepqual | tar -xf - -C "$TRUSTED_DIR"
             REVIEW_PYTHONPATH="$TRUSTED_DIR/tools"
           else
-            REVIEW_PYTHONPATH="tools"
+            echo "ERROR: Trusted review sources unavailable at BASE_SHA=${BASE_SHA}; failing closed." >&2
+            exit 1
           fi
           set +e
-          PYTHONPATH="$REVIEW_PYTHONPATH" python -m hepqual review \
+          PYTHONPATH="$REVIEW_PYTHONPATH" REVIEW_TRUSTED_ROOT="$REVIEW_PYTHONPATH" python -P -c '
+          import os, sys
+          from pathlib import Path
+          trusted = Path(os.environ["REVIEW_TRUSTED_ROOT"]).resolve()
+          cwd = Path.cwd().resolve()
+          sys.path = [p for p in sys.path if p not in ("", ".") and Path(p).resolve() != cwd]
+          if str(trusted) not in sys.path:
+              sys.path.insert(0, str(trusted))
+          try:
+              import verikon as pkg
+              import verikon.review as review_mod
+          except ImportError:
+              import hepqual as pkg
+              import hepqual.review as review_mod
+          pkg_file = Path(pkg.__file__).resolve()
+          assert pkg_file.is_relative_to(trusted), f"Untrusted review package import: {pkg_file} (expected under {trusted})"
+          raise SystemExit(review_mod.main(sys.argv[1:]))
+          ' \
             --base "$BASE_SHA" \
             --head "$HEAD_SHA" \
             --repo . \

@@ -1,0 +1,392 @@
+{
+  "schema": 1,
+  "description": "Locked rigorous outward-rounded Interval-Taylor FP64 error ceilings (FPTaylor Theorem 1, mpmath.iv 50-digit) and static multi-scale quantization sensitivity guards across all 4 JAX frameworks.",
+  "kernels": [
+    {
+      "framework": "rabbit",
+      "kernel": "rabbit_half_mthetaalpha",
+      "precision": "f64",
+      "max_boxes": 16,
+      "max_rel_err": 1e-14,
+      "intervals": {
+        "theta": [-0.45, 0.45]
+      }
+    },
+    {
+      "framework": "rabbit",
+      "kernel": "rabbit_half_hinge_d1",
+      "precision": "f64",
+      "max_boxes": 16,
+      "max_rel_err": 1e-14,
+      "intervals": {
+        "theta": [-0.45, 0.45]
+      }
+    },
+    {
+      "framework": "rabbit",
+      "kernel": "rabbit_half_hinge_d2",
+      "precision": "f64",
+      "max_boxes": 16,
+      "max_rel_err": 1e-14,
+      "intervals": {
+        "theta": [-0.45, 0.45]
+      }
+    },
+    {
+      "framework": "rabbit",
+      "kernel": "chisq_nll",
+      "precision": "f64",
+      "max_boxes": 16,
+      "max_rel_err": 1e-14,
+      "intervals": {
+        "nexp": [95.0, 105.0],
+        "nobs": [98.0, 102.0],
+        "varnobs": [90.0, 110.0]
+      }
+    },
+    {
+      "framework": "rabbit",
+      "kernel": "gaussian_constraint_nll",
+      "precision": "f64",
+      "max_boxes": 16,
+      "max_rel_err": 1e-14,
+      "intervals": {
+        "x_phys": [-1.5, 1.5],
+        "x0": [-0.2, 0.2],
+        "cw": [0.8, 1.2]
+      }
+    },
+    {
+      "framework": "rabbit",
+      "kernel": "abcd_predict_d",
+      "precision": "f64",
+      "max_boxes": 16,
+      "max_rel_err": 1e-14,
+      "intervals": {
+        "a": [10.0, 50.0],
+        "b": [20.0, 80.0],
+        "c": [15.0, 60.0]
+      }
+    },
+    {
+      "framework": "rabbit",
+      "kernel": "extended_abcd_predict_d",
+      "precision": "f64",
+      "max_boxes": 16,
+      "max_rel_err": 5e-11,
+      "intervals": {
+        "a": [10.0, 50.0],
+        "b": [20.0, 80.0],
+        "c": [15.0, 60.0],
+        "ax": [5.0, 25.0],
+        "bx": [8.0, 40.0]
+      }
+    },
+    {
+      "framework": "rabbit",
+      "kernel": "axis_coord_unit",
+      "precision": "f64",
+      "max_boxes": 16,
+      "max_rel_err": 1e-14,
+      "intervals": {
+        "centers": [60.0, 120.0],
+        "x_lo": [55.0, 60.0],
+        "x_hi": [120.0, 130.0]
+      }
+    },
+    {
+      "framework": "scetlib",
+      "kernel": "alphas_run_l1",
+      "precision": "f64",
+      "max_boxes": 16,
+      "max_rel_err": 1e-14,
+      "intervals": {
+        "as0": [0.115, 0.120],
+        "mu": [45.0, 180.0],
+        "mu0_start": [90.0, 92.0],
+        "b0": [7.5, 8.0]
+      }
+    },
+    {
+      "framework": "scetlib",
+      "kernel": "cusp_kernels_l1",
+      "precision": "f64",
+      "max_boxes": 16,
+      "max_rel_err": 1e-13,
+      "intervals": {
+        "asB": [0.115, 0.125],
+        "as_": [0.105, 0.112],
+        "b0": [7.5, 8.0],
+        "G0": [5.0, 5.5]
+      }
+    },
+    {
+      "framework": "scetlib",
+      "kernel": "noncusp_kgamma_l2",
+      "precision": "f64",
+      "max_boxes": 16,
+      "max_rel_err": 1e-13,
+      "intervals": {
+        "asB": [0.115, 0.125],
+        "as_": [0.105, 0.112],
+        "b0": [7.5, 8.0],
+        "g0": [-8.0, -7.0]
+      }
+    },
+    {
+      "framework": "scetlib",
+      "kernel": "np_effective_identity",
+      "precision": "f64",
+      "max_boxes": 16,
+      "max_rel_err": 5e-13,
+      "intervals": {
+        "lam2": [0.05, 0.30],
+        "lam4": [0.005, 0.05],
+        "dlam2": [-0.05, 0.05],
+        "Y": [-2.0, 2.0],
+        "bT": [0.2, 1.5]
+      }
+    },
+    {
+      "framework": "scetlib",
+      "kernel": "np_effective_tanh2",
+      "precision": "f64",
+      "max_boxes": 16,
+      "max_rel_err": 1e-11,
+      "intervals": {
+        "lam_inf": [0.3, 1.5],
+        "lam2": [0.05, 0.30],
+        "lam4": [0.005, 0.05],
+        "dlam2": [-0.05, 0.05],
+        "Y": [-2.0, 2.0],
+        "bT": [0.2, 1.5]
+      }
+    },
+    {
+      "framework": "scetlib",
+      "kernel": "muf_poly_horner5",
+      "precision": "f64",
+      "max_boxes": 16,
+      "max_rel_err": 1e-14,
+      "intervals": {
+        "u": [-1.0, 1.0],
+        "c0": [0.9, 1.1],
+        "c1": [-0.05, 0.05],
+        "c2": [-0.01, 0.01],
+        "c3": [-0.002, 0.002],
+        "c4": [-0.0005, 0.0005],
+        "c5": [-0.0001, 0.0001]
+      }
+    },
+    {
+      "framework": "scetlib",
+      "kernel": "pdf_eig_quad_blend",
+      "precision": "f64",
+      "max_boxes": 16,
+      "max_rel_err": 1e-14,
+      "intervals": {
+        "f0": [0.8, 1.2],
+        "fp": [0.78, 1.24],
+        "fm": [0.76, 1.22],
+        "theta": [-1.5, 1.5]
+      }
+    },
+    {
+      "framework": "scetlib",
+      "kernel": "hq_threshold_weight",
+      "precision": "f64",
+      "max_boxes": 16,
+      "max_rel_err": 5e-14,
+      "intervals": {
+        "muf": [3.8, 4.6],
+        "threshold": [4.15, 4.20],
+        "delta": [0.4, 0.6]
+      }
+    },
+    {
+      "framework": "scetlib",
+      "kernel": "scale_f_run_slope",
+      "precision": "f64",
+      "max_boxes": 16,
+      "max_rel_err": 1e-14,
+      "intervals": {
+        "g": [0.1, 0.9],
+        "y": [0.5, 2.0]
+      }
+    },
+    {
+      "framework": "egm_tnp",
+      "kernel": "breit_wigner",
+      "precision": "f64",
+      "max_boxes": 16,
+      "max_rel_err": 5e-12,
+      "intervals": {
+        "x": [80.0, 102.0],
+        "mean": [90.5, 91.5],
+        "width": [2.2, 2.8]
+      }
+    },
+    {
+      "framework": "egm_tnp",
+      "kernel": "gaussian",
+      "precision": "f64",
+      "max_boxes": 16,
+      "max_rel_err": 1e-10,
+      "intervals": {
+        "x": [85.0, 97.0],
+        "mean": [90.5, 91.5],
+        "sigma": [1.5, 3.0]
+      }
+    },
+    {
+      "framework": "egm_tnp",
+      "kernel": "exponential",
+      "precision": "f64",
+      "max_boxes": 16,
+      "max_rel_err": 5e-14,
+      "intervals": {
+        "x": [60.0, 120.0],
+        "c": [-0.08, -0.02],
+        "x_ref": [90.0, 92.0]
+      }
+    },
+    {
+      "framework": "egm_tnp",
+      "kernel": "cms_shape",
+      "precision": "f64",
+      "max_boxes": 16,
+      "max_rel_err": 1e-13,
+      "intervals": {
+        "x": [70.0, 110.0],
+        "alpha": [60.0, 70.0],
+        "beta": [15.0, 25.0],
+        "gamma": [0.04, 0.08],
+        "peak": [90.0, 92.0]
+      }
+    },
+    {
+      "framework": "egm_tnp",
+      "kernel": "chebychev2",
+      "precision": "f64",
+      "max_boxes": 16,
+      "max_rel_err": 1e-14,
+      "intervals": {
+        "x": [65.0, 115.0],
+        "c1": [-0.25, 0.25],
+        "c2": [-0.15, 0.15],
+        "x_min": [60.0, 60.0],
+        "x_max": [120.0, 120.0]
+      }
+    },
+    {
+      "framework": "egm_tnp",
+      "kernel": "bernstein2",
+      "precision": "f64",
+      "max_boxes": 16,
+      "max_rel_err": 5e-12,
+      "intervals": {
+        "x": [65.0, 115.0],
+        "b0": [0.5, 2.0],
+        "b1": [0.5, 2.0],
+        "b2": [0.5, 2.0],
+        "x_min": [60.0, 60.0],
+        "x_max": [120.0, 120.0]
+      }
+    },
+    {
+      "framework": "recoil",
+      "kernel": "chebyshev_map_domain",
+      "precision": "f64",
+      "max_boxes": 16,
+      "max_rel_err": 1e-14,
+      "intervals": {
+        "qT": [5.0, 95.0],
+        "qmin": [0.0, 0.0],
+        "qmax": [100.0, 100.0]
+      }
+    },
+    {
+      "framework": "recoil",
+      "kernel": "chebyshev_pol1",
+      "precision": "f64",
+      "max_boxes": 16,
+      "max_rel_err": 1e-14,
+      "intervals": {
+        "qT": [5.0, 95.0],
+        "p0": [0.8, 1.2],
+        "p1": [0.001, 0.01]
+      }
+    },
+    {
+      "framework": "recoil",
+      "kernel": "chebyshev_pol2",
+      "precision": "f64",
+      "max_boxes": 16,
+      "max_rel_err": 1e-14,
+      "intervals": {
+        "qT": [5.0, 95.0],
+        "qmin": [0.0, 0.0],
+        "qmax": [100.0, 100.0],
+        "p0": [0.8, 1.2],
+        "p1": [-0.1, 0.1],
+        "p2": [-0.05, 0.05]
+      }
+    },
+    {
+      "framework": "recoil",
+      "kernel": "chebyshev_pol4",
+      "precision": "f64",
+      "max_boxes": 16,
+      "max_rel_err": 1e-14,
+      "intervals": {
+        "qT": [5.0, 95.0],
+        "qmin": [0.0, 0.0],
+        "qmax": [100.0, 100.0],
+        "p0": [0.8, 1.2],
+        "p1": [-0.1, 0.1],
+        "p2": [-0.05, 0.05],
+        "p3": [-0.02, 0.02],
+        "p4": [-0.01, 0.01]
+      }
+    },
+    {
+      "framework": "recoil",
+      "kernel": "linear_tangent_eval",
+      "precision": "f64",
+      "max_boxes": 16,
+      "max_rel_err": 1e-14,
+      "intervals": {
+        "x_b": [100.0, 120.0],
+        "x_max_q": [95.0, 100.0],
+        "y_b": [1.0, 5.0],
+        "yp_max": [0.05, 0.25]
+      }
+    },
+    {
+      "framework": "recoil",
+      "kernel": "safe_log_pdf",
+      "precision": "f64",
+      "max_boxes": 16,
+      "max_rel_err": 1e-14,
+      "intervals": {
+        "pdf_val": [1e-6, 1.0]
+      }
+    }
+  ],
+  "quantization_guards": [
+    {
+      "name": "scetlib_muf_cheb_scale_kappa_F",
+      "framework": "scetlib",
+      "storage_format": "f32_per_element",
+      "channel_scales": [1.0, 0.35, 0.15, 0.08, 0.04, 0.02, 0.01, 0.005, 0.002, 0.001],
+      "degree_profile": [1.0, 0.025, 0.003, 0.0004, 5e-5, 1e-6],
+      "u0": 0.88,
+      "alpha": 1.4426950408889634,
+      "theta_interval": [0.9, 1.1],
+      "max_val_rel_err": 1e-5,
+      "max_jac_rel_err": 1e-5,
+      "max_hvp_rel_err": 1e-5,
+      "subdivisions": 8
+    }
+  ]
+}

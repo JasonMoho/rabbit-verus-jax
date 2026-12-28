@@ -1,14 +1,27 @@
-"""Universal qualification harness for verified-hep frameworks."""
+"""Backward-compatible `hepqual` namespace forwarding to canonical `verikon`."""
 
-from .contracts import Case, CheckResult, Contract, FrameworkSpec, Observation, Receipt, System, Target
+from __future__ import annotations
+
+from verikon import (  # noqa: F401
+    Case,
+    CheckResult,
+    Contract,
+    FrameworkSpec,
+    MissingArtifactError,
+    Observation,
+    System,
+    Target,
+    __version__,
+)
 
 __all__ = [
+    "__version__",
     "Case",
     "CheckResult",
     "Contract",
     "FrameworkSpec",
+    "MissingArtifactError",
     "Observation",
-    "Receipt",
     "System",
     "Target",
 ]

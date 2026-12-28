@@ -1,6 +1,8 @@
 # Protected acceptance criteria, specifications, and verification gates.
-/hepqual.toml @JasonMoho
+/verikon.toml @JasonMoho
+/tools/verikon/ @JasonMoho
 /tools/hepqual/ @JasonMoho
+/tools/install_verus.sh @JasonMoho
 /tools/verus_audit.py @JasonMoho
 /.agents/ @JasonMoho
 /.github/workflows/ @JasonMoho

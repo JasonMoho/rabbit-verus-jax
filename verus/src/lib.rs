@@ -10,19 +10,16 @@ pub mod vram_budget;
 pub mod sparse_partition;
 pub mod preprocess;
 
-#[verifier::external]
 #[inline(always)]
 unsafe fn slice_ref<'a, T>(ptr: *const T, len: usize) -> &'a [T] {
     if len == 0 { &[] } else { std::slice::from_raw_parts(ptr, len) }
 }
 
-#[verifier::external]
 #[inline(always)]
 unsafe fn slice_mut<'a, T>(ptr: *mut T, len: usize) -> &'a mut [T] {
     if len == 0 { &mut [] } else { std::slice::from_raw_parts_mut(ptr, len) }
 }
 
-#[verifier::external]
 #[no_mangle]
 pub unsafe extern "C" fn rabbit_verus_count_col_nnz_3d(
     arr: *const f64, n_rows: usize, nproc: usize, k_dim: usize, out_nnz: *mut u64,
@@ -33,7 +30,6 @@ pub unsafe extern "C" fn rabbit_verus_count_col_nnz_3d(
     0
 }
 
-#[verifier::external]
 #[no_mangle]
 pub unsafe extern "C" fn rabbit_verus_classify_and_plan_hybrid(
     col_nnz: *const u64, n_rows: usize, nproc: usize, k_dim: usize, thresh_num: u64, thresh_den: u64,
@@ -55,7 +51,6 @@ pub unsafe extern "C" fn rabbit_verus_classify_and_plan_hybrid(
     0
 }
 
-#[verifier::external]
 #[no_mangle]
 pub unsafe extern "C" fn rabbit_verus_extract_dense_col_indices(
     col_kind: *const u8, nproc: usize, k_dim: usize,
@@ -66,7 +61,6 @@ pub unsafe extern "C" fn rabbit_verus_extract_dense_col_indices(
     if preprocess::extract_dense_col_indices(slice_ref(col_kind, pk), nproc, k_dim, slice_ref(dense_col_offsets, nproc + 1), slice_mut(out_dense_idxs, out_len)) { 0 } else { -1 }
 }
 
-#[verifier::external]
 #[no_mangle]
 pub unsafe extern "C" fn rabbit_verus_pack_hybrid_logk(
     arr: *const f64, n_rows: usize, nproc: usize, k_dim: usize,
@@ -85,7 +79,6 @@ pub unsafe extern "C" fn rabbit_verus_pack_hybrid_logk(
     ) { 0 } else { -1 }
 }
 
-#[verifier::external]
 #[no_mangle]
 pub unsafe extern "C" fn rabbit_verus_compute_chunk_sparse_caps(
     s_indptr: *const i32, n_folds: usize, nbins: usize, nproc: usize, chunk_bins: usize, out_caps: *mut i32,
@@ -96,7 +89,6 @@ pub unsafe extern "C" fn rabbit_verus_compute_chunk_sparse_caps(
     0
 }
 
-#[verifier::external]
 #[no_mangle]
 pub unsafe extern "C" fn rabbit_verus_compute_bb_stats_and_masks(
     sumw: *const f64, sumw2: *const f64, nbins: usize, nproc: usize, is_full: u8, min_bb_kstat: f64,
@@ -113,7 +105,6 @@ pub unsafe extern "C" fn rabbit_verus_compute_bb_stats_and_masks(
     ) as i64
 }
 
-#[verifier::external]
 #[no_mangle]
 pub unsafe extern "C" fn rabbit_verus_opt_out_low_kstat_folds(
     norm: *const f64, sumw: *const f64, sumw2: *const f64, norm_folds: *mut f64, sumw2_folds: *mut f64,
@@ -132,7 +123,6 @@ pub unsafe extern "C" fn rabbit_verus_opt_out_low_kstat_folds(
     ) as i64
 }
 
-#[verifier::external]
 #[no_mangle]
 pub unsafe extern "C" fn rabbit_verus_share_noisy_folds(
     norm: *const f64, norm_folds: *const f64, logk: *const f64, logk_folds: *mut f64,
@@ -149,7 +139,6 @@ pub unsafe extern "C" fn rabbit_verus_share_noisy_folds(
     ) as i64
 }
 
-#[verifier::external]
 #[no_mangle]
 pub extern "C" fn rabbit_verus_validate_hdf5_layout(
     nbins: u64, nbinsfull: u64, nproc: u64, nsyst: u64, nsystnoconstraint: u64, nsignals: u64,
@@ -158,14 +147,12 @@ pub extern "C" fn rabbit_verus_validate_hdf5_layout(
     preprocess::validate_hdf5_layout(nbins, nbinsfull, nproc, nsyst, nsystnoconstraint, nsignals, logk_dim0, logk_dim1, has_logk != 0, has_folds != 0, k_folds, fold_nbins)
 }
 
-#[verifier::external]
 #[no_mangle]
 pub unsafe extern "C" fn rabbit_verus_validate_index_bounds(indices: *const i64, len: usize, upper_bound: i64) -> u8 {
     if len > 0 && indices.is_null() { return 0; }
     if preprocess::validate_index_bounds(slice_ref(indices, len), upper_bound) { 1 } else { 0 }
 }
 
-#[verifier::external]
 #[no_mangle]
 pub unsafe extern "C" fn rabbit_verus_normalize_floating_mask(
     n: usize, is_bool_mask: u8, mask_in: *const u8, idx_in: *const i64, idx_len: usize, out_mask: *mut u8, out_indices: *mut i64,
@@ -175,28 +162,24 @@ pub unsafe extern "C" fn rabbit_verus_normalize_floating_mask(
     preprocess::normalize_floating_mask(n, is_bool_mask != 0, slice_ref(mask_in, if is_bool_mask != 0 { n } else { 0 }), slice_ref(idx_in, if is_bool_mask == 0 { idx_len } else { 0 }), slice_mut(out_mask, n), slice_mut(out_indices, n))
 }
 
-#[verifier::external]
 #[no_mangle]
 pub unsafe extern "C" fn rabbit_verus_validate_constraint_bounds(lb: *const f64, ub: *const f64, len: usize) -> u8 {
     if len > 0 && (lb.is_null() || ub.is_null()) { return 0; }
     if preprocess::validate_constraint_bounds(slice_ref(lb, len), slice_ref(ub, len)) { 1 } else { 0 }
 }
 
-#[verifier::external]
 #[no_mangle]
 pub unsafe extern "C" fn rabbit_verus_classify_active_bounds(x: *const f64, lb: *const f64, ub: *const f64, len: usize, tol: f64, out_state: *mut i8) -> i64 {
     if len > 0 && (x.is_null() || lb.is_null() || ub.is_null() || out_state.is_null()) { return -1; }
     preprocess::classify_active_bounds(slice_ref(x, len), slice_ref(lb, len), slice_ref(ub, len), tol, slice_mut(out_state, len)) as i64
 }
 
-#[verifier::external]
 #[no_mangle]
 pub extern "C" fn rabbit_verus_choose_chunk_within_budget(n_items: u64, bpi: u64, budget: u64, max_chunk: u64) -> u64 {
     if n_items == 0 || bpi == 0 || max_chunk == 0 || budget < bpi { return 0; }
     vram_budget::choose_chunk_within_budget(n_items, bpi, budget, max_chunk)
 }
 
-#[verifier::external]
 #[no_mangle]
 pub extern "C" fn rabbit_verus_should_use_hybrid_logk(dense_bytes: u64, hybrid_bytes: u64, min_dense_bytes: u64, sn: u64, sd: u64) -> u8 {
     if sd == 0 || sn > sd { return 0; }

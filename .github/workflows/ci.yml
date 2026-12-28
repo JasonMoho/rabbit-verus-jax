@@ -12,13 +12,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install Rust 1.100.1 & Verus
+      - name: Install Rust 1.100.1 & Verus (SHA-256 pinned)
         run: |
           rustup toolchain install 1.100.1
-          VERUS_TAG="release/0.2026.12.13.c2ee748"
-          mkdir -p "$HOME/.local/verus"
-          curl -sSL "https://github.com/verus-lang/verus/releases/download/${VERUS_TAG}/verus-0.2026.12.13.c2ee748-x86-linux.zip" -o /tmp/verus.zip
-          unzip -q /tmp/verus.zip -d "$HOME/.local/verus"
+          echo "$HOME/.rustup/toolchains/1.100.1-x86_64-unknown-linux-gnu/bin" >> "$GITHUB_PATH"
+          bash tools/install_verus.sh
 
       - name: Verify Verus IR and check generated JAX kernels byte-for-byte
         run: |
