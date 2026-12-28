@@ -22,10 +22,9 @@ from __future__ import annotations
 import json
 import math
 import re
+import struct
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
-
-import numpy as np
 
 SCHEMA_VERSION = "verikon.typed_cuts.v1"
 
@@ -171,7 +170,7 @@ def validate_cut_spec(spec: Mapping[str, Any]) -> Dict[str, Any]:
         fval = float(val)
         if not math.isfinite(fval):
             raise TypedCutValidationError(f"Cut {cid!r}: 'value' must be finite, got {val!r}.")
-        if dtype == "f32" and not bool(np.isfinite(np.float32(fval))):
+        if dtype == "f32" and not math.isfinite(_to_dtype_float(fval, "f32")):
             raise TypedCutValidationError(f"Cut {cid!r}: 'value' overflows IEEE-754 f32: {val!r}.")
 
         missing_value = entry["missing_value"]
@@ -207,17 +206,43 @@ def validate_cut_spec(spec: Mapping[str, Any]) -> Dict[str, Any]:
     return out
 
 
-def _np_scalar(value: float, dtype: str) -> Any:
-    return np.float32(value) if dtype == "f32" else np.float64(value)
+def _to_dtype_float(value: float, dtype: str) -> float:
+    x = float(value)
+    if dtype != "f32":
+        return x
+    if math.isnan(x) or math.isinf(x):
+        return x
+    try:
+        return struct.unpack("<f", struct.pack("<f", x))[0]
+    except OverflowError:
+        return math.copysign(float("inf"), x)
+
+
+def _nextafter_dtype(value: float, toward: float, dtype: str) -> float:
+    if dtype != "f32":
+        return math.nextafter(float(value), float(toward))
+    xf = _to_dtype_float(value, "f32")
+    tf = _to_dtype_float(toward, "f32")
+    if math.isnan(xf) or math.isnan(tf):
+        return float("nan")
+    if xf == tf:
+        return tf
+    if xf == 0.0:
+        min_sub = struct.unpack("<f", struct.pack("<I", 1))[0]
+        return min_sub if tf > 0.0 else -min_sub
+    bits = struct.unpack("<I", struct.pack("<f", xf))[0]
+    inc_mag = (tf > xf) if xf > 0.0 else (tf < xf)
+    bits = (bits + 1) if inc_mag else (bits - 1)
+    return struct.unpack("<f", struct.pack("<I", bits))[0]
 
 
 def eval_cut(cut: Mapping[str, Any], x: float) -> bool:
     """Evaluate a single validated cut at input `x` using its declared IEEE-754 precision."""
     dtype = str(cut["dtype"])
-    xv = _np_scalar(float(x), dtype)
-    if bool(np.isnan(xv)):
+    xv = _to_dtype_float(float(x), dtype)
+    if math.isnan(xv):
         return str(cut["missing_value"]) == "accept"
-    tv = _np_scalar(float(cut["value"]), dtype)
+    tv = _to_dtype_float(float(cut["value"]), dtype)
     cmp_op = str(cut["comparison"])
     if cmp_op == "gt":
         return bool(xv > tv)
@@ -356,13 +381,11 @@ def generate_boundary_vectors(spec: Mapping[str, Any]) -> Dict[str, Any]:
 
     for cut in norm["cuts"]:
         dtype = cut["dtype"]
-        tv = _np_scalar(cut["value"], dtype)
-        neg_inf = _np_scalar(float("-inf"), dtype)
-        pos_inf = _np_scalar(float("inf"), dtype)
+        tv = _to_dtype_float(cut["value"], dtype)
 
-        below_1ulp = float(np.nextafter(tv, neg_inf))
+        below_1ulp = _nextafter_dtype(tv, float("-inf"), dtype)
         exact = float(tv)
-        above_1ulp = float(np.nextafter(tv, pos_inf))
+        above_1ulp = _nextafter_dtype(tv, float("inf"), dtype)
 
         probes: List[Tuple[str, float]] = [
             ("below_1ulp", below_1ulp),
@@ -421,11 +444,9 @@ def _candidate_diff_probes(base_cut: Mapping[str, Any], head_cut: Mapping[str, A
 
     for tag, cut in (("base", base_cut), ("head", head_cut)):
         dtype = str(cut["dtype"])
-        tv = _np_scalar(float(cut["value"]), dtype)
-        neg_inf = _np_scalar(float("-inf"), dtype)
-        pos_inf = _np_scalar(float("inf"), dtype)
-        _add_finite(f"{tag}_below_1ulp", float(np.nextafter(tv, neg_inf)))
-        _add_finite(f"{tag}_above_1ulp", float(np.nextafter(tv, pos_inf)))
+        tv = _to_dtype_float(float(cut["value"]), dtype)
+        _add_finite(f"{tag}_below_1ulp", _nextafter_dtype(tv, float("-inf"), dtype))
+        _add_finite(f"{tag}_above_1ulp", _nextafter_dtype(tv, float("inf"), dtype))
 
     probes.append(("nan", float("nan")))
     probes.append(("neg_inf", float("-inf")))
