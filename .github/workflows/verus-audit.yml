@@ -20,6 +20,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
+      - name: Install numpy for Verikon CLI
+        run: python -m pip install --quiet numpy
       - name: Run Verikon v1.0.0 structural guard & zero-drift docs check
         env:
           PYTHONPATH: tools
