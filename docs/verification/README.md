@@ -33,4 +33,4 @@
 | [Systematic Morphing & Expected Yields](models/systematic_morphing_expected_yields.md) | 7 | Sparse/dense systematic packing matches dense TF2 table bit-for-bit |
 | [Likelihoods & Nuisance Constraints](models/likelihoods_nuisance_constraints.md) | 12 | Baker-Cousins saturated NLL matches TF2 to 1e-12; delta m_W = 1.4e-5 MeV |
 | [Parameter Impacts](models/parameter_impacts.md) | 3 | Global & nuisance impacts match TF2 on CMS W-mass fits |
-| [Other Verified Formulas](models/other_verified_formulas.md) | 92 | Checked by `hepqual` / unit tests |
+| [Other Verified Formulas](models/other_verified_formulas.md) | 92 | Checked by `verikon` / unit tests |

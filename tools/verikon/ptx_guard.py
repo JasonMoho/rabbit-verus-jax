@@ -836,30 +836,57 @@ def _audit_callable_body(
                 can_reach_exit.add(prev_u)
                 rq.append(prev_u)
 
-    pdom: Dict[int, Set[int]] = {exit_node: {exit_node}}
-    for u in can_reach_exit:
-        if u != exit_node:
-            pdom[u] = set(can_reach_exit)
+    # Partition 0..n_stmts into basic blocks for fast exact post-dominance on large kernels
+    stmt_to_bb: List[int] = [0] * (n_stmts + 1)
+    bb_stmts: List[List[int]] = []
+    for si in range(n_stmts):
+        is_leader = (
+            si == 0
+            or bool(labels_before_stmt.get(si))
+            or len(succ[si - 1]) != 1
+            or succ[si - 1][0] != si
+        )
+        if is_leader:
+            bb_stmts.append([si])
+        else:
+            bb_stmts[-1].append(si)
+        stmt_to_bb[si] = len(bb_stmts) - 1
+    bb_exit = len(bb_stmts)
+    stmt_to_bb[exit_node] = bb_exit
+    bb_succ: List[List[int]] = [
+        [stmt_to_bb[v] for v in succ[blk[-1]]] for blk in bb_stmts
+    ]
+    bb_can_reach = {stmt_to_bb[u] for u in can_reach_exit}
+    bb_pdom: Dict[int, Set[int]] = {bb_exit: {bb_exit}}
+    for b in bb_can_reach:
+        if b != bb_exit:
+            bb_pdom[b] = set(bb_can_reach)
     pdom_changed = True
     while pdom_changed:
         pdom_changed = False
-        for u in can_reach_exit:
-            if u == exit_node:
+        for b in bb_can_reach:
+            if b == bb_exit:
                 continue
-            exiting_succs = [v for v in succ[u] if v in can_reach_exit]
-            if not exiting_succs:
+            ex_s = [v for v in bb_succ[b] if v in bb_can_reach]
+            if not ex_s:
                 continue
-            new_set = {u} | set.intersection(*(pdom[v] for v in exiting_succs))
-            if new_set != pdom[u]:
-                pdom[u] = new_set
+            new_set = {b} | set.intersection(*(bb_pdom[v] for v in ex_s))
+            if new_set != bb_pdom[b]:
+                bb_pdom[b] = new_set
                 pdom_changed = True
 
     def _reconv_and_stop(s: int) -> Tuple[Set[int], Set[int]]:
-        reconv: Set[int] = (
-            (pdom[s] - {s})
-            if (s in pdom and all(v in can_reach_exit for v in succ[s]))
-            else set()
-        )
+        bs = stmt_to_bb[s]
+        if bs not in bb_pdom or not all(v in can_reach_exit for v in succ[s]):
+            return set(), {exit_node}
+        reconv: Set[int] = set()
+        for b in bb_pdom[bs]:
+            if b == bs:
+                continue
+            if b == bb_exit:
+                reconv.add(exit_node)
+            else:
+                reconv.update(bb_stmts[b])
         return reconv, reconv | {exit_node}
 
     # ------------------------------------------------------------------
@@ -1225,6 +1252,95 @@ def _audit_callable_body(
                 break
 
     # ------------------------------------------------------------------
+    # 5b. Pre-scan NVIDIA `libdevice::exp(double)` high-word FP32 range-check idiom:
+    #   mov.b64 {%lo, %hi}, %fd; mov.b32 %f_raw, %hi; abs.f32 %f_abs, %f_raw;
+    #   setp.lt.f32 %p1, %f_abs, 0f4086232B; @%p1 bra ...;
+    #   setp.geu.f32 %p2, %f_abs, 0f40874800; @%p2 bra ...;
+    # ------------------------------------------------------------------
+    exp_range_exempt_indices: Set[int] = set()
+
+    def _is_exp_range_cmp(u: int, expected_op: str, f_abs: str, expected_const: str) -> bool:
+        if u < 0 or u + 1 >= n_stmts:
+            return False
+        pu = parsed[u]
+        if (
+            pu.is_directive
+            or pu.is_predicated
+            or pu.opcode != expected_op
+            or len(pu.dst_regs) != 1
+            or len(pu.raw_operands) != 3
+            or pu.raw_operands[1].strip() != f_abs
+            or pu.raw_operands[2].strip().lower() != expected_const
+        ):
+            return False
+        p_dst = pu.dst_regs[0]
+        pbr = parsed[u + 1]
+        if (
+            pbr.is_directive
+            or not pbr.is_predicated
+            or pbr.pred_negated
+            or pbr.pred_reg != p_dst
+            or not _BRA_OP_RE.match(pbr.opcode)
+        ):
+            return False
+        return _find_uses_before_overwrite(u, p_dst) == {u + 1}
+
+    for s_abs in range(2, n_stmts):
+        pa = parsed[s_abs]
+        if (
+            pa.is_directive
+            or pa.is_predicated
+            or pa.opcode != "abs.f32"
+            or labels_before_stmt.get(s_abs)
+            or len(pa.dst_regs) != 1
+            or len(pa.raw_operands) != 2
+        ):
+            continue
+        f_abs = pa.dst_regs[0]
+        f_raw = pa.raw_operands[1].strip()
+        pm = parsed[s_abs - 1]
+        if (
+            pm.is_directive
+            or pm.is_predicated
+            or pm.opcode != "mov.b32"
+            or pm.dst_regs != (f_raw,)
+            or len(pm.src_regs) != 1
+            or _find_uses_before_overwrite(s_abs - 1, f_raw) != {s_abs}
+        ):
+            continue
+        r_hi = pm.src_regs[0]
+        has_b64 = False
+        for k in range(s_abs - 2, max(-1, s_abs - 6), -1):
+            if labels_before_stmt.get(k + 1):
+                break
+            pk = parsed[k]
+            if pk.is_directive:
+                continue
+            if _BRA_OP_RE.match(pk.opcode) or _BRX_OP_RE.match(pk.opcode) or _RET_OR_EXIT_OP_RE.match(pk.opcode) or _is_call_stmt(pk):
+                break
+            if (
+                not pk.is_predicated
+                and pk.opcode == "mov.b64"
+                and len(pk.dst_regs) == 2
+                and pk.dst_regs[1] == r_hi
+                and pk.raw_operands
+                and pk.raw_operands[0].startswith("{")
+            ):
+                has_b64 = True
+                break
+            if r_hi in stmt_defs[k]:
+                break
+        if not has_b64:
+            continue
+        f_uses = sorted(_find_uses_before_overwrite(s_abs, f_abs))
+        if len(f_uses) == 2:
+            u0, u1 = f_uses[0], f_uses[1]
+            ok_01 = _is_exp_range_cmp(u0, "setp.lt.f32", f_abs, "0f4086232b") and _is_exp_range_cmp(u1, "setp.geu.f32", f_abs, "0f40874800")
+            ok_10 = (not ok_01) and _is_exp_range_cmp(u1, "setp.lt.f32", f_abs, "0f4086232b") and _is_exp_range_cmp(u0, "setp.geu.f32", f_abs, "0f40874800")
+            if ok_01 or ok_10:
+                exp_range_exempt_indices.update({s_abs, u0, u1})
+
+    # ------------------------------------------------------------------
     # 6. Statement-level precision, fast-math, spill, barrier, and store audit
     # ------------------------------------------------------------------
     # Separate skip-branch bounds predicates (allows `or.pred` for `@%t bra L_EXIT`)
@@ -1232,9 +1348,36 @@ def _audit_callable_body(
     # defeating complementary predicates like `setp.lt %p, %r, 32; setp.ge %q, %r, 32; or.pred %t, %p, %q`!).
     valid_skip_preds: Set[str] = set()
     valid_direct_store_preds: Set[str] = set()
-    seen_exit_guard = False
-    active_guard_labels: Set[str] = set()
+    guard_taken: List[bool] = [False] * n_stmts
+    guard_fallthrough: List[bool] = [False] * n_stmts
+    candidate_unguarded_stores: List[Tuple[int, str]] = []
     non_uniform_barrier_id_ops = 0
+
+    def _has_pos_one_provenance(fma1_idx: int, tok: str) -> bool:
+        """Verify `tok` is either exact FP64 `1.0` literal or hoisted `mov.f64 tok, 0d3FF0000000000000` in same BB."""
+        if _is_f64_one_literal(tok):
+            return True
+        reg = _normalize_reg_atom(tok)
+        if reg is None or reg != tok.strip():
+            return False
+        k = fma1_idx - 1
+        lo = max(0, fma1_idx - 32)
+        while k >= lo:
+            if len(rev_edges[k + 1]) != 1 or rev_edges[k + 1][0] != k:
+                return False
+            pk = parsed[k]
+            if not pk.is_directive:
+                if (
+                    not pk.is_predicated
+                    and pk.opcode == "mov.f64"
+                    and pk.dst_regs == (reg,)
+                    and len(pk.raw_operands) == 2
+                ):
+                    return _is_f64_one_literal(pk.raw_operands[1])
+                if reg in stmt_defs[k]:
+                    return False
+            k -= 1
+        return False
 
     def _has_neg_provenance(rcp_idx: int, fma1_idx: int, nx_reg: str, x_reg: str) -> bool:
         """Verify `nx_reg` comes from an earlier unpredicated `neg.f64 nx_reg, x_reg` dominating `fma1_idx`."""
@@ -1270,9 +1413,6 @@ def _audit_callable_body(
         return False
 
     for stmt_idx, (stmt, ps) in enumerate(zip(clean_stmts, parsed)):
-        for lab in labels_before_stmt.get(stmt_idx, ()):
-            active_guard_labels.discard(lab)
-
         mloc = _LOCAL_DECL_RE.search(stmt)
         if mloc:
             audit.local_bytes += int(mloc.group(1))
@@ -1396,17 +1536,27 @@ def _audit_callable_body(
             valid_skip_preds.difference_update(ps.dst_regs)
             valid_direct_store_preds.difference_update(ps.dst_regs)
 
-        # Track thread-bounds guards for global stores
+        # Track CFG guard edges for global stores (evaluated via forward reachability after loop)
         if pred_is_valid_skip and _RET_OR_EXIT_OP_RE.match(opcode):
-            seen_exit_guard = True
-        if pred_is_valid_skip and _BRA_OP_RE.match(opcode):
+            guard_fallthrough[stmt_idx] = True
+        elif _BRA_OP_RE.match(opcode):
             target_label = ps.raw_operands[0] if ps.raw_operands else None
-            if target_label and target_label in exit_labels:
-                seen_exit_guard = True
-            elif target_label and label_positions.get(target_label, -1) > stmt_idx:
-                active_guard_labels.add(target_label)
-            elif target_label is None:
-                seen_exit_guard = True
+            if pred_is_valid_skip and (
+                target_label is None
+                or target_label in exit_labels
+                or label_positions.get(target_label, -1) > stmt_idx
+            ):
+                guard_fallthrough[stmt_idx] = True
+            elif pred_is_valid_direct_store and stmt_idx + 1 < n_stmts:
+                nxt_ps = parsed[stmt_idx + 1]
+                if (not nxt_ps.is_directive) and (not nxt_ps.is_predicated):
+                    nxt_exits = bool(_RET_OR_EXIT_OP_RE.match(nxt_ps.opcode)) or (
+                        bool(_BRA_OP_RE.match(nxt_ps.opcode))
+                        and bool(nxt_ps.raw_operands)
+                        and nxt_ps.raw_operands[0] in exit_labels
+                    )
+                    if nxt_exits:
+                        guard_taken[stmt_idx] = True
 
         # Tightened NVIDIA libdevice IEEE-754 Newton-Raphson FP64 reciprocal seed:
         # `rcp.approx[.ftz].f64 %d, %x` where:
@@ -1446,7 +1596,7 @@ def _audit_callable_body(
                     e_reg = ps1.dst_regs[0]
                     if e_reg == dst_reg:
                         continue
-                    if not _is_f64_one_literal(ps1.raw_operands[3]):
+                    if not _has_pos_one_provenance(u1, ps1.raw_operands[3]):
                         continue
                     m1a = ps1.raw_operands[1].strip()
                     m1b = ps1.raw_operands[2].strip()
@@ -1501,6 +1651,7 @@ def _audit_callable_body(
                     audit.refined_f64_rcp_seeds += 1
 
         is_libdevice_ldexp = stmt_idx in ldexp_exempt_indices
+        is_libdevice_exp_range = stmt_idx in exp_range_exempt_indices
 
         # Tightened NVIDIA libdevice `log(±0.0) == -Inf` sign-ignoring zero-bit test:
         #   mov.b64 {%lo, %hi}, %fd;    (within 2 statements before `mov.b32`; MUST select `%hi`!)
@@ -1567,7 +1718,12 @@ def _audit_callable_body(
         ):
             audit.cvt_f32_f64_ops += 1
             _record_hit(audit, "cvt_f32_f64", stmt)
-        if _F32_ARITH_OP_RE.match(opcode) and not is_libdevice_ldexp and not is_libdevice_log_zero_test:
+        if (
+            _F32_ARITH_OP_RE.match(opcode)
+            and not is_libdevice_ldexp
+            and not is_libdevice_log_zero_test
+            and not is_libdevice_exp_range
+        ):
             audit.f32_ops += 1
             _record_hit(audit, "f32_arith", stmt)
         if _TF32_OP_RE.match(opcode):
@@ -1600,16 +1756,39 @@ def _audit_callable_body(
             audit.global_loads += 1
         if _GLOBAL_STORE_OP_RE.match(opcode):
             audit.global_stores += 1
-            if kind == "entry":
-                store_guarded = (
-                    seen_exit_guard
-                    or bool(active_guard_labels)
-                    or pred_is_valid_direct_store
-                )
-                if not store_guarded:
-                    audit.unguarded_global_stores += 1
-                    audit.has_bounds_guard_before_first_store = False
-                    _record_hit(audit, "unguarded_store", stmt)
+            if kind == "entry" and not pred_is_valid_direct_store:
+                candidate_unguarded_stores.append((stmt_idx, stmt))
+
+    # Evaluate CFG store-guard dominance from entry (handles sm_100 mid-function exit layouts!)
+    if kind == "entry" and candidate_unguarded_stores and n_stmts > 0:
+        reachable_unguarded: Set[int] = {0}
+        q_ug: deque[int] = deque([0])
+        while q_ug:
+            u = q_ug.popleft()
+            edges = succ[u]
+            if len(edges) == 1:
+                if not guard_taken[u]:
+                    nxt = edges[0]
+                    if nxt != exit_node and nxt not in reachable_unguarded:
+                        reachable_unguarded.add(nxt)
+                        q_ug.append(nxt)
+            elif len(edges) >= 2:
+                # edges[0] = taken/exit, edges[1] = fall-through
+                if not guard_taken[u]:
+                    nxt0 = edges[0]
+                    if nxt0 != exit_node and nxt0 not in reachable_unguarded:
+                        reachable_unguarded.add(nxt0)
+                        q_ug.append(nxt0)
+                if not guard_fallthrough[u]:
+                    nxt1 = edges[1]
+                    if nxt1 != exit_node and nxt1 not in reachable_unguarded:
+                        reachable_unguarded.add(nxt1)
+                        q_ug.append(nxt1)
+        for st_i, st_txt in candidate_unguarded_stores:
+            if st_i in reachable_unguarded:
+                audit.unguarded_global_stores += 1
+                audit.has_bounds_guard_before_first_store = False
+                _record_hit(audit, "unguarded_store", st_txt)
 
     # Evaluate policy rules (fail closed!)
     if pol.require_fp64 and not allow_f32:
@@ -1684,17 +1863,38 @@ def parse_and_audit_ptx(
     if unterminated_comment:
         structural_violations.append("structural: unterminated '/*' block comment in PTX")
 
+    def _has_stray_top_level_close_brace(seg: str) -> bool:
+        """Return True iff `seg` contains a `}` outside balanced `= { ... }` data initializers."""
+        i = 0
+        slen = len(seg)
+        while i < slen:
+            ch = seg[i]
+            if ch == "}":
+                return True
+            if ch == "{":
+                prev = i - 1
+                while prev >= 0 and seg[prev].isspace():
+                    prev -= 1
+                if prev >= 0 and seg[prev] == "=":
+                    _, nxt_i, ok_b = _extract_brace_body(seg, i)
+                    if not ok_b:
+                        return True
+                    i = nxt_i
+                    continue
+            i += 1
+        return False
+
     parsed_callables: List[Tuple[str, str, Set[str], str, bool]] = []
     pos = 0
     n = len(clean)
     while pos < n:
         m = _CALLABLE_START_RE.search(clean, pos)
         if not m:
-            if "}" in clean[pos:]:
+            if _has_stray_top_level_close_brace(clean[pos:]):
                 structural_violations.append("structural: unmatched '}' outside kernel/function body")
             break
 
-        if "}" in clean[pos : m.start()]:
+        if _has_stray_top_level_close_brace(clean[pos : m.start()]):
             structural_violations.append("structural: unmatched '}' before callable declaration")
 
         decl_prefix = clean[m.start() : m.end()]

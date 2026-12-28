@@ -162,6 +162,8 @@ jobs:
             echo "ERROR: Trusted review sources unavailable at BASE_SHA=${BASE_SHA}; failing closed." >&2
             exit 1
           fi
+          PR_URL="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/pull/${{ github.event.pull_request.number }}"
+          REPORT_URL="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
           set +e
           PYTHONPATH="$REVIEW_PYTHONPATH" REVIEW_TRUSTED_ROOT="$REVIEW_PYTHONPATH" python -P -c '
           import os, sys
@@ -186,18 +188,30 @@ jobs:
             --repo . \
             --evidence-dir /tmp/all_evidence \
             --require-evidence \
+            --pr-url "$PR_URL" \
+            --report-url "$REPORT_URL" \
             --json-out /tmp/review.json \
-            --markdown-out pr_audit_comment.md
+            --markdown-out pr_audit_comment.md \
+            --html-out verikon-review-report.html
           RC=$?
           set -e
           if [ -s pr_audit_comment.md ]; then
-            { echo "<!-- verus-audit-pr-card -->"; cat pr_audit_comment.md; } > pr_audit_comment.tmp
+            { echo "<!-- verikon-review-card -->"; cat pr_audit_comment.md; } > pr_audit_comment.tmp
             mv pr_audit_comment.tmp pr_audit_comment.md
+            cat pr_audit_comment.md >> "$GITHUB_STEP_SUMMARY"
             echo "post_comment=1" >> "$GITHUB_OUTPUT"
           else
             echo "post_comment=0" >> "$GITHUB_OUTPUT"
           fi
           echo "blocked=$([ "$RC" -ne 0 ] && echo 1 || echo 0)" >> "$GITHUB_OUTPUT"
+
+      - name: Upload interactive HTML PR review report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: verikon-review-report
+          path: verikon-review-report.html
+          if-no-files-found: ignore
 
       - name: Post or update sticky PR comment
         if: steps.prcheck.outputs.post_comment == '1'
@@ -206,13 +220,13 @@ jobs:
           script: |
             const fs = require('fs');
             const body = fs.readFileSync('pr_audit_comment.md', 'utf8');
-            const marker = '<!-- verus-audit-pr-card -->';
+            const markers = ['<!-- verikon-review-card -->', '<!-- verus-audit-pr-card -->'];
             const { owner, repo } = context.repo;
             const issue_number = context.issue.number;
             const comments = await github.paginate(github.rest.issues.listComments, {
               owner, repo, issue_number, per_page: 100
             });
-            const existing = comments.find(c => c.body && c.body.includes(marker));
+            const existing = comments.find(c => c.body && markers.some(m => c.body.includes(m)));
             if (existing) {
               await github.rest.issues.updateComment({ owner, repo, comment_id: existing.id, body });
             } else {

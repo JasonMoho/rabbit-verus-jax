@@ -2,7 +2,7 @@
 
 # Parameter Impacts — `Rabbit (Profile Likelihood Fits)`
 
-> **3 Verus-emitted formulas** (`_verified_kernels.py`). Verus proves structural IR well-formedness and byte-checked code generation; physics correctness and gradients are verified numerically by `hepqual`.
+> **3 Verus-emitted formulas** (`_verified_kernels.py`). Verus proves structural IR well-formedness and byte-checked code generation; physics correctness and gradients are verified numerically by `verikon`.
 > **Recorded parity note:** Global & nuisance impacts match TF2 on CMS W-mass fits (topic-level snapshot, commit `6da9753`)
 
 **Symbols:** $w_{c,s}$: Subset constraint weights · $w_c$: Constraint weight (inverse prior variance)

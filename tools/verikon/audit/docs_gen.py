@@ -268,11 +268,11 @@ def _classify_trust_boundary(rel_path: str) -> str:
 _BOUNDARY_NOTES: Dict[str, Tuple[str, str]] = {
     "Model Dispatch, FP Execution & AD": (
         "Wrong model selected, floating-point rounding/TF32 loss, or NaN gradients",
-        "`hepqual check` (`run` FP64 parity, Taylor `R1`/`R2`, Hessian symmetry, and AD-NaN corner fuzzing)",
+        "`verikon check` (`run` FP64 parity, Taylor `R1`/`R2`, Hessian symmetry, and AD-NaN corner fuzzing)",
     ),
     "Mutable State, Sharding & Memory": (
         "Partially updated cache/GPU tables on error, silent copies, or thread work blowup",
-        "`hepqual run` (injected faults + XLA `memory_analysis`) + `hepqual bench --mode structural`",
+        "`verikon run` (injected faults + XLA `memory_analysis`) + `verikon bench --mode structural`",
     ),
     "Cache, I/O & Serialization": (
         "Binary ABI drift, stale cache reuse, or malformed HDF5/TFLite output",
@@ -659,7 +659,7 @@ def write_docs_tree(
                 "",
                 f"# {topic} — `{name}`",
                 "",
-                f"> **{len(items)} Verus-emitted formulas** (`{kpy.name}`). Verus proves structural IR well-formedness and byte-checked code generation; physics correctness and gradients are verified numerically by `hepqual`.",
+                f"> **{len(items)} Verus-emitted formulas** (`{kpy.name}`). Verus proves structural IR well-formedness and byte-checked code generation; physics correctness and gradients are verified numerically by `verikon`.",
             ]
             if topic in topic_parity:
                 suffix = f" (topic-level snapshot, commit `{commit_tag}`)" if commit_tag else ""
@@ -860,7 +860,7 @@ def write_docs_tree(
             "| :--- | :---: | :--- |",
         ])
         for topic, rel_link, cnt in topic_meta:
-            p_cell = topic_parity.get(topic, "Checked by `hepqual` / unit tests")
+            p_cell = topic_parity.get(topic, "Checked by `verikon` / unit tests")
             readme.append(f"| [{topic}]({rel_link}) | {cnt} | {p_cell} |")
         readme.append("")
 
@@ -956,8 +956,8 @@ def explain_symbol(
     q_low = query.strip().lower()
     kpy, _ = _find_verified_kernels_and_check(root)
     kpy_rel = str(kpy.relative_to(root)) if (kpy is not None and kpy.is_relative_to(root)) else (str(kpy) if kpy is not None else "")
-    verify_cmd = f"hepqual check {framework_name}" if framework_name else "hepqual check"
-    regen_cmd = generate_cmd or build_cmd or f"hepqual check {framework_name} --build-mode force".strip()
+    verify_cmd = f"verikon check {framework_name}" if framework_name else "verikon check"
+    regen_cmd = generate_cmd or build_cmd or f"verikon check {framework_name} --build-mode force".strip()
 
     matches: List[Dict[str, Any]] = []
     if kpy is not None:
@@ -994,7 +994,7 @@ def explain_symbol(
                         "regenerate_cmd": regen_cmd,
                         "verify_cmd": verify_cmd,
                         "proof_scope": "; ".join(kmeta.get("guarantees", [])) or "Structural IR well-scopedness + byte-checked emission",
-                        "numerical_scope": "FP64 reference parity, multi-scale Taylor R1/R2, Hessian symmetry, and AD-NaN corners via hepqual",
+                        "numerical_scope": "FP64 reference parity, multi-scale Taylor R1/R2, Hessian symmetry, and AD-NaN corners via verikon",
                         "tests": tests,
                     },
                 })
@@ -1020,7 +1020,7 @@ def explain_symbol(
                             "regenerate_cmd": regen_cmd,
                             "verify_cmd": verify_cmd,
                             "proof_scope": "Verus-checked Rust function (bounds, overflow, pre/postconditions)" if fn.in_verus else "Outside verus!{} (FFI/wrapper — checked by tests & boundary guards)",
-                            "numerical_scope": "Runtime behavior and floating-point parity checked by hepqual",
+                            "numerical_scope": "Runtime behavior and floating-point parity checked by verikon",
                             "tests": tests,
                         },
                     })
@@ -1043,7 +1043,7 @@ def format_explain_text(matches: Sequence[Dict[str, Any]], query: str, root: Pat
                 g_clean = "; ".join(_latex_to_terminal_math(g).strip().replace("$", "") for g in m["guards"])
                 lines.append(f"  Edge case: {g_clean}")
             lines.append(f"  Proved:   {'; '.join(m['proved']) if m['proved'] else 'Structurally well-scoped IR + byte-checked JAX emission'}")
-            lines.append("  Checked:  FP64 reference parity, Taylor R1/R2, and AD-NaN corners via hepqual")
+            lines.append("  Checked:  FP64 reference parity, Taylor R1/R2, and AD-NaN corners via verikon")
             if m["builder"]:
                 lines.append(f"  Builder:  {m['builder']}")
             if m["tests"]:

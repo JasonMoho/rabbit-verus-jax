@@ -2,7 +2,7 @@
 
 # Systematic Morphing & Expected Yields — `Rabbit (Profile Likelihood Fits)`
 
-> **7 Verus-emitted formulas** (`_verified_kernels.py`). Verus proves structural IR well-formedness and byte-checked code generation; physics correctness and gradients are verified numerically by `hepqual`.
+> **7 Verus-emitted formulas** (`_verified_kernels.py`). Verus proves structural IR well-formedness and byte-checked code generation; physics correctness and gradients are verified numerically by `verikon`.
 > **Recorded parity note:** Sparse/dense systematic packing matches dense TF2 table bit-for-bit (topic-level snapshot, commit `6da9753`)
 
 **Symbols:** $\theta$: Nuisance parameter vector · $m_{\theta\alpha}$: Asymmetric morphing nuisance vector · $r_{\mathrm{norm}}$: Nominal process normalization scaling

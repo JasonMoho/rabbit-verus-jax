@@ -256,7 +256,7 @@ def emit_verus_rust(spec: Mapping[str, Any]) -> str:
     lines: List[str] = [
         f"//! Auto-generated deterministically from `{SCHEMA_VERSION}` (`{norm['name']}`).",
         "//!",
-        "//! DO NOT HAND-EDIT: regenerate via `python -m hepqual cuts --spec <spec.json> --emit-rust <out.rs>`.",
+        "//! DO NOT HAND-EDIT: regenerate via `python -m verikon cuts --spec <spec.json> --emit-rust <out.rs>`.",
         "//! Zero LLM involvement in spec -> code compilation.",
         "",
         "use vstd::prelude::*;",
@@ -266,7 +266,7 @@ def emit_verus_rust(spec: Mapping[str, Any]) -> str:
         "    // Verus proves event-index bounds, cut-table cardinality, and panic-free slice",
         "    // indexing in discrete integer arithmetic. IEEE-754 floating-point comparisons",
         "    // and NaN/missing-value semantics below are mechanically probed by",
-        "    // `hepqual.typed_cuts.generate_boundary_vectors` and tested by `hepqual`.",
+        "    // `verikon.typed_cuts.generate_boundary_vectors` and tested by `verikon`.",
         "",
         f"    pub open spec fn typed_cut_count() -> nat {{ {len(norm['cuts'])}nat }}",
         "",
@@ -311,7 +311,7 @@ def emit_cuts_markdown(spec: Mapping[str, Any]) -> str:
     lines: List[str] = [
         f"# Typed Selection Cuts: `{norm['name']}`",
         "",
-        f"> Auto-generated deterministically by `hepqual cuts` from schema `{SCHEMA_VERSION}` (zero LLM). Do not hand-edit.",
+        f"> Auto-generated deterministically by `verikon cuts` from schema `{SCHEMA_VERSION}` (zero LLM). Do not hand-edit.",
         "",
     ]
     if norm.get("description"):
@@ -340,7 +340,7 @@ def emit_cuts_markdown(spec: Mapping[str, Any]) -> str:
 
     lines.extend([
         "",
-        "*Note: Boundary probe vectors (`±1 ULP`, exact threshold, `NaN`, `±inf`) are generated mechanically by `hepqual.typed_cuts.generate_boundary_vectors` and kept strictly separate from independent physics oracles.*",
+        "*Note: Boundary probe vectors (`±1 ULP`, exact threshold, `NaN`, `±inf`) are generated mechanically by `verikon.typed_cuts.generate_boundary_vectors` and kept strictly separate from independent physics oracles.*",
         "",
     ])
     return "\n".join(lines)

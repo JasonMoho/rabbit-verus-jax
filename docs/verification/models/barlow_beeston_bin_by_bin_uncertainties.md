@@ -2,7 +2,7 @@
 
 # Barlow–Beeston Bin-by-Bin Uncertainties — `Rabbit (Profile Likelihood Fits)`
 
-> **49 Verus-emitted formulas** (`_verified_kernels.py`). Verus proves structural IR well-formedness and byte-checked code generation; physics correctness and gradients are verified numerically by `hepqual`.
+> **49 Verus-emitted formulas** (`_verified_kernels.py`). Verus proves structural IR well-formedness and byte-checked code generation; physics correctness and gradients are verified numerically by `verikon`.
 > **Recorded parity note:** KKT optimality proved; matches TF2 lite/full fits across 18k bins (topic-level snapshot, commit `6da9753`)
 
 **Symbols:** $k_{\mathrm{stat}}$: MC effective-event scale factor · $\beta_0$: Nominal bin-by-bin MC stat scale · $n_{\mathrm{obs}}$: Observed bin count · $\sigma_{\mathrm{obs}}^2$: Observed bin variance · $\beta$: Bin-by-bin MC stat scale factor · $n_{\mathrm{exp}}$: Expected bin yield

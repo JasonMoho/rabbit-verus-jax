@@ -14,6 +14,9 @@ into 4 honest sections so reviewers never mistake absent evidence for formal pro
 
 from __future__ import annotations
 
+import hashlib as _hashlib
+import html as _html
+import re as _re
 from typing import Any, Dict, List, Mapping, Optional, Sequence
 
 
@@ -524,3 +527,408 @@ def render_behavior_card_markdown(card: Mapping[str, Any], *, compact: bool = Fa
             lines.append("- (none)")
         lines.append("")
     return "\n".join(lines).rstrip() + "\n"
+
+
+def _h(text: Any) -> str:
+    """Strict HTML escaper (`quote=True`) for all dynamic text rendered into review HTML."""
+    return _html.escape("" if text is None else str(text), quote=True)
+
+
+_INLINE_CODE_RE = _re.compile(r"`([^`]+)`")
+
+
+def _h_inline(text: Any) -> str:
+    """Escape HTML metacharacters FIRST, then convert paired backticks to `<code>`."""
+    return _INLINE_CODE_RE.sub(r"<code>\1</code>", _h(text))
+
+
+def _short_ref(ref: str) -> str:
+    s = ref.strip()
+    if len(s) == 40 and all(c in "0123456789abcdefABCDEF" for c in s):
+        return s[:8]
+    return s
+
+
+def sanitize_http_url(raw: Optional[str]) -> Optional[str]:
+    """Allow only clean http(s) URLs with no whitespace, control chars, quotes, or brackets."""
+    if not raw:
+        return None
+    t = str(raw).strip().rstrip("/")
+    if not (t.startswith("https://") or t.startswith("http://")) or len(t) > 512:
+        return None
+    if any(ord(c) <= 0x20 or ord(c) >= 0x7F or c in "\"'<>()[]`" for c in t):
+        return None
+    return t
+
+
+def _resolve_repo_rel(path: str, changed_files: Sequence[str]) -> str:
+    """Resolve a possibly subdir-relative path against repo-relative changed_files."""
+    norm = path.replace("\\", "/").lstrip("./")
+    if norm in changed_files:
+        return norm
+    suffix = "/" + norm
+    for cf in changed_files:
+        if cf.replace("\\", "/").endswith(suffix):
+            return cf
+    return norm
+
+
+def _collect_verus_contract_diffs(ev: Mapping[str, Any], changed_files: Sequence[str]) -> List[Dict[str, str]]:
+    """Collect plain-English Before/After Verus contract diffs from verus_audit evidence."""
+    out: List[Dict[str, str]] = []
+    audit_map = ev.get("verus_audit")
+    if not isinstance(audit_map, Mapping):
+        return out
+    for _fw, rep in sorted(audit_map.items()):
+        if not isinstance(rep, Mapping):
+            continue
+        vc = (rep.get("surfaces") or {}).get("verus_contracts") if isinstance(rep.get("surfaces"), Mapping) else None
+        if not isinstance(vc, Mapping):
+            continue
+        for c in (vc.get("details") or []):
+            if not isinstance(c, Mapping):
+                continue
+            kind = str(c.get("kind") or "modified")
+            if kind == "transitive_spec_change":
+                continue
+            rel = _resolve_repo_rel(str(c.get("file") or ""), changed_files)
+            name = str(c.get("name") or "")
+            if kind == "added":
+                out.append({
+                    "kind": "added",
+                    "file": rel,
+                    "name": name,
+                    "req_before": "",
+                    "req_after": str(c.get("requires") or "").strip(),
+                    "ens_before": "",
+                    "ens_after": str(c.get("ensures") or "").strip(),
+                })
+            elif kind == "removed":
+                out.append({
+                    "kind": "removed",
+                    "file": rel,
+                    "name": name,
+                    "req_before": str(c.get("requires") or "").strip(),
+                    "req_after": "",
+                    "ens_before": str(c.get("ensures") or "").strip(),
+                    "ens_after": "",
+                })
+            else:
+                req_b = str(c.get("requires_before") or "").strip()
+                req_a = str(c.get("requires_after") or "").strip()
+                ens_b = str(c.get("ensures_before") or "").strip()
+                ens_a = str(c.get("ensures_after") or "").strip()
+                if req_b == req_a and ens_b == ens_a:
+                    ret_b = str(c.get("returns_before") or "").strip()
+                    ret_a = str(c.get("returns_after") or "").strip()
+                    if ret_b != ret_a:
+                        ens_b, ens_a = ret_b, ret_a
+                if req_b != req_a or ens_b != ens_a:
+                    out.append({
+                        "kind": "modified",
+                        "file": rel,
+                        "name": name,
+                        "req_before": req_b,
+                        "req_after": req_a,
+                        "ens_before": ens_b,
+                        "ens_after": ens_a,
+                    })
+    order = {"modified": 0, "removed": 1, "added": 2}
+    out.sort(key=lambda d: (order.get(d["kind"], 9), d["file"], d["name"]))
+    return out
+
+
+def github_diff_anchor_url(pr_url: Optional[str], rel_path: str) -> Optional[str]:
+    """Build GitHub PR Files-Changed anchor URL (`<pr_url>/files#diff-<sha256(path)>`)."""
+    clean = sanitize_http_url(pr_url)
+    if not clean:
+        return None
+    digest = _hashlib.sha256(rel_path.encode("utf-8")).hexdigest()
+    if clean.endswith("/files"):
+        return f"{clean}#diff-{digest}"
+    return f"{clean}/files#diff-{digest}"
+
+
+def _classify_review_file_py(rel: str) -> str:
+    """Classify a changed file into one of 4 human-review priority buckets."""
+    low = rel.replace("\\", "/").lower()
+    if (
+        low in ("verikon.toml", "hepqual.toml")
+        or low.startswith(("verikon/", "hepqual/", "tools/", ".github/", "perf/", "engine/verikon_cli/"))
+        or low.endswith("build.sh")
+    ):
+        return "trust"
+    if (
+        low in ("readme.md", "license", "license.md", "contributing.md", "changelog.md", ".gitignore")
+        or (low.startswith(("docs/", "paper/")) and low.endswith((".md", ".rst", ".tex", ".bib", ".svg", ".png")))
+    ):
+        return "doc"
+    if low.endswith(".rs"):
+        return "impl"
+    return "behavior"
+
+
+def render_behavior_card_html(
+    manifest: Mapping[str, Any],
+    *,
+    summary: str = "",
+    pr_url: Optional[str] = None,
+    report_url: Optional[str] = None,
+) -> str:
+    """Render a self-contained, zero-CDN interactive HTML PR Review Report.
+
+    Every dynamic string is passed through `html.escape(..., quote=True)` so
+    untrusted git paths, branch/ref names, and receipt details can never inject HTML/JS.
+    """
+    dec = str(manifest.get("decision") or "REVIEW")
+    review_class = str(manifest.get("review_class") or ("BLOCKED" if dec == "BLOCKED" else "CLASS_S"))
+    reviewer_role = str(manifest.get("reviewer_role") or "domain_owner")
+    base_ref = str(manifest.get("base") or "base")
+    head_ref = str(manifest.get("head") or "head")
+    fws = [str(x) for x in (manifest.get("frameworks") or [])]
+    scope = ", ".join(fws) if fws else "repository"
+    changed_files = [str(x) for x in (manifest.get("changed_files") or [])]
+    findings = [f for f in (manifest.get("findings") or []) if isinstance(f, Mapping)]
+    routing_reasons = [str(x) for x in (manifest.get("routing_reasons") or [])]
+    ev = manifest.get("evidence") if isinstance(manifest.get("evidence"), Mapping) else {}
+    bcard = manifest.get("behavior_card") if isinstance(manifest.get("behavior_card"), Mapping) else {}
+
+    if dec == "BLOCKED" or review_class == "BLOCKED":
+        accent_bg, accent_border, accent_fg, badge_txt = "#fef2f2", "#dc2626", "#991b1b", "BLOCKED"
+        label = "Blocked (Cannot Merge)"
+    elif review_class == "CLASS_E" and dec == "CHECKS_PASSED":
+        accent_bg, accent_border, accent_fg, badge_txt = "#ecfdf5", "#059669", "#065f46", "EQUIVALENT"
+        label = "Equivalent (No Behavior Change)"
+    else:
+        accent_bg, accent_border, accent_fg, badge_txt = "#fffbeb", "#d97706", "#92400e", "NEEDS SIGN-OFF"
+        label = "Behavior Changed / Review Required"
+
+    def _bullets_html(items: Sequence[Any], empty_msg: str) -> str:
+        clean = [str(x) for x in items if str(x).strip()]
+        if not clean:
+            return f"<p class=\"muted\">{_h_inline(empty_msg)}</p>"
+        lis = "".join(f"<li>{_h_inline(x)}</li>" for x in clean[:8])
+        more = f"<li class=\"muted\">… +{len(clean) - 8} more</li>" if len(clean) > 8 else ""
+        return f"<ul class=\"card-list\">{lis}{more}</ul>"
+
+    proved_html = _bullets_html((bcard.get("proved") or {}).get("bullets") or [], "No Verus build receipts attached.")
+    assumed_html = _bullets_html((bcard.get("assumed") or {}).get("bullets") or [], "Host I/O, FFI glue, and external compilers sit outside formal proofs.")
+    observed_html = _bullets_html((bcard.get("observed") or {}).get("bullets") or [], "No parity or delta receipts attached.")
+    gaps_html = _bullets_html((bcard.get("unknown_untested") or {}).get("bullets") or [], "No untested gaps reported.")
+
+    reason_items: List[str] = []
+    for r in routing_reasons:
+        if r not in reason_items:
+            reason_items.append(r)
+    for f in findings[:10]:
+        sev = str(f.get("severity") or "")
+        kind = str(f.get("kind") or "")
+        tgt = str(f.get("target") or f.get("file") or "")
+        det = str(f.get("detail") or "")
+        msg = f"[{sev}] {kind}" + (f" ({tgt})" if tgt else "") + (f": {det}" if det else "")
+        if msg not in reason_items:
+            reason_items.append(msg)
+    if not reason_items:
+        reason_items.append(f"Routed to {review_class} ({reviewer_role}).")
+    reasons_html = "\n".join(f"<li>{_h_inline(r)}</li>" for r in reason_items)
+
+    # Group changed files for interactive triage
+    counts = {"trust": 0, "behavior": 0, "impl": 0, "doc": 0}
+    cat_meta = {
+        "trust": ("Trust Boundary", "b-trust"),
+        "behavior": ("Needs Domain Eyes", "b-beh"),
+        "impl": ("Verified Internals", "b-impl"),
+        "doc": ("Docs", "b-doc"),
+    }
+    clean_pr_url = sanitize_http_url(pr_url)
+    file_rows: List[str] = []
+    high_priority_files: List[str] = []
+    for fp in changed_files[:120]:
+        cat = _classify_review_file_py(fp)
+        counts[cat] += 1
+        if cat in ("trust", "behavior") and len(high_priority_files) < 6:
+            high_priority_files.append(fp)
+        c_label, c_cls = cat_meta[cat]
+        diff_url = github_diff_anchor_url(clean_pr_url, fp)
+        if diff_url:
+            fcell = f"<a class=\"file-link\" href=\"{_h(diff_url)}\" target=\"_blank\" rel=\"noopener\"><code>{_h(fp)}</code></a>"
+        else:
+            fcell = f"<code>{_h(fp)}</code>"
+        file_rows.append(
+            f"<tr data-cat=\"{cat}\"><td><span class=\"badge {c_cls}\">{_h(c_label)}</span></td>"
+            f"<td>{fcell}</td></tr>"
+        )
+    if len(changed_files) > 120:
+        file_rows.append(
+            f"<tr data-cat=\"all\"><td colspan=\"2\" class=\"muted\">… and {len(changed_files) - 120} additional changed file(s)</td></tr>"
+        )
+    if not file_rows:
+        file_rows.append("<tr data-cat=\"all\"><td colspan=\"2\" class=\"muted\">No file differences in range.</td></tr>")
+
+    # 6-receipt verification ledger
+    ledger_specs = [
+        ("verus_build", "verus_build"),
+        ("guard", "guard"),
+        ("qualification", "qualification"),
+        ("structural", "structural"),
+        ("delta", "delta"),
+        ("diff_coverage", "diff_coverage"),
+    ]
+    receipt_rows: List[str] = []
+    for rkey, rlabel in ledger_specs:
+        bucket = ev.get(rkey)
+        if isinstance(bucket, Mapping) and bucket:
+            verdicts = [str(v.get("verdict", "PASS")) for v in bucket.values() if isinstance(v, Mapping)]
+            if any(v in ("FAIL", "ERROR", "BLOCKED") for v in verdicts):
+                st, s_cls = "FAIL", "r-fail"
+            else:
+                st, s_cls = "PASS", "r-pass"
+            detail = ", ".join(f"{k}={v.get('verdict', 'OK')}" if isinstance(v, Mapping) else str(k) for k, v in sorted(bucket.items()))
+        else:
+            st, s_cls, detail = "MISSING", "r-miss", "Not supplied in --evidence-dir"
+        receipt_rows.append(
+            f"<tr><td><code>{_h(rlabel)}</code></td>"
+            f"<td><span class=\"r-pill {s_cls}\">{st}</span></td>"
+            f"<td>{_h(detail)}</td></tr>"
+        )
+
+    short_base = _short_ref(base_ref)
+    short_head = _short_ref(head_ref)
+    class_pill = review_class if review_class == dec else f"{review_class} ({dec})"
+
+    # Actionable follow-up prompt for coding agent
+    prompt_lines: List[str] = [f"Verikon review for {short_base}..{short_head} ({class_pill} -> {reviewer_role}):"]
+    for r in reason_items[:4]:
+        prompt_lines.append(f"- {r}")
+    if high_priority_files:
+        prompt_lines.append(f"- Inspect high-priority files: {', '.join(high_priority_files)}")
+    prompt_lines.append("- Run `verikon explain <symbol>` to inspect Verus `requires`/`ensures` contracts, then re-run `verikon check` and `verikon review --base main`.")
+    agent_prompt = "\n".join(prompt_lines)
+
+    contract_diffs = _collect_verus_contract_diffs(ev, changed_files)
+    cd_cards: List[str] = []
+    for d in contract_diffs[:24]:
+        kcls = "b-beh" if d["kind"] == "modified" else ("b-trust" if d["kind"] == "removed" else "b-impl")
+        diff_url = github_diff_anchor_url(clean_pr_url, d["file"])
+        fl = f"<a class=\"file-link\" href=\"{_h(diff_url)}\" target=\"_blank\" rel=\"noopener\"><code>{_h(d['file'])}</code></a>" if diff_url else f"<code>{_h(d['file'])}</code>"
+        body_bits: List[str] = []
+        if d["req_before"] != d["req_after"]:
+            if d["req_before"]:
+                body_bits.append(f"<div class=\"cd-line\"><strong>Assumes (before):</strong> <code>{_h(d['req_before'])}</code></div>")
+            if d["req_after"]:
+                body_bits.append(f"<div class=\"cd-line\"><strong>Assumes (after):</strong> <code>{_h(d['req_after'])}</code></div>")
+        if d["ens_before"] != d["ens_after"]:
+            if d["ens_before"]:
+                body_bits.append(f"<div class=\"cd-line\"><strong>Proves (before):</strong> <code>{_h(d['ens_before'])}</code></div>")
+            if d["ens_after"]:
+                body_bits.append(f"<div class=\"cd-line\"><strong>Proves (after):</strong> <code>{_h(d['ens_after'])}</code></div>")
+        cd_cards.append(
+            f"<div class=\"cd-item\"><div class=\"cd-head\"><span class=\"badge {kcls}\">{_h(d['kind'])}</span> "
+            f"<code>{_h(d['name'])}</code> · {fl}</div>{''.join(body_bits)}</div>"
+        )
+    contract_panel_html = ""
+    if cd_cards:
+        more_cd = f"<p class=\"muted\" style=\"margin:8px 0 0;font-size:12px;\">… and {len(contract_diffs) - 24} additional contract change(s)</p>" if len(contract_diffs) > 24 else ""
+        contract_panel_html = (
+            f"<div class=\"panel\"><h2>Contract Changes (Assumes / Proves · {len(contract_diffs)})</h2>"
+            + "".join(cd_cards)
+            + more_cd
+            + "</div>\n"
+        )
+
+    summary_html = f"<p style=\"margin:8px 0 0;font-size:14px;\">{_h_inline(summary)}</p>" if summary.strip() else ""
+    approvals = "; ".join(str(x) for x in (manifest.get("required_reviews") or [reviewer_role]))
+
+    return (
+        "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n"
+        "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n"
+        f"<title>Verikon Review: {_h(label)} ({_h(scope)})</title>\n"
+        "<style>\n"
+        ":root{--bg:#f8fafc;--card:#ffffff;--ink:#0f172a;--muted:#475569;--border:#e2e8f0;"
+        "--mono:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;"
+        "--sans:-apple-system,BlinkMacSystemFont,'Segoe UI',Inter,Roboto,sans-serif;}\n"
+        "*{box-sizing:border-box;} body{margin:0;padding:28px 20px 56px;background:var(--bg);color:var(--ink);font-family:var(--sans);line-height:1.5;}\n"
+        ".wrap{max-width:980px;margin:0 auto;}\n"
+        f".banner{{background:{accent_bg};border:1px solid {accent_border};border-left:6px solid {accent_border};border-radius:12px;padding:20px 24px;margin-bottom:20px;}}\n"
+        ".banner-top{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;}\n"
+        f".kicker{{font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:{accent_fg};}}\n"
+        f"h1{{margin:4px 0 8px;font-size:22px;color:{accent_fg};}}\n"
+        ".meta{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px;}\n"
+        ".meta-pill{background:rgba(255,255,255,.85);border:1px solid rgba(15,23,42,.12);border-radius:999px;padding:3px 10px;font-size:12px;color:var(--ink);font-family:var(--mono);}\n"
+        ".grid4{display:grid;grid-template-columns:repeat(auto-fit,minmax(360px,1fr));gap:12px;margin-bottom:20px;}\n"
+        ".acard{background:var(--card);border:1px solid var(--border);border-radius:10px;padding:14px 16px;border-top:4px solid #94a3b8;}\n"
+        ".acard.proved{border-top-color:#0d9488;} .acard.assumed{border-top-color:#64748b;} .acard.tested{border-top-color:#2563eb;} .acard.gaps{border-top-color:#d97706;}\n"
+        ".acard h3{margin:0 0 8px;font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);}\n"
+        ".card-list{margin:0;padding-left:16px;font-size:13px;} .card-list li{margin-bottom:4px;overflow-wrap:anywhere;}\n"
+        ".panel{background:var(--card);border:1px solid var(--border);border-radius:10px;padding:18px 20px;margin-bottom:18px;}\n"
+        ".panel h2{margin:0 0 12px;font-size:15px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;}\n"
+        "ul.reasons{margin:0;padding-left:20px;font-size:14px;} ul.reasons li{margin-bottom:4px;overflow-wrap:anywhere;}\n"
+        ".filters{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px;}\n"
+        ".fbtn{border:1px solid var(--border);background:#f1f5f9;color:var(--ink);border-radius:999px;padding:4px 12px;font-size:12px;cursor:pointer;font-weight:600;}\n"
+        ".fbtn.active{background:#0f172a;color:#fff;border-color:#0f172a;}\n"
+        ".tbl-wrap{width:100%;overflow-x:auto;-webkit-overflow-scrolling:touch;}\n"
+        "table{width:100%;border-collapse:collapse;font-size:13px;}\n"
+        "th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--border);vertical-align:top;}\n"
+        "th{font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);background:#f8fafc;}\n"
+        "code{font-family:var(--mono);font-size:12px;background:#f1f5f9;padding:1px 4px;border-radius:4px;overflow-wrap:anywhere;word-break:break-word;}\n"
+        ".badge{display:inline-block;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:700;white-space:nowrap;}\n"
+        ".b-trust{background:#fee2e2;color:#991b1b;} .b-beh{background:#fef3c7;color:#92400e;} .b-impl{background:#ccfbf1;color:#115e59;} .b-doc{background:#e2e8f0;color:#334155;}\n"
+        ".r-pill{display:inline-block;padding:2px 8px;border-radius:6px;font-size:11px;font-weight:700;}\n"
+        ".r-pass{background:#dcfce7;color:#166534;} .r-fail{background:#fee2e2;color:#991b1b;} .r-miss{background:#f1f5f9;color:#475569;}\n"
+        ".prompt-box{background:#0f172a;color:#e2e8f0;font-family:var(--mono);font-size:12px;padding:14px;border-radius:8px;white-space:pre-wrap;overflow-x:auto;margin:8px 0 0;}\n"
+        ".copy-btn{background:#0f172a;color:#fff;border:none;border-radius:6px;padding:6px 12px;font-size:12px;font-weight:600;cursor:pointer;}\n"
+        ".copy-btn:hover{background:#334155;}\n"
+        ".file-link{color:#1d4ed8;text-decoration:none;} .file-link:hover{text-decoration:underline;}\n"
+        ".cd-item{border:1px solid var(--border);border-radius:8px;padding:10px 12px;margin-bottom:8px;background:#fcfdff;}\n"
+        ".cd-head{font-size:13px;margin-bottom:4px;overflow-wrap:anywhere;}\n"
+        ".cd-line{font-size:12px;margin-top:3px;overflow-wrap:anywhere;}\n"
+        ".muted{color:var(--muted);} .footer{text-align:center;font-size:12px;color:var(--muted);margin-top:24px;}\n"
+        "</style>\n</head>\n<body>\n<div class=\"wrap\">\n"
+        "<div class=\"banner\">\n"
+        f"  <div class=\"banner-top\"><span class=\"kicker\">Verikon Review · {_h(badge_txt)}</span><span class=\"meta-pill\">Action: {_h_inline(approvals)}</span></div>\n"
+        f"  <h1>{_h(label)}</h1>\n"
+        f"  {summary_html}\n"
+        "  <div class=\"meta\">\n"
+        f"    <span class=\"meta-pill\">Scope: {_h(scope)}</span>\n"
+        f"    <span class=\"meta-pill\">Range: {_h(short_base)} → {_h(short_head)}</span>\n"
+        f"    <span class=\"meta-pill\">Changed files: {len(changed_files)}</span>\n"
+        f"    <span class=\"meta-pill\">Class: {_h(class_pill)}</span>\n"
+        "  </div>\n"
+        "</div>\n"
+        "<div class=\"grid4\">\n"
+        f"  <div class=\"acard proved\"><h3>1. Proved (Verus)</h3>{proved_html}</div>\n"
+        f"  <div class=\"acard assumed\"><h3>2. Assumed (Boundary)</h3>{assumed_html}</div>\n"
+        f"  <div class=\"acard tested\"><h3>3. Observed (Parity &amp; Delta)</h3>{observed_html}</div>\n"
+        f"  <div class=\"acard gaps\"><h3>4. Unknown / Untested</h3>{gaps_html}</div>\n"
+        "</div>\n"
+        f"<div class=\"panel\"><h2>Why This Outcome</h2><ul class=\"reasons\">{reasons_html}</ul></div>\n"
+        f"{contract_panel_html}"
+        "<div class=\"panel\">\n"
+        "  <h2>What Changed (Grouped for Human Review)</h2>\n"
+        "  <div class=\"filters\">\n"
+        f"    <button class=\"fbtn active\" onclick=\"filterCat('all',this)\">All ({len(changed_files)})</button>\n"
+        f"    <button class=\"fbtn\" onclick=\"filterCat('trust',this)\">Trust Boundary ({counts['trust']})</button>\n"
+        f"    <button class=\"fbtn\" onclick=\"filterCat('behavior',this)\">Needs Domain Eyes ({counts['behavior']})</button>\n"
+        f"    <button class=\"fbtn\" onclick=\"filterCat('impl',this)\">Verified Internals ({counts['impl']})</button>\n"
+        f"    <button class=\"fbtn\" onclick=\"filterCat('doc',this)\">Docs ({counts['doc']})</button>\n"
+        "  </div>\n"
+        "  <div class=\"tbl-wrap\"><table id=\"files-tbl\"><thead><tr><th style=\"width:170px\">Review Bucket</th><th>File</th></tr></thead>"
+        f"<tbody>{''.join(file_rows)}</tbody></table></div>\n"
+        "</div>\n"
+        "<div class=\"panel\">\n"
+        "  <h2>Verification Receipt Ledger</h2>\n"
+        "  <div class=\"tbl-wrap\"><table><thead><tr><th style=\"width:160px\">Receipt</th><th style=\"width:95px\">Status</th><th>Summary</th></tr></thead>"
+        f"<tbody>{''.join(receipt_rows)}</tbody></table></div>\n"
+        "</div>\n"
+        "<div class=\"panel\">\n"
+        "  <h2>Next Step / Follow-Up Prompt for Your Agent <button class=\"copy-btn\" id=\"copy-btn\" onclick=\"copyPrompt()\">Copy Prompt</button></h2>\n"
+        "  <p class=\"muted\" style=\"margin:0 0 6px;font-size:13px;\">Paste into your coding agent or terminal to inspect symbols (<code>verikon explain &lt;symbol&gt;</code>) or resolve missing checks:</p>\n"
+        f"  <pre class=\"prompt-box\" id=\"agent-prompt\">{_h(agent_prompt)}</pre>\n"
+        "</div>\n"
+        "<div class=\"footer\">Generated by Verikon · Self-contained zero-CDN PR review report</div>\n"
+        "</div>\n"
+        "<script>\n"
+        "function filterCat(cat,btn){document.querySelectorAll('.fbtn').forEach(b=>b.classList.remove('active'));btn.classList.add('active');document.querySelectorAll('#files-tbl tbody tr').forEach(tr=>{var c=tr.getAttribute('data-cat');tr.style.display=(cat==='all'||c===cat||c==='all')?'':'none';});}\n"
+        "function copyPrompt(){var t=document.getElementById('agent-prompt').innerText;if(navigator.clipboard){navigator.clipboard.writeText(t).then(()=>{var b=document.getElementById('copy-btn');b.textContent='Copied!';setTimeout(()=>b.textContent='Copy Prompt',1600);});}}\n"
+        "</script>\n</body>\n</html>\n"
+    )

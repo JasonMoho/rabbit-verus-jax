@@ -29,7 +29,14 @@ from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Set, Tuple
 
 from .audit import run_pr_check as _run_verus_pr_check
-from .behavior_card import build_behavior_card, render_behavior_card_markdown
+from .behavior_card import (
+    _collect_verus_contract_diffs,
+    build_behavior_card,
+    github_diff_anchor_url,
+    render_behavior_card_html,
+    render_behavior_card_markdown,
+    sanitize_http_url,
+)
 from .config import (
     _CHECK_ALIAS_TO_BACKEND,
     _parse_toml_fallback,
@@ -3541,6 +3548,8 @@ def render_compact_card(
     *,
     narrate: bool = False,
     summary_file: Optional[Path] = None,
+    pr_url: Optional[str] = None,
+    report_url: Optional[str] = None,
 ) -> str:
     """Render one crisp, non-repetitive 3-row GitHub PR Review Card aligned to our 3-layer architecture."""
     if manifest.get("skip_comment"):
@@ -3578,6 +3587,10 @@ def render_compact_card(
     ]
 
     lines: List[str] = [f"### {badge} · `{review_class}` (`{reviewer_role}`) · `{scope}` · {type_name}", ""]
+
+    clean_report_url = sanitize_http_url(report_url)
+    if clean_report_url:
+        lines.extend([f"- **Interactive report:** [Open Interactive HTML Review Report]({clean_report_url})", ""])
 
     summary = _grounded_summary(manifest, narrate=narrate, summary_file=summary_file)
     if summary:
@@ -3630,7 +3643,7 @@ def render_compact_card(
     if qual_map or delta_map:
         q_fail = [b for b in blockers if b["kind"] == "qualification_fail"]
         if q_fail:
-            rows.append(("Physics (`hepqual run`)", "**FAIL**", "; ".join(f"`{b['target']}`: {b['detail']}" for b in q_fail[:2])))
+            rows.append(("Physics (`verikon run`)", "**FAIL**", "; ".join(f"`{b['target']}`: {b['detail']}" for b in q_fail[:2])))
         else:
             d_bits: List[str] = []
             for fw, d in sorted(delta_map.items()):
@@ -3656,9 +3669,9 @@ def render_compact_card(
                     elif abs_s is not None and not _is_zero_shift(abs_s):
                         d_bits.append(f"`{fw}` `{top_k}` abs shift `{float(abs_s):.2e}`" + (f" at `{pt}`" if pt else ""))
             note = ", ".join(d_bits) if d_bits else f"Parity & derivatives clean ({', '.join(sorted(qual_map))})"
-            rows.append(("Physics (`hepqual run`)", "**PASS**", note))
+            rows.append(("Physics (`verikon run`)", "**PASS**", note))
 
-    # Row 2: Work & Memory (`hepqual bench` + optional `compare`)
+    # Row 2: Work & Memory (`verikon bench` + optional `compare`)
     st_map = ev.get("structural") or {}
     cmp_map = ev.get("compare") or {}
     if st_map or cmp_map:
@@ -3672,7 +3685,7 @@ def render_compact_card(
             wm = (cr.get("metrics") or {}).get("wall_s_per_unit")
             if wm:
                 w_bits.append(f"`{fw}` `{cr.get('attributed_factor')}`: **{wm['speedup']:.2f}x** CI `[{wm['ci_low']:.3f}, {wm['ci_high']:.3f}]`")
-        rows.append(("Work & memory (`hepqual bench`)", w_res, "; ".join(w_bits)))
+        rows.append(("Work & memory (`verikon bench`)", w_res, "; ".join(w_bits)))
 
     # Row 3: Proofs & Policies (`verus-audit` + live Verus build + Lean 4 proofs + weakening checks)
     # Computed strictly from actual audit/evidence results — NEVER hard-coded literal green strings!
@@ -3747,6 +3760,29 @@ def render_compact_card(
         lines.append("*Wall-clock speedup: not measured (no dedicated-hardware `compare` receipt attached).*")
         lines.append("")
 
+    # Inline Before/After Verus Contract Changes (silent on body-only edits)
+    clean_pr_url = sanitize_http_url(pr_url)
+    contract_diffs = _collect_verus_contract_diffs(ev, changed_files)
+    if contract_diffs:
+        lines.append(f"**Contract Changes (`Assumes` / `Proves` · {len(contract_diffs)}):**")
+        for d in contract_diffs[:10]:
+            diff_url = github_diff_anchor_url(clean_pr_url, d["file"])
+            fl = f"[`{d['file']}`]({diff_url})" if diff_url else f"`{d['file']}`"
+            lines.append(f"- **{d['kind']}** `{d['name']}` ({fl})")
+            if d["req_before"] != d["req_after"]:
+                if d["req_before"]:
+                    lines.append(f"  - Assumes (before): `{d['req_before']}`")
+                if d["req_after"]:
+                    lines.append(f"  - Assumes (after): `{d['req_after']}`")
+            if d["ens_before"] != d["ens_after"]:
+                if d["ens_before"]:
+                    lines.append(f"  - Proves (before): `{d['ens_before']}`")
+                if d["ens_after"]:
+                    lines.append(f"  - Proves (after): `{d['ens_after']}`")
+        if len(contract_diffs) > 10:
+            lines.append(f"- *… and {len(contract_diffs) - 10} additional contract change(s)*")
+        lines.append("")
+
     # Compact 4-section Behavioral Review Summary (PROVED / ASSUMED / OBSERVED / UNKNOWN / UNTESTED)
     bcard = manifest.get("behavior_card")
     if isinstance(bcard, Mapping):
@@ -3770,11 +3806,18 @@ def render_compact_card(
             lines.extend(["*Before:*", fd["before_latex"], "*After:*", fd["after_latex"], ""])
         elif fd.get("after_latex"):
             lines.extend([fd["after_latex"], ""])
-    lines.append("*Scope: Verus proves IR well-formedness &amp; byte-checked emission; physics accuracy and derivatives are verified numerically by `hepqual`.*")
+    lines.append("*Scope: Verus proves IR well-formedness &amp; byte-checked emission; numerical accuracy and derivatives are verified empirically by `verikon`.*")
     if receipt_ids:
         lines.append("- Receipts: " + ", ".join(receipt_ids))
     lines.append(f"- Commits: `{str(manifest['base'])[:8]}..{str(manifest['head'])[:8]}`")
-    lines.append("- Files: " + ", ".join(f"`{f}`" for f in changed_files[:20]))
+    if clean_pr_url:
+        f_links = [
+            f"[`{f}`]({github_diff_anchor_url(clean_pr_url, f)})"
+            for f in changed_files[:20]
+        ]
+        lines.append("- Files: " + ", ".join(f_links))
+    else:
+        lines.append("- Files: " + ", ".join(f"`{f}`" for f in changed_files[:20]))
     lines.extend(["", "</details>"])
     return "\n".join(lines)
 
@@ -3782,8 +3825,26 @@ def render_compact_card(
 render_pr_markdown = render_compact_card
 
 
+def render_review_html(
+    manifest: Mapping[str, Any],
+    *,
+    narrate: bool = False,
+    summary_file: Optional[Path] = None,
+    pr_url: Optional[str] = None,
+    report_url: Optional[str] = None,
+) -> str:
+    """Render a self-contained, XSS-safe interactive HTML PR Review Report."""
+    summary = _grounded_summary(manifest, narrate=narrate, summary_file=summary_file)
+    return render_behavior_card_html(
+        manifest,
+        summary=summary,
+        pr_url=pr_url,
+        report_url=report_url,
+    )
+
+
 def main(argv: Optional[Sequence[str]] = None) -> int:
-    ap = argparse.ArgumentParser(description="Aggregate verus-audit & hepqual receipts into one 3-row PR Review Card.")
+    ap = argparse.ArgumentParser(description="Aggregate verus-audit & verikon receipts into a PR Review Card (Markdown or interactive HTML).")
     ap.add_argument("--base", required=True, help="Base git revision")
     ap.add_argument("--head", default="WORKTREE", help="Head git revision or WORKTREE")
     ap.add_argument("--repo", type=Path, default=None)
@@ -3791,8 +3852,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     ap.add_argument("--require-evidence", action="store_true", help="Fail closed if any touched framework is missing CI receipts")
     ap.add_argument("--narrate", action="store_true", help="Optionally invoke grounded narrator via HEPQUAL_NARRATE_CMD")
     ap.add_argument("--summary-file", type=Path, default=None)
+    ap.add_argument("--pr-url", default=None, help="Optional GitHub PR URL for direct #diff-<sha256> jump links")
+    ap.add_argument("--report-url", default=None, help="Optional URL to uploaded interactive HTML review report")
+    ap.add_argument("--format", choices=["markdown", "html", "json"], default="markdown", help="Stdout output format (default: markdown)")
     ap.add_argument("--json-out", type=Path, default=None)
     ap.add_argument("--markdown-out", type=Path, default=None)
+    ap.add_argument("--html-out", type=Path, default=None)
     args = ap.parse_args(argv)
 
     repo = (args.repo or repo_root()).resolve()
@@ -3803,7 +3868,22 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         evidence_dir=args.evidence_dir,
         require_evidence=bool(args.require_evidence),
     )
-    md = render_compact_card(manifest, narrate=bool(args.narrate), summary_file=args.summary_file)
+    md = render_compact_card(
+        manifest,
+        narrate=bool(args.narrate),
+        summary_file=args.summary_file,
+        pr_url=args.pr_url,
+        report_url=args.report_url,
+    )
+    html_doc: Optional[str] = None
+    if args.html_out is not None or args.format == "html":
+        html_doc = render_review_html(
+            manifest,
+            narrate=bool(args.narrate),
+            summary_file=args.summary_file,
+            pr_url=args.pr_url,
+            report_url=args.report_url,
+        )
 
     if args.json_out is not None:
         args.json_out.parent.mkdir(parents=True, exist_ok=True)
@@ -3811,6 +3891,14 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     if args.markdown_out is not None:
         args.markdown_out.parent.mkdir(parents=True, exist_ok=True)
         args.markdown_out.write_text(md + ("\n" if md else ""), encoding="utf-8")
-    if args.markdown_out is None and args.json_out is None:
-        print(md)
+    if args.html_out is not None and html_doc is not None:
+        args.html_out.parent.mkdir(parents=True, exist_ok=True)
+        args.html_out.write_text(html_doc, encoding="utf-8")
+    if args.markdown_out is None and args.json_out is None and args.html_out is None:
+        if args.format == "html" and html_doc is not None:
+            print(html_doc, end="")
+        elif args.format == "json":
+            print(json.dumps(manifest, indent=2, sort_keys=True))
+        else:
+            print(md)
     return 1 if manifest["ci_blocked"] else 0

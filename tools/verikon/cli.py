@@ -29,7 +29,7 @@ from .paths import active_manifest, detect_standalone_framework, framework_confi
 from .perf import run_structural_perf
 from .receipts import _git_out, build_receipt, combine_verdicts, compute_source_identity, save_receipt, verify_receipt
 from .remote import RemoteError, build_remote_plan, execute_remote, format_remote_plan
-from .review import build_review_manifest, render_compact_card
+from .review import build_review_manifest, render_compact_card, render_review_html
 from .scaffold import capture_oracle, init_repo, replay_oracle
 from .status import collect_repo_status, render_status_text
 from .typed_cuts import (
@@ -415,7 +415,7 @@ def main(argv: Optional[Sequence[str]] = None, *, prog: str = "verikon") -> int:
     p_del.add_argument("--receipt", type=Path, default=None, help="Output path for delta receipt JSON")
     p_del.add_argument("--json", action="store_true")
 
-    p_rev = sub.add_parser("review", help="Aggregate verus-audit & hepqual receipts into one 3-row GitHub PR Review Card")
+    p_rev = sub.add_parser("review", help="Aggregate verus-audit & verikon receipts into a PR Review Card (Markdown or HTML)")
     p_rev.add_argument("--base", required=True, help="Base git revision")
     p_rev.add_argument("--head", default="WORKTREE", help="Head git revision or WORKTREE")
     p_rev.add_argument("--repo", type=Path, default=None)
@@ -423,8 +423,12 @@ def main(argv: Optional[Sequence[str]] = None, *, prog: str = "verikon") -> int:
     p_rev.add_argument("--require-evidence", action="store_true", help="Fail closed if any touched framework is missing CI receipts")
     p_rev.add_argument("--narrate", action="store_true")
     p_rev.add_argument("--summary-file", type=Path, default=None)
+    p_rev.add_argument("--pr-url", default=None, help="Optional GitHub PR URL for direct #diff-<sha256> jump links")
+    p_rev.add_argument("--report-url", default=None, help="Optional URL to uploaded interactive HTML review report")
+    p_rev.add_argument("--format", choices=["markdown", "html", "json"], default="markdown", help="Stdout output format (default: markdown)")
     p_rev.add_argument("--json-out", type=Path, default=None)
     p_rev.add_argument("--markdown-out", type=Path, default=None)
+    p_rev.add_argument("--html-out", type=Path, default=None)
 
     p_st = sub.add_parser("status", help="One-screen human inspection of current repository proofs, budgets, and docs")
     p_st.add_argument("--framework", default="all", help="Framework name or 'all'")
@@ -1103,15 +1107,38 @@ def main(argv: Optional[Sequence[str]] = None, *, prog: str = "verikon") -> int:
             evidence_dir=args.evidence_dir,
             require_evidence=bool(args.require_evidence),
         )
-        md = render_compact_card(manifest, narrate=bool(args.narrate), summary_file=args.summary_file)
+        md = render_compact_card(
+            manifest,
+            narrate=bool(args.narrate),
+            summary_file=args.summary_file,
+            pr_url=args.pr_url,
+            report_url=args.report_url,
+        )
+        html_doc: Optional[str] = None
+        if args.html_out is not None or args.format == "html":
+            html_doc = render_review_html(
+                manifest,
+                narrate=bool(args.narrate),
+                summary_file=args.summary_file,
+                pr_url=args.pr_url,
+                report_url=args.report_url,
+            )
         if args.json_out is not None:
             args.json_out.parent.mkdir(parents=True, exist_ok=True)
             args.json_out.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
         if args.markdown_out is not None:
             args.markdown_out.parent.mkdir(parents=True, exist_ok=True)
             args.markdown_out.write_text(md + ("\n" if md else ""), encoding="utf-8")
-        if args.markdown_out is None and args.json_out is None:
-            print(md)
+        if args.html_out is not None and html_doc is not None:
+            args.html_out.parent.mkdir(parents=True, exist_ok=True)
+            args.html_out.write_text(html_doc, encoding="utf-8")
+        if args.markdown_out is None and args.json_out is None and args.html_out is None:
+            if args.format == "html" and html_doc is not None:
+                print(html_doc, end="")
+            elif args.format == "json":
+                print(json.dumps(manifest, indent=2, sort_keys=True))
+            else:
+                print(md)
         return 1 if manifest["ci_blocked"] else 0
 
     if args.cmd == "delta":
