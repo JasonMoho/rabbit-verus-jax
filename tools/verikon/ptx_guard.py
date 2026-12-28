@@ -79,8 +79,11 @@ _APPROX_OP_RE = re.compile(r"^[a-z][a-z0-9_]*(?:\.[a-z0-9_]+)*\.approx(?:\.[a-z0
 _FTZ_OP_RE = re.compile(r"^[a-z][a-z0-9_]*(?:\.[a-z0-9_]+)*\.ftz(?:\.[a-z0-9_]+)*$")
 _LOCAL_MEM_OP_RE = re.compile(r"^(?:ld|st)\.local(?:\.[a-z0-9_]+)*$")
 _BARRIER_OP_RE = re.compile(r"^(?!bar\.warp\.sync$)(?:bar|barrier)\.[a-z0-9_.]+$")
-# Global stores include explicit `st.global.*` AND generic-space `st.<type>` (not shared/local/param/const)
-_GLOBAL_STORE_OP_RE = re.compile(r"^st\.(?!shared\b|local\b|param\b|const\b)[a-z0-9_.]+$")
+# Global stores include explicit `st.global.*`, generic-space `st.<type>` (not shared/local/param/const),
+# and global atomic/reduction memory mutations (`atom.global.*`, `red.global.*`).
+_GLOBAL_STORE_OP_RE = re.compile(
+    r"^(?:st\.(?!shared\b|local\b|param\b|const\b)|(?:atom|red)\.global\.)[a-z0-9_.]+$"
+)
 _GLOBAL_LOAD_OP_RE = re.compile(r"^ld\.global(?:\.[a-z0-9_]+)*$")
 _SETP_OP_RE = re.compile(r"^setp\.[a-z0-9_.]+$")
 _BRA_OP_RE = re.compile(r"^bra(?:\.uni)?$")
@@ -116,7 +119,7 @@ def _is_f64_one_literal(tok: str) -> bool:
 
 # Non-writing PTX instructions (do not define operand 0 as a destination register)
 _NO_DST_OP_PREFIXES = (
-    "st.", "bra", "brx.", "ret", "exit", "bar.", "barrier.",
+    "st.", "red.", "bra", "brx.", "ret", "exit", "bar.", "barrier.",
     "membar.", "fence.", "prefetch.", "prefetchu.", "trap",
     "brkpt", "nanosleep.", "pmevent.", "discard.",
 )
@@ -669,6 +672,15 @@ def _parse_statement(stmt: str) -> _ParsedStmt:
     elif _BRA_OP_RE.match(opcode):
         # Operand 0 of `bra`/`bra.uni` is a branch label, not a register.
         pass
+    elif _BARRIER_OP_RE.match(opcode) and (".red." in opcode or opcode.endswith(".red")) and raw_ops:
+        # `bar.red.*` / `barrier.red.*` writes its destination predicate in operand 0.
+        d0, b0 = _extract_regs_from_expr(raw_ops[0])
+        dst_regs.extend(d0)
+        bracket_syms.extend(b0)
+        for op in raw_ops[1:]:
+            d, b = _extract_regs_from_expr(op)
+            src_regs.extend(d)
+            bracket_syms.extend(b)
     elif opcode.startswith(_NO_DST_OP_PREFIXES):
         for op in raw_ops:
             d, b = _extract_regs_from_expr(op)
@@ -1341,13 +1353,198 @@ def _audit_callable_body(
                 exp_range_exempt_indices.update({s_abs, u0, u1})
 
     # ------------------------------------------------------------------
+    # 5c. Forward must-intersection CFG dataflow pass for store-guard predicates
+    #     (`valid_skip_preds` / `valid_direct_store_preds`) over basic blocks.
+    #     - Unpredicated (`not ps.is_predicated`) instructions only may insert into
+    #       valid predicate sets; predicated writes invalidate their destinations.
+    #     - Exact De Morgan polarity on `!`-negated operands in `setp`, `or.pred`,
+    #       `and.pred`, `not.pred`, and `mov.pred` (matching `ptx_guard.rs`).
+    #     - Must-intersection across incoming CFG edges prevents jumping over
+    #       `setp` from smuggling a predicate from an unexecuted block.
+    # ------------------------------------------------------------------
+    def _op_pred_membership(
+        raw_op: str,
+        skip_set: Set[str],
+        direct_set: Set[str],
+    ) -> Tuple[bool, bool]:
+        """Return `(in_skip_polarity, in_direct_polarity)` respecting leading `!` negation."""
+        s = raw_op.strip()
+        neg = False
+        while s.startswith("!"):
+            neg = not neg
+            s = s[1:].strip()
+        ra = _normalize_reg_atom(s)
+        if ra is None:
+            return False, False
+        in_skip = ra in skip_set
+        in_direct = ra in direct_set
+        return (in_direct, in_skip) if neg else (in_skip, in_direct)
+
+    def _transfer_pred_sets(
+        ps: _ParsedStmt,
+        skip_set: Set[str],
+        direct_set: Set[str],
+    ) -> None:
+        if ps.is_directive or not ps.opcode:
+            return
+        opcode = ps.opcode
+        # Predicated writes to predicate registers NEVER establish a valid guard;
+        # they invalidate their destination registers in both sets.
+        if ps.is_predicated:
+            if ps.dst_regs:
+                skip_set.difference_update(ps.dst_regs)
+                direct_set.difference_update(ps.dst_regs)
+            return
+
+        if _SETP_OP_RE.match(opcode):
+            op1 = ps.raw_operands[1].strip() if len(ps.raw_operands) >= 3 else ""
+            op2 = ps.raw_operands[2].strip() if len(ps.raw_operands) >= 3 else ""
+            is_tautological = (not op1) or (op1 == op2) or (
+                _is_numeric_literal(op1) and _is_numeric_literal(op2)
+            )
+            if is_tautological:
+                skip_set.difference_update(ps.dst_regs)
+                direct_set.difference_update(ps.dst_regs)
+            elif len(ps.raw_operands) >= 4:
+                p4_skip_ok, p4_direct_ok = _op_pred_membership(
+                    ps.raw_operands[3], skip_set, direct_set
+                )
+                if ".and." in opcode or opcode.endswith(".and"):
+                    if p4_direct_ok:
+                        direct_set.update(ps.dst_regs)
+                    else:
+                        direct_set.difference_update(ps.dst_regs)
+                    skip_set.difference_update(ps.dst_regs)
+                elif ".or." in opcode or opcode.endswith(".or"):
+                    if p4_skip_ok:
+                        skip_set.update(ps.dst_regs)
+                    else:
+                        skip_set.difference_update(ps.dst_regs)
+                    direct_set.difference_update(ps.dst_regs)
+                else:
+                    skip_set.difference_update(ps.dst_regs)
+                    direct_set.difference_update(ps.dst_regs)
+            else:
+                skip_set.update(ps.dst_regs)
+                direct_set.update(ps.dst_regs)
+        elif opcode == "or.pred":
+            src_ok = len(ps.raw_operands) >= 3 and all(
+                _op_pred_membership(op, skip_set, direct_set)[0]
+                for op in ps.raw_operands[1:]
+            )
+            if src_ok:
+                skip_set.update(ps.dst_regs)
+            else:
+                skip_set.difference_update(ps.dst_regs)
+            direct_set.difference_update(ps.dst_regs)
+        elif opcode == "and.pred":
+            src_ok = len(ps.raw_operands) >= 3 and all(
+                _op_pred_membership(op, skip_set, direct_set)[1]
+                for op in ps.raw_operands[1:]
+            )
+            if src_ok:
+                direct_set.update(ps.dst_regs)
+            else:
+                direct_set.difference_update(ps.dst_regs)
+            skip_set.difference_update(ps.dst_regs)
+        elif opcode == "xor.pred":
+            skip_set.difference_update(ps.dst_regs)
+            direct_set.difference_update(ps.dst_regs)
+        elif opcode == "not.pred":
+            if len(ps.raw_operands) == 2:
+                in_skip, in_direct = _op_pred_membership(
+                    ps.raw_operands[1], skip_set, direct_set
+                )
+            else:
+                in_skip, in_direct = False, False
+            if in_direct:
+                skip_set.update(ps.dst_regs)
+            else:
+                skip_set.difference_update(ps.dst_regs)
+            if in_skip:
+                direct_set.update(ps.dst_regs)
+            else:
+                direct_set.difference_update(ps.dst_regs)
+        elif opcode == "mov.pred":
+            if len(ps.raw_operands) == 2:
+                in_skip, in_direct = _op_pred_membership(
+                    ps.raw_operands[1], skip_set, direct_set
+                )
+            else:
+                in_skip, in_direct = False, False
+            if in_skip:
+                skip_set.update(ps.dst_regs)
+            else:
+                skip_set.difference_update(ps.dst_regs)
+            if in_direct:
+                direct_set.update(ps.dst_regs)
+            else:
+                direct_set.difference_update(ps.dst_regs)
+        elif ps.dst_regs:
+            skip_set.difference_update(ps.dst_regs)
+            direct_set.difference_update(ps.dst_regs)
+
+    stmt_valid_skip_in: List[Set[str]] = [set() for _ in range(n_stmts)]
+    stmt_valid_direct_in: List[Set[str]] = [set() for _ in range(n_stmts)]
+    if bb_stmts:
+        reachable_bbs: List[int] = []
+        seen_bb: Set[int] = {0}
+        q_bb: deque[int] = deque([0])
+        while q_bb:
+            b = q_bb.popleft()
+            reachable_bbs.append(b)
+            for nb in bb_succ[b]:
+                if nb != bb_exit and nb not in seen_bb:
+                    seen_bb.add(nb)
+                    q_bb.append(nb)
+
+        bb_preds: Dict[int, List[int]] = {b: [] for b in reachable_bbs}
+        for b in reachable_bbs:
+            for nb in bb_succ[b]:
+                if nb in bb_preds:
+                    bb_preds[nb].append(b)
+
+        bb_in_skip: Dict[int, Set[str]] = {b: set() for b in reachable_bbs}
+        bb_in_direct: Dict[int, Set[str]] = {b: set() for b in reachable_bbs}
+        bb_out_skip: Dict[int, Optional[Set[str]]] = {b: None for b in reachable_bbs}
+        bb_out_direct: Dict[int, Optional[Set[str]]] = {b: None for b in reachable_bbs}
+
+        df_changed = True
+        while df_changed:
+            df_changed = False
+            for b in reachable_bbs:
+                if b == 0:
+                    in_s: Set[str] = set()
+                    in_d: Set[str] = set()
+                else:
+                    pred_s = [bb_out_skip[p] for p in bb_preds[b] if bb_out_skip[p] is not None]
+                    pred_d = [bb_out_direct[p] for p in bb_preds[b] if bb_out_direct[p] is not None]
+                    if not pred_s or not pred_d:
+                        continue
+                    in_s = set.intersection(*pred_s)
+                    in_d = set.intersection(*pred_d)
+                bb_in_skip[b] = in_s
+                bb_in_direct[b] = in_d
+                cur_s = set(in_s)
+                cur_d = set(in_d)
+                for si in bb_stmts[b]:
+                    _transfer_pred_sets(parsed[si], cur_s, cur_d)
+                if cur_s != bb_out_skip[b] or cur_d != bb_out_direct[b]:
+                    bb_out_skip[b] = cur_s
+                    bb_out_direct[b] = cur_d
+                    df_changed = True
+
+        for b in reachable_bbs:
+            cur_s = set(bb_in_skip[b])
+            cur_d = set(bb_in_direct[b])
+            for si in bb_stmts[b]:
+                stmt_valid_skip_in[si] = set(cur_s)
+                stmt_valid_direct_in[si] = set(cur_d)
+                _transfer_pred_sets(parsed[si], cur_s, cur_d)
+
+    # ------------------------------------------------------------------
     # 6. Statement-level precision, fast-math, spill, barrier, and store audit
     # ------------------------------------------------------------------
-    # Separate skip-branch bounds predicates (allows `or.pred` for `@%t bra L_EXIT`)
-    # from direct-store bounds predicates (rejects `or.pred` for `@%t st.global`,
-    # defeating complementary predicates like `setp.lt %p, %r, 32; setp.ge %q, %r, 32; or.pred %t, %p, %q`!).
-    valid_skip_preds: Set[str] = set()
-    valid_direct_store_preds: Set[str] = set()
     guard_taken: List[bool] = [False] * n_stmts
     guard_fallthrough: List[bool] = [False] * n_stmts
     candidate_unguarded_stores: List[Tuple[int, str]] = []
@@ -1423,6 +1620,8 @@ def _audit_callable_body(
 
         opcode = ps.opcode
         is_predicated = ps.is_predicated
+        cur_valid_skip = stmt_valid_skip_in[stmt_idx]
+        cur_valid_direct = stmt_valid_direct_in[stmt_idx]
         # De Morgan duality: `@!%t bra` needs conjunction (`valid_direct_store_preds`),
         # `@%t bra` needs `valid_skip_preds`; `@%t st.global` needs `valid_direct_store_preds`,
         # `@!%t st.global` needs `valid_skip_preds`.
@@ -1430,111 +1629,20 @@ def _audit_callable_body(
             is_predicated
             and bool(ps.pred_reg)
             and (
-                (ps.pred_reg in valid_direct_store_preds)
+                (ps.pred_reg in cur_valid_direct)
                 if ps.pred_negated
-                else (ps.pred_reg in valid_skip_preds)
+                else (ps.pred_reg in cur_valid_skip)
             )
         )
         pred_is_valid_direct_store = (
             is_predicated
             and bool(ps.pred_reg)
             and (
-                (ps.pred_reg in valid_skip_preds)
+                (ps.pred_reg in cur_valid_skip)
                 if ps.pred_negated
-                else (ps.pred_reg in valid_direct_store_preds)
+                else (ps.pred_reg in cur_valid_direct)
             )
         )
-
-        # Track valid per-predicate bounds guards (reject tautological/constant
-        # comparisons, distinguish `or.pred` skip-only vs `and.pred` direct-store-only,
-        # and reject `xor.pred`).
-        if _SETP_OP_RE.match(opcode):
-            op1 = ps.raw_operands[1].strip() if len(ps.raw_operands) >= 3 else ""
-            op2 = ps.raw_operands[2].strip() if len(ps.raw_operands) >= 3 else ""
-            is_tautological = (not op1) or (op1 == op2) or (
-                _is_numeric_literal(op1) and _is_numeric_literal(op2)
-            )
-            if is_tautological:
-                valid_skip_preds.difference_update(ps.dst_regs)
-                valid_direct_store_preds.difference_update(ps.dst_regs)
-            elif len(ps.raw_operands) >= 4:
-                p4_raw = ps.raw_operands[3].strip()
-                p4_neg = p4_raw.startswith("!")
-                p4 = _normalize_reg_atom(p4_raw)
-                p4_skip_ok = p4 is not None and (
-                    (p4 in valid_direct_store_preds) if p4_neg else (p4 in valid_skip_preds)
-                )
-                p4_direct_ok = p4 is not None and (
-                    (p4 in valid_skip_preds) if p4_neg else (p4 in valid_direct_store_preds)
-                )
-                if ".and." in opcode or opcode.endswith(".and"):
-                    if p4_direct_ok:
-                        valid_direct_store_preds.update(ps.dst_regs)
-                    else:
-                        valid_direct_store_preds.difference_update(ps.dst_regs)
-                    valid_skip_preds.difference_update(ps.dst_regs)
-                elif ".or." in opcode or opcode.endswith(".or"):
-                    if p4_skip_ok:
-                        valid_skip_preds.update(ps.dst_regs)
-                    else:
-                        valid_skip_preds.difference_update(ps.dst_regs)
-                    valid_direct_store_preds.difference_update(ps.dst_regs)
-                else:
-                    valid_skip_preds.difference_update(ps.dst_regs)
-                    valid_direct_store_preds.difference_update(ps.dst_regs)
-            else:
-                valid_skip_preds.update(ps.dst_regs)
-                valid_direct_store_preds.update(ps.dst_regs)
-        elif opcode == "or.pred":
-            src_ok = len(ps.raw_operands) >= 3 and all(
-                (ra := _normalize_reg_atom(op)) is not None and ra in valid_skip_preds
-                for op in ps.raw_operands[1:]
-            )
-            if src_ok:
-                valid_skip_preds.update(ps.dst_regs)
-            else:
-                valid_skip_preds.difference_update(ps.dst_regs)
-            valid_direct_store_preds.difference_update(ps.dst_regs)
-        elif opcode == "and.pred":
-            src_ok = len(ps.raw_operands) >= 3 and all(
-                (ra := _normalize_reg_atom(op)) is not None and ra in valid_direct_store_preds
-                for op in ps.raw_operands[1:]
-            )
-            if src_ok:
-                valid_direct_store_preds.update(ps.dst_regs)
-            else:
-                valid_direct_store_preds.difference_update(ps.dst_regs)
-            valid_skip_preds.difference_update(ps.dst_regs)
-        elif opcode == "xor.pred":
-            valid_skip_preds.difference_update(ps.dst_regs)
-            valid_direct_store_preds.difference_update(ps.dst_regs)
-        elif opcode == "not.pred":
-            ra = _normalize_reg_atom(ps.raw_operands[1]) if len(ps.raw_operands) >= 2 else None
-            in_skip = ra is not None and ra in valid_skip_preds
-            in_direct = ra is not None and ra in valid_direct_store_preds
-            if in_direct:
-                valid_skip_preds.update(ps.dst_regs)
-            else:
-                valid_skip_preds.difference_update(ps.dst_regs)
-            if in_skip:
-                valid_direct_store_preds.update(ps.dst_regs)
-            else:
-                valid_direct_store_preds.difference_update(ps.dst_regs)
-        elif opcode == "mov.pred":
-            ra = _normalize_reg_atom(ps.raw_operands[1]) if len(ps.raw_operands) >= 2 else None
-            in_skip = ra is not None and ra in valid_skip_preds
-            in_direct = ra is not None and ra in valid_direct_store_preds
-            if in_skip:
-                valid_skip_preds.update(ps.dst_regs)
-            else:
-                valid_skip_preds.difference_update(ps.dst_regs)
-            if in_direct:
-                valid_direct_store_preds.update(ps.dst_regs)
-            else:
-                valid_direct_store_preds.difference_update(ps.dst_regs)
-        elif ps.dst_regs:
-            valid_skip_preds.difference_update(ps.dst_regs)
-            valid_direct_store_preds.difference_update(ps.dst_regs)
 
         # Track CFG guard edges for global stores (evaluated via forward reachability after loop)
         if pred_is_valid_skip and _RET_OR_EXIT_OP_RE.match(opcode):

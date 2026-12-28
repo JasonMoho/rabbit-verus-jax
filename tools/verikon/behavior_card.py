@@ -96,29 +96,54 @@ def build_behavior_card(
                 else:
                     no_decreases_details.append(str(item))
 
-    for fw, rep in sorted(va_map.items()):
-        th = (rep.get("surfaces") or {}).get("trust_hygiene") or {}
-        total_new_escapes += int(th.get("new_escape_hatches", 0))
-        if "head_summary" in rep and isinstance(rep["head_summary"], Mapping) and fw not in summaries:
-            hs = rep["head_summary"]
-            if "no_decreases_clauses" in hs:
-                no_decreases_count = (no_decreases_count or 0) + int(hs["no_decreases_clauses"])
-                for item in (hs.get("no_decreases_details") or []):
-                    if isinstance(item, Mapping):
-                        no_decreases_details.append(f"{item.get('file', '?')}:{item.get('line', '?')}")
-            if "escapes_total" in hs:
-                total_existing_escapes = (total_existing_escapes or 0) + int(hs["escapes_total"])
+    def _extract_int_or_len(val: Any) -> Optional[int]:
+        if isinstance(val, bool) or val is None:
+            return None
+        if isinstance(val, int):
+            return val
+        if isinstance(val, (list, tuple)):
+            return len(val)
+        return None
 
-    for fw, hs in sorted(summaries.items()):
-        if "no_decreases_clauses" in hs:
-            no_decreases_count = (no_decreases_count or 0) + int(hs["no_decreases_clauses"])
-            for item in (hs.get("no_decreases_details") or []):
+    def _absorb_proved_summary(hs: Mapping[str, Any]) -> None:
+        nonlocal no_decreases_count, total_existing_escapes
+        nd_raw = hs.get("no_decreases_clauses")
+        if nd_raw is None:
+            nd_raw = hs.get("exec_allows_no_decreases_clause")
+        nd_n = _extract_int_or_len(nd_raw)
+        if nd_n is not None:
+            no_decreases_count = (no_decreases_count or 0) + nd_n
+            det_list = hs.get("no_decreases_details") or (nd_raw if isinstance(nd_raw, (list, tuple)) else [])
+            for item in det_list:
                 if isinstance(item, Mapping):
                     no_decreases_details.append(f"{item.get('file', '?')}:{item.get('line', '?')}")
                 else:
                     no_decreases_details.append(str(item))
-        if "escapes_total" in hs:
-            total_existing_escapes = (total_existing_escapes or 0) + int(hs["escapes_total"])
+        esc_n = _extract_int_or_len(hs.get("escapes_total"))
+        if esc_n is not None:
+            total_existing_escapes = (total_existing_escapes or 0) + esc_n
+
+    for fw, rep in sorted(va_map.items()):
+        if not isinstance(rep, Mapping):
+            continue
+        th = (rep.get("surfaces") or {}).get("trust_hygiene") or {}
+        if isinstance(th, Mapping):
+            total_new_escapes += int(th.get("new_escape_hatches", 0))
+        if fw not in summaries:
+            hs_cand = rep.get("head_summary")
+            if isinstance(hs_cand, Mapping):
+                _absorb_proved_summary(hs_cand)
+            else:
+                # Extract directly from top-level `verus_audit` report or `surfaces.trust_hygiene`
+                src_map: Dict[str, Any] = {}
+                if isinstance(th, Mapping):
+                    src_map.update(th)
+                src_map.update(rep)
+                _absorb_proved_summary(src_map)
+
+    for fw, hs in sorted(summaries.items()):
+        if isinstance(hs, Mapping):
+            _absorb_proved_summary(hs)
 
     has_escape_blocker = (
         total_new_escapes > 0
@@ -169,15 +194,24 @@ def build_behavior_card(
     # 2. ASSUMED (Trusted Boundary)
     # ------------------------------------------------------------------
     project_axioms: List[Dict[str, Any]] = []
+    project_axioms_raw_count: Optional[int] = None
     std_axioms_count: Optional[int] = None
     unverified_glue_files: List[str] = []
     glue_count_from_summary: Optional[int] = None
 
     def _absorb_audit_summary(fw_name: str, hs: Mapping[str, Any]) -> None:
-        nonlocal std_axioms_count, glue_count_from_summary
-        if "std_axioms" in hs:
-            std_axioms_count = (std_axioms_count or 0) + int(hs["std_axioms"])
-        for ax in (hs.get("project_trusted_axiom_details") or []):
+        nonlocal project_axioms_raw_count, std_axioms_count, glue_count_from_summary
+        sa_n = _extract_int_or_len(hs.get("std_axioms"))
+        if sa_n is not None:
+            std_axioms_count = (std_axioms_count or 0) + sa_n
+        pa_raw = hs.get("project_trusted_axioms")
+        pa_n = _extract_int_or_len(pa_raw)
+        if pa_n is not None:
+            project_axioms_raw_count = (project_axioms_raw_count or 0) + pa_n
+        pa_details = hs.get("project_trusted_axiom_details")
+        if not pa_details and isinstance(pa_raw, (list, tuple)):
+            pa_details = pa_raw
+        for ax in (pa_details or []):
             if isinstance(ax, Mapping):
                 fpath = str(ax.get("file", "?"))
                 line = ax.get("line", "?")
@@ -189,7 +223,7 @@ def build_behavior_card(
                     "target": tgt,
                     "loc": f"{fpath}:{line}",
                 })
-        if "unverified_glue_files" in hs and isinstance(hs["unverified_glue_files"], Sequence):
+        if "unverified_glue_files" in hs and isinstance(hs["unverified_glue_files"], Sequence) and not isinstance(hs["unverified_glue_files"], (str, bytes)):
             for gf in hs["unverified_glue_files"]:
                 if str(gf) not in unverified_glue_files:
                     unverified_glue_files.append(str(gf))
@@ -197,11 +231,23 @@ def build_behavior_card(
             glue_count_from_summary = (glue_count_from_summary or 0) + int(hs["unverified_glue_count"])
 
     for fw, hs in sorted(summaries.items()):
-        _absorb_audit_summary(fw, hs)
+        if isinstance(hs, Mapping):
+            _absorb_audit_summary(fw, hs)
 
     for fw, rep in sorted(va_map.items()):
-        if "head_summary" in rep and isinstance(rep["head_summary"], Mapping) and fw not in summaries:
-            _absorb_audit_summary(fw, rep["head_summary"])
+        if not isinstance(rep, Mapping):
+            continue
+        if fw not in summaries:
+            hs_cand = rep.get("head_summary")
+            if isinstance(hs_cand, Mapping):
+                _absorb_audit_summary(fw, hs_cand)
+            else:
+                th = (rep.get("surfaces") or {}).get("trust_hygiene") or {}
+                src_map_a: Dict[str, Any] = {}
+                if isinstance(th, Mapping):
+                    src_map_a.update(th)
+                src_map_a.update(rep)
+                _absorb_audit_summary(fw, src_map_a)
         ovb = (rep.get("surfaces") or {}).get("outside_verus_boundary") or {}
         for bucket in ("unverified_rs", "high", "medium"):
             for fp in (ovb.get(bucket) or []):
@@ -209,7 +255,9 @@ def build_behavior_card(
                     unverified_glue_files.append(str(fp))
 
     project_axioms_count: Optional[int]
-    if summaries or any("head_summary" in rep for rep in va_map.values()):
+    if project_axioms_raw_count is not None:
+        project_axioms_count = max(project_axioms_raw_count, len(project_axioms))
+    elif summaries or any(isinstance(rep, Mapping) and "head_summary" in rep for rep in va_map.values()):
         project_axioms_count = len(project_axioms)
     else:
         project_axioms_count = None
@@ -232,7 +280,10 @@ def build_behavior_card(
             for a in project_axioms[:6]
         )
         more = f" (+{project_axioms_count - 6} more)" if project_axioms_count > 6 else ""
-        assumed_bullets.append(f"`project_trusted_axioms`: {project_axioms_count} — {locs}{more}")
+        if locs:
+            assumed_bullets.append(f"`project_trusted_axioms`: {project_axioms_count} — {locs}{more}")
+        else:
+            assumed_bullets.append(f"`project_trusted_axioms`: {project_axioms_count}")
 
     if std_axioms_count is None:
         assumed_bullets.append("`std_axioms`: unknown (source audit not attached)")
@@ -471,7 +522,7 @@ def build_behavior_card(
 
     # Dedicated-hardware wall-clock speedup not measured
     if fws and not cmp_map:
-        _add_unknown("Dedicated-hardware wall-clock speedup (`hepqual compare`) not measured")
+        _add_unknown("Dedicated-hardware wall-clock speedup (`verikon compare`) not measured")
 
     # Caller-provided explicit untested items
     for item in (untested_items or []):

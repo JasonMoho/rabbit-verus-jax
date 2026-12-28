@@ -4,14 +4,30 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
-from .adapters import load_adapters
 from .audit import audit_directory, summarize_audit
 from .guards import check_waivers
 from .lean_check import resolve_lean_dir, scan_lean_tree
 from .paths import active_manifest, detect_standalone_framework, framework_config, framework_root, repo_root
-from .perf import load_perf_contract
+
+
+def _load_perf_policy_summary(fw: str, cfg: Any, root: Path) -> Tuple[str, Dict[str, float]]:
+    """Read `(workload, structural_max)` from policy JSON using pure stdlib (zero numpy)."""
+    p: Optional[Path] = None
+    if cfg is not None and cfg.policy:
+        p = cfg.policy_path(root)
+    if p is None:
+        p = Path(__file__).resolve().parent / "policies" / f"{fw}.json"
+    if not p.is_file():
+        return f"{fw}.default.v1", {}
+    try:
+        raw = json.loads(p.read_text(encoding="utf-8"))
+        workload = str(raw.get("workload", f"{fw}.default.v1"))
+        smax = {str(k): float(v) for k, v in (raw.get("structural_max") or {}).items()}
+        return workload, smax
+    except Exception:
+        return f"{fw}.default.v1", {}
 
 
 def _verus_audit_summary(fw_dir: Path) -> Optional[Dict[str, Any]]:
@@ -56,25 +72,31 @@ def collect_repo_status(framework: str = "all") -> Dict[str, Any]:
     root = repo_root()
     manifest = active_manifest(root)
     standalone = detect_standalone_framework(root)
-    adapters = load_adapters()
     if standalone is not None:
         names = [standalone] if framework in ("all", standalone) else [framework]
     elif manifest is not None and framework == "all":
         names = list(manifest.frameworks.keys())
+    elif framework != "all":
+        names = [framework]
     else:
-        names = list(adapters.keys()) if framework == "all" else [framework]
+        try:
+            from .adapters import load_adapters
+            names = list(load_adapters().keys())
+        except Exception:
+            names = []
 
     waiver_chk = check_waivers()
     rows: List[Dict[str, Any]] = []
     lean_scan_cache: Dict[Path, Dict[str, Any]] = {}
     unique_lean_summaries: Dict[str, Dict[str, Any]] = {}
+    lean_dir_users: Dict[str, List[str]] = {}
     for fw in names:
         fw_dir = framework_root(fw, root=root)
         if fw_dir is None:
             continue
         cfg = framework_config(fw, root=root)
         aud = _verus_audit_summary(fw_dir)
-        pol = load_perf_contract(fw)
+        pol_workload, pol_smax = _load_perf_policy_summary(fw, cfg, root)
         slug = "guinea_pig" if fw == "guinea-pig" else fw
         if cfg is not None:
             docs_dir = cfg.docs_path(root)
@@ -92,12 +114,15 @@ def collect_repo_status(framework: str = "all") -> Dict[str, Any]:
                 pass
 
         lean_summary: Optional[Dict[str, Any]] = None
+        lean_key: Optional[str] = None
         if cfg is not None and cfg.lean_dir:
             l_dir = resolve_lean_dir(root, fw_dir, cfg.lean_dir)
             if l_dir is None or not l_dir.exists():
+                lean_key = str((root / cfg.lean_dir).resolve())
                 lean_summary = {
                     "configured": True,
                     "lean_dir": cfg.lean_dir,
+                    "resolved_dir": lean_key,
                     "theorems": 0,
                     "files": 0,
                     "sorry_count": 0,
@@ -105,14 +130,17 @@ def collect_repo_status(framework: str = "all") -> Dict[str, Any]:
                     "custom_axiom_count": 0,
                     "status": "FAIL",
                 }
-                unique_lean_summaries[cfg.lean_dir] = lean_summary
+                unique_lean_summaries[lean_key] = lean_summary
             else:
-                if l_dir not in lean_scan_cache:
-                    lean_scan_cache[l_dir] = scan_lean_tree(l_dir)
-                sc = lean_scan_cache[l_dir]
+                resolved_l = l_dir.resolve()
+                lean_key = str(resolved_l)
+                if resolved_l not in lean_scan_cache:
+                    lean_scan_cache[resolved_l] = scan_lean_tree(resolved_l)
+                sc = lean_scan_cache[resolved_l]
                 lean_summary = {
                     "configured": True,
                     "lean_dir": cfg.lean_dir,
+                    "resolved_dir": lean_key,
                     "theorems": int(sc["theorems"]),
                     "files": int(sc["files"]),
                     "sorry_count": int(sc["sorry_count"]),
@@ -120,7 +148,8 @@ def collect_repo_status(framework: str = "all") -> Dict[str, Any]:
                     "custom_axiom_count": int(sc["custom_axiom_count"]),
                     "status": "PASS" if sc["clean"] else "FAIL",
                 }
-                unique_lean_summaries[str(l_dir)] = lean_summary
+                unique_lean_summaries[lean_key] = lean_summary
+            lean_dir_users.setdefault(lean_key, []).append(fw)
 
         esc_counts = aud.get("escape_counts", {}) if aud else {}
         proof_bypasses = sum(int(v) for k, v in esc_counts.items() if k != "unsafe_in_verus") if aud else None
@@ -135,12 +164,21 @@ def collect_repo_status(framework: str = "all") -> Dict[str, Any]:
             "unsafe_in_verus": int(esc_counts.get("unsafe_in_verus", 0)) if aud else 0,
             "lean": lean_summary,
             "native_artifact": _native_status(fw, fw_dir, native_glob),
-            "policy_workload": pol.workload,
-            "policy_structural_max": dict(pol.structural_max),
+            "policy_workload": pol_workload,
+            "policy_structural_max": dict(pol_smax),
             "docs_guide": str((docs_dir / "README.md").relative_to(root)) if (docs_dir / "README.md").is_file() else "",
             "trust_guide": str((docs_dir / "TRUST.md").relative_to(root)) if (docs_dir / "TRUST.md").is_file() else "",
             "parity_snapshot": parity_summary,
         })
+
+    # Annotate shared lean_dir rows so per-target display clearly notes deduplicated sharing
+    for row in rows:
+        lr = row.get("lean")
+        if isinstance(lr, dict):
+            lk = str(lr.get("resolved_dir") or lr.get("lean_dir") or "")
+            users = lean_dir_users.get(lk, [])
+            if len(users) > 1:
+                lr["shared_with"] = [u for u in users if u != row["framework"]]
 
     repo_lean: Optional[Dict[str, Any]] = None
     if unique_lean_summaries:
@@ -152,6 +190,7 @@ def collect_repo_status(framework: str = "all") -> Dict[str, Any]:
             "sorry_count": sum(int(v["sorry_count"]) for v in vals),
             "admit_count": sum(int(v["admit_count"]) for v in vals),
             "custom_axiom_count": sum(int(v["custom_axiom_count"]) for v in vals),
+            "unique_dirs": len(unique_lean_summaries),
             "status": "PASS" if all_ok else "FAIL",
         }
 
@@ -196,8 +235,9 @@ def render_status_text(status: Dict[str, Any], *, brand: str = "hepqual") -> str
         lines.append(f"  Verus proofs: {v_str}")
         if isinstance(r.get("lean"), dict):
             lr = r["lean"]
+            shared_note = f" (shared: {lr['lean_dir']})" if lr.get("shared_with") else ""
             lines.append(
-                f"  Lean 4:       {lr['theorems']} theorems, {lr['sorry_count']} sorry ({lr['files']} files) [{lr['status']}]"
+                f"  Lean 4:       {lr['theorems']} theorems, {lr['sorry_count']} sorry ({lr['files']} files){shared_note} [{lr['status']}]"
             )
         lines.append(f"  Native core:  {r['native_artifact']}")
         if r["policy_structural_max"]:

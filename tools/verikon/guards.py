@@ -76,6 +76,48 @@ _ALLOWED_CALL_PREFIXES = (
 )
 
 
+_ALLOWED_BARE_CALLS = frozenset({
+    "float",
+    "int",
+    "max",
+    "min",
+    "abs",
+    "tuple",
+    "len",
+})
+_ALLOWED_ATTR_PREFIXES = tuple(p for p in _ALLOWED_CALL_PREFIXES if p.endswith("."))
+_ALLOWED_ARRAY_METHODS = frozenset({
+    "astype",
+    "reshape",
+    "transpose",
+    "squeeze",
+    "ravel",
+})
+_ALLOWED_AT_METHODS = frozenset({
+    "add",
+    "set",
+    "multiply",
+    "min",
+    "max",
+})
+_FORBIDDEN_BUILTIN_CALLS = frozenset({
+    "eval",
+    "exec",
+    "open",
+    "__import__",
+    "setattr",
+    "delattr",
+    "getattr",
+    "globals",
+    "locals",
+    "vars",
+    "compile",
+    "breakpoint",
+    "input",
+    "print",
+})
+
+
 def _call_name(node: ast.Call) -> str:
     fn = node.func
     parts: List[str] = []
@@ -87,8 +129,34 @@ def _call_name(node: ast.Call) -> str:
     return ".".join(reversed(parts))
 
 
-def canonical_kernel_graph_digest(fn_node: ast.FunctionDef) -> Tuple[str, List[str]]:
+def _is_allowed_kernel_call(node: ast.Call, defined_funcs: Set[str]) -> bool:
+    """Allow only `_ALLOWED_CALL_PREFIXES`, safe pure JAX array methods, and same-module helpers."""
+    fn = node.func
+    if isinstance(fn, ast.Name):
+        return fn.id in _ALLOWED_BARE_CALLS or fn.id in defined_funcs
+    if isinstance(fn, ast.Attribute):
+        cname = _call_name(node)
+        if cname.startswith(_ALLOWED_ATTR_PREFIXES):
+            return True
+        if fn.attr in _ALLOWED_ARRAY_METHODS:
+            return True
+        if (
+            fn.attr in _ALLOWED_AT_METHODS
+            and isinstance(fn.value, ast.Subscript)
+            and isinstance(fn.value.value, ast.Attribute)
+            and fn.value.value.attr == "at"
+        ):
+            return True
+    return False
+
+
+def canonical_kernel_graph_digest(
+    fn_node: ast.FunctionDef,
+    *,
+    defined_funcs: Optional[Set[str]] = None,
+) -> Tuple[str, List[str]]:
     """Independently parse a restricted Verus-emitted JAX kernel into a canonical op-graph digest."""
+    allowed_helpers: Set[str] = set(defined_funcs) if defined_funcs is not None else set()
     violations: List[str] = []
     tokens: List[str] = [f"fn:{fn_node.name}({','.join(a.arg for a in fn_node.args.args)})"]
 
@@ -103,14 +171,10 @@ def canonical_kernel_graph_digest(fn_node: ast.FunctionDef) -> Tuple[str, List[s
                     violations.append(f"{fn_node.name}: disallowed AST node {type(sub).__name__}")
                 if isinstance(sub, ast.Call):
                     cname = _call_name(sub)
-                    if not (
-                        cname.startswith(_ALLOWED_CALL_PREFIXES)
-                        or cname.startswith("_")
-                        or cname.isidentifier()
-                    ):
-                        violations.append(f"{fn_node.name}: disallowed call target {cname!r}")
-                    if cname in ("eval", "exec", "open", "__import__", "setattr", "delattr", "print"):
+                    if cname in _FORBIDDEN_BUILTIN_CALLS:
                         violations.append(f"{fn_node.name}: forbidden builtin call {cname!r}")
+                    elif not _is_allowed_kernel_call(sub, allowed_helpers):
+                        violations.append(f"{fn_node.name}: disallowed call target {cname!r}")
             tokens.append(ast.dump(stmt, include_attributes=False))
         else:
             violations.append(f"{fn_node.name}: disallowed statement {type(stmt).__name__} (expected pure SSA Assign/Return)")
@@ -131,12 +195,15 @@ def check_emit_jax_translation(kernel_files: Sequence[Path]) -> CheckResult:
             continue
         src = kpath.read_text(encoding="utf-8")
         tree = ast.parse(src, filename=str(kpath))
+        defined_funcs: Set[str] = {
+            node.name for node in tree.body if isinstance(node, ast.FunctionDef)
+        }
         file_fns = 0
         for node in tree.body:
             if isinstance(node, ast.FunctionDef) and not node.name.startswith("_"):
                 file_fns += 1
                 total_fns += 1
-                dig, errs = canonical_kernel_graph_digest(node)
+                dig, errs = canonical_kernel_graph_digest(node, defined_funcs=defined_funcs)
                 digests[f"{kpath.parent.name}:{node.name}"] = dig
                 violations.extend(errs)
         if file_fns == 0:
@@ -843,3 +910,130 @@ def run_all_guards(
     if eff_ptx:
         results.append(check_ptx_guard(eff_ptx))
     return results
+
+
+def resolve_guard_verdict(
+    base_verdict: str,
+    unverified_backends: Sequence[str],
+    *,
+    strict: bool = False,
+) -> Tuple[str, bool]:
+    """Compute a consistent `(verdict, pass)` pair — NEVER emitting `verdict='PASS'` with `pass=False`.
+
+    - Any failing check -> `(base_verdict, False)`
+    - All static checks pass + `unverified_backends` non-empty:
+      * `strict=True` -> `("FAIL", False)`
+      * `strict=False` -> `("STATIC_PASS", True)`
+    - All checks pass + `unverified_backends` empty -> `("PASS", True)`
+    """
+    if base_verdict != "PASS":
+        return base_verdict, False
+    if unverified_backends:
+        if strict:
+            return "FAIL", False
+        return "STATIC_PASS", True
+    return "PASS", True
+
+
+def build_guard_json_report(
+    *,
+    framework: str,
+    checks: Sequence[CheckResult],
+    unverified_backends: Sequence[str],
+    base_verdict: str,
+    git_revision: str,
+    worktree_dirty: bool,
+    strict: bool = False,
+) -> Dict[str, Any]:
+    """Build a canonical, contradiction-free JSON guard report."""
+    eff_verdict, guard_pass = resolve_guard_verdict(
+        base_verdict, unverified_backends, strict=strict
+    )
+    return {
+        "schema": 1,
+        "kind": "guard",
+        "framework": framework,
+        "git_revision": git_revision,
+        "worktree_dirty": worktree_dirty,
+        "unverified_backends": list(unverified_backends),
+        "verdict": eff_verdict,
+        "pass": guard_pass,
+        "checks": [c.to_dict() for c in checks],
+    }
+
+
+def render_guard_sarif(
+    checks: Sequence[CheckResult],
+    *,
+    unverified_backends: Sequence[str] = (),
+    strict: bool = False,
+    version: str = "1.2.0",
+) -> Dict[str, Any]:
+    """Render Verikon guard results as a valid SARIF 2.1.0 document."""
+    rules_by_id: Dict[str, Dict[str, Any]] = {}
+    sarif_results: List[Dict[str, Any]] = []
+
+    for c in checks:
+        if c.name not in rules_by_id:
+            rules_by_id[c.name] = {
+                "id": c.name,
+                "shortDescription": {"text": c.name},
+            }
+        if c.verdict != "PASS":
+            level = "warning" if c.verdict in ("MISSING_EVIDENCE", "INCONCLUSIVE") else "error"
+            entry: Dict[str, Any] = {
+                "ruleId": c.name,
+                "level": level,
+                "message": {"text": c.detail or f"{c.name} returned {c.verdict}"},
+            }
+            metrics = c.metrics or {}
+            uri = ""
+            if isinstance(metrics.get("missing_path"), str):
+                uri = metrics["missing_path"]
+            elif isinstance(metrics.get("audited_paths"), list) and metrics["audited_paths"]:
+                uri = str(metrics["audited_paths"][0])
+            elif isinstance(metrics.get("files"), list) and metrics["files"]:
+                first_f = metrics["files"][0]
+                if isinstance(first_f, dict) and isinstance(first_f.get("source"), str):
+                    uri = first_f["source"]
+                elif isinstance(first_f, str):
+                    uri = first_f
+            if uri:
+                entry["locations"] = [
+                    {"physicalLocation": {"artifactLocation": {"uri": uri}}}
+                ]
+            sarif_results.append(entry)
+
+    if unverified_backends:
+        rules_by_id.setdefault(
+            "unverified_backends",
+            {
+                "id": "unverified_backends",
+                "shortDescription": {"text": "Declared manifest backends not verified in this guard run"},
+            },
+        )
+        sarif_results.append({
+            "ruleId": "unverified_backends",
+            "level": "error" if strict else "warning",
+            "message": {
+                "text": f"Unverified declared backends: {', '.join(unverified_backends)}"
+            },
+        })
+
+    return {
+        "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+        "version": "2.1.0",
+        "runs": [
+            {
+                "tool": {
+                    "driver": {
+                        "name": "Verikon",
+                        "version": version,
+                        "informationUri": "https://github.com/verikon-dev/verikon",
+                        "rules": [rules_by_id[k] for k in sorted(rules_by_id)],
+                    }
+                },
+                "results": sarif_results,
+            }
+        ],
+    }

@@ -3,34 +3,24 @@
 from __future__ import annotations
 
 import argparse
+import difflib
 import json
+import re
 import sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-import numpy as np
-
 from .adapters import load_adapters_checked
 from .audit import audit_directory, check_docs_tree, explain_symbol, format_explain_text, load_parity_report, write_docs_tree
-from .bench import run_measured_bench
-from .check import run_unified_check
-from .compare import compare_profiles
-from .config import ManifestError
+from .config import ManifestError, _parse_toml_fallback, validate_manifest_dict
 from .contracts import CheckResult, FrameworkSpec, MissingArtifactError, Target
-from .delta import capture_scenario_snapshot, compare_snapshots, run_git_delta
 from .diff_coverage import DiffCoverageError, evaluate_diff_coverage
-from .doctor import render_doctor_text, run_doctor
-from .fuzz import run_fault_injection, run_trajectory_fuzz
 from .guards import run_all_guards
 from .hardware import detect_hardware_fingerprint, qualify_full_executables, target_matches_runtime
-from .mine import MineError, ParamSpec, make_command_runner, mine_legacy_oracle
-from .numerics import check_derivative_identities, multi_scale_taylor_check
 from .paths import active_manifest, detect_standalone_framework, framework_config, framework_root, repo_root
-from .perf import run_structural_perf
 from .receipts import _git_out, build_receipt, combine_verdicts, compute_source_identity, save_receipt, verify_receipt
 from .remote import RemoteError, build_remote_plan, execute_remote, format_remote_plan
-from .review import build_review_manifest, render_compact_card, render_review_html
-from .scaffold import capture_oracle, init_repo, replay_oracle
+from .review import build_review_manifest, render_compact_card, render_review_html, render_review_text
 from .status import collect_repo_status, render_status_text
 from .typed_cuts import (
     TypedCutValidationError,
@@ -55,6 +45,37 @@ def _load_adapters_or_exit() -> Tuple[Dict[str, FrameworkSpec], Dict[str, str]]:
     return load_adapters_checked(repo_root())
 
 
+def migrate_manifest_text(raw_text: str) -> Tuple[str, List[str]]:
+    """Convert legacy `[frameworks.*]` / `ratchets` manifest syntax into canonical `[targets.*]` / `max_lines`."""
+    changes: List[str] = []
+    out_lines: List[str] = []
+    for idx, line in enumerate(raw_text.splitlines(keepends=True), start=1):
+        new_line = line
+        m_fw = re.match(r"^(\s*)\[frameworks(\.[^\]]+)\](.*)$", new_line, flags=re.DOTALL)
+        if m_fw:
+            new_line = f"{m_fw.group(1)}[targets{m_fw.group(2)}]{m_fw.group(3)}"
+            changes.append(f"L{idx}: [frameworks.*] -> [targets.*]")
+        m_rat_hdr = re.match(r"^(\s*\[(?:targets|frameworks)\.[^\]]+)\.ratchets(\s*\].*)$", new_line, flags=re.DOTALL)
+        if m_rat_hdr:
+            new_line = f"{m_rat_hdr.group(1)}.max_lines{m_rat_hdr.group(2)}"
+            changes.append(f"L{idx}: .ratchets] -> .max_lines]")
+        m_rat_inline = re.match(r"^(\s*)ratchets(\s*=\s*\{.*)$", new_line, flags=re.DOTALL)
+        if m_rat_inline:
+            new_line = f"{m_rat_inline.group(1)}max_lines{m_rat_inline.group(2)}"
+            changes.append(f"L{idx}: ratchets = {{...}} -> max_lines = {{...}}")
+        out_lines.append(new_line)
+    return "".join(out_lines), changes
+
+
+def _validate_toml_text(toml_text: str, source: str) -> List[str]:
+    try:
+        import tomllib  # type: ignore[import-not-found]
+        raw = tomllib.loads(toml_text)
+    except ImportError:
+        raw = _parse_toml_fallback(toml_text)
+    return validate_manifest_dict(raw, source=source)
+
+
 def qualify_framework(
     spec: FrameworkSpec,
     target: Target,
@@ -65,6 +86,11 @@ def qualify_framework(
     sign_key: Optional[Path] = None,
     profile_name: Optional[str] = None,
 ) -> Any:
+    import numpy as np
+
+    from .fuzz import run_fault_injection, run_trajectory_fuzz
+    from .numerics import check_derivative_identities, multi_scale_taylor_check
+
     hw = detect_hardware_fingerprint()
     checks: List[CheckResult] = []
     exec_configs: List[Dict[str, Any]] = []
@@ -263,6 +289,24 @@ def main(argv: Optional[Sequence[str]] = None, *, prog: str = "verikon") -> int:
     # `verify <receipt.json>` which verifies canonical receipt digests.)
     raw_argv = list(sys.argv[1:] if argv is None else argv)
     if raw_argv:
+        if raw_argv[0] == "ir-check":
+            try:
+                from . import ir_check as _ir_check  # type: ignore[attr-defined]
+            except ImportError as exc:
+                if any(f in ("-h", "--help") for f in raw_argv[1:]):
+                    print(f"usage: {prog} ir-check [options]")
+                    print("Verify Verikon IR backend parity & FP64/AD contracts (requires verikon.ir_check + numpy).")
+                    return 0
+                print(
+                    f"ERROR: `{prog} ir-check` unavailable ({exc}).",
+                    file=sys.stderr,
+                )
+                return 2
+            ir_main = getattr(_ir_check, "main", None)
+            if not callable(ir_main):
+                print("ERROR: `verikon.ir_check` does not expose a callable `main(argv)` entry point.", file=sys.stderr)
+                return 2
+            return int(ir_main(raw_argv[1:]))
         if raw_argv[0] == "thresholds":
             raw_argv[0] = "cuts"
         elif raw_argv[0] == "ref" and len(raw_argv) >= 2:
@@ -361,12 +405,14 @@ def main(argv: Optional[Sequence[str]] = None, *, prog: str = "verikon") -> int:
     p_guard = sub.add_parser("guard", help="Run boundary guards (auto-selected from declared backends via --auto, or explicit flags)")
     p_guard.add_argument("--framework", default="all", help="Framework scope or 'all'")
     p_guard.add_argument("--auto", action="store_true", help="Auto-select all guards matching `backends` / `ptx_paths` in verikon.toml")
+    p_guard.add_argument("--strict", action="store_true", help="Fail closed if any declared backend remains unverified")
     p_guard.add_argument("--ad-fuzz", action="store_true", help="Also probe all emitted JAX kernels & AD-singularity corners")
     p_guard.add_argument("--fp-bounds", action="store_true", help="Also run outward-rounded Interval-Taylor FP64 rounding & quantization sensitivity guards")
     p_guard.add_argument("--hlo", action="store_true", help="Also run static XLA HLO precision, mixed-dtype dot, and compiled VRAM temp-buffer audit")
     p_guard.add_argument("--ffi-gen", action="store_true", help="Also run single-spec verus_ffi_gen Rust/C++17/Python/nm byte-verification guard")
     p_guard.add_argument("--ptx", type=Path, nargs="+", default=None, help="Audit one or more compiled NVIDIA .ptx files or directories for FP64 precision, fast-math, spills, and barrier safety")
-    p_guard.add_argument("--json", action="store_true")
+    p_guard.add_argument("--format", choices=["text", "json", "sarif"], default="text", help="Output format (default: text)")
+    p_guard.add_argument("--json", action="store_true", help="Alias for --format json")
 
     p_ver = sub.add_parser("verify", help="Verify canonical sha256 digest of a saved receipt")
     p_ver.add_argument("receipt_path", type=Path)
@@ -415,7 +461,7 @@ def main(argv: Optional[Sequence[str]] = None, *, prog: str = "verikon") -> int:
     p_del.add_argument("--receipt", type=Path, default=None, help="Output path for delta receipt JSON")
     p_del.add_argument("--json", action="store_true")
 
-    p_rev = sub.add_parser("review", help="Aggregate verus-audit & verikon receipts into a PR Review Card (Markdown or HTML)")
+    p_rev = sub.add_parser("review", help="Aggregate verus-audit & verikon receipts into a PR Review Card (Markdown, HTML, JSON, or text)")
     p_rev.add_argument("--base", required=True, help="Base git revision")
     p_rev.add_argument("--head", default="WORKTREE", help="Head git revision or WORKTREE")
     p_rev.add_argument("--repo", type=Path, default=None)
@@ -425,7 +471,11 @@ def main(argv: Optional[Sequence[str]] = None, *, prog: str = "verikon") -> int:
     p_rev.add_argument("--summary-file", type=Path, default=None)
     p_rev.add_argument("--pr-url", default=None, help="Optional GitHub PR URL for direct #diff-<sha256> jump links")
     p_rev.add_argument("--report-url", default=None, help="Optional URL to uploaded interactive HTML review report")
-    p_rev.add_argument("--format", choices=["markdown", "html", "json"], default="markdown", help="Stdout output format (default: markdown)")
+    p_rev.add_argument("--format", choices=["markdown", "html", "json", "text"], default="markdown", help="Output format (default: markdown)")
+    p_rev.add_argument("--markdown", action="store_true", help="Alias for --format markdown")
+    p_rev.add_argument("--html", action="store_true", help="Alias for --format html")
+    p_rev.add_argument("--json", action="store_true", help="Alias for --format json")
+    p_rev.add_argument("--out", type=Path, default=None, help="Write output in the selected format to PATH")
     p_rev.add_argument("--json-out", type=Path, default=None)
     p_rev.add_argument("--markdown-out", type=Path, default=None)
     p_rev.add_argument("--html-out", type=Path, default=None)
@@ -479,6 +529,20 @@ def main(argv: Optional[Sequence[str]] = None, *, prog: str = "verikon") -> int:
 
     p_plug = sub.add_parser("plugins", help="List available Verikon domain plugins and show active repo domain")
     p_plug.add_argument("--json", action="store_true", help="Emit structured JSON output")
+
+    p_mig = sub.add_parser(
+        "migrate",
+        help="Migrate legacy `[frameworks.*]`/`ratchets`/`hepqual.toml` manifests to canonical `[targets.*]`/`max_lines`/`verikon.toml`",
+    )
+    p_mig.add_argument("--path", type=Path, default=None, help="Repository directory (defaults to auto-detected repo root)")
+    p_mig.add_argument("--write", action="store_true", help="Write canonical `verikon.toml` in place (dry-run by default)")
+    p_mig.add_argument("--json", action="store_true", help="Emit structured JSON migration report")
+
+    p_ir = sub.add_parser(
+        "ir-check",
+        help="Verify Verikon IR files against domain and FP64/AD contracts (lazy-loads verikon.ir_check)",
+    )
+    p_ir.add_argument("ir_args", nargs=argparse.REMAINDER, help="Arguments forwarded to verikon.ir_check")
 
     p_dc = sub.add_parser(
         "diff-coverage",
@@ -557,7 +621,59 @@ def main(argv: Optional[Sequence[str]] = None, *, prog: str = "verikon") -> int:
                 print(f"  {mark} {k:<12} [{p.source}] {p.display_name} — {p.description}")
         return 0
 
+    if args.cmd == "migrate":
+        root = (args.path or repo_root()).resolve()
+        src_path = root / "verikon.toml"
+        if not src_path.is_file():
+            src_path = root / "hepqual.toml"
+        if not src_path.is_file():
+            print(f"ERROR: no verikon.toml or hepqual.toml found in {root}", file=sys.stderr)
+            return 2
+        dst_path = root / "verikon.toml"
+        raw_text = src_path.read_text(encoding="utf-8")
+        migrated_text, changes = migrate_manifest_text(raw_text)
+        val_errs = _validate_toml_text(migrated_text, source=str(dst_path.name))
+        if val_errs:
+            print(f"ERROR: migrated manifest failed validation: {'; '.join(val_errs)}", file=sys.stderr)
+            return 2
+        changed = (migrated_text != raw_text) or (src_path.name != dst_path.name)
+        written = False
+        if args.write and changed:
+            dst_path.write_text(migrated_text, encoding="utf-8")
+            written = True
+        diff_txt = "".join(
+            difflib.unified_diff(
+                raw_text.splitlines(keepends=True),
+                migrated_text.splitlines(keepends=True),
+                fromfile=src_path.name,
+                tofile=dst_path.name,
+            )
+        )
+        payload = {
+            "schema": 1,
+            "source": str(src_path),
+            "target": str(dst_path),
+            "changed": changed,
+            "written": written,
+            "changes": changes,
+            "diff": diff_txt,
+        }
+        if args.json:
+            print(json.dumps(payload, indent=2))
+        else:
+            action = "WROTE" if written else ("DRY-RUN" if changed else "UP-TO-DATE")
+            print(f"=== {prog} migrate: {action} ({src_path.name} -> {dst_path.name}, {len(changes)} edit(s)) ===")
+            if diff_txt:
+                print(diff_txt, end="")
+            elif not changed:
+                print("  Manifest already uses canonical [targets.*] / max_lines syntax.")
+            if changed and not written:
+                print("  Re-run with `--write` to apply.")
+        return 0
+
     if args.cmd == "doctor":
+        from .doctor import render_doctor_text, run_doctor
+
         rep = run_doctor(framework=args.framework, target=_resolve_target(args.target))
         if args.json:
             print(json.dumps(rep, indent=2))
@@ -573,6 +689,8 @@ def main(argv: Optional[Sequence[str]] = None, *, prog: str = "verikon") -> int:
         return 1
 
     if args.cmd == "init":
+        from .scaffold import init_repo
+
         eff_domain = args.domain if args.domain is not None else ("generic" if prog == "verikon" and not args.domain_plugin else None)
         rep = init_repo(
             args.name,
@@ -594,6 +712,8 @@ def main(argv: Optional[Sequence[str]] = None, *, prog: str = "verikon") -> int:
         return 0
 
     if args.cmd == "oracle":
+        from .scaffold import capture_oracle, replay_oracle
+
         if args.oracle_cmd == "capture":
             tlist = [int(x.strip()) for x in str(args.threads).split(",") if x.strip()] or [1]
             try:
@@ -612,7 +732,7 @@ def main(argv: Optional[Sequence[str]] = None, *, prog: str = "verikon") -> int:
                 print(json.dumps(rep, indent=2))
             else:
                 sp = rep["metadata"]["repeatability_spread"]
-                print(f"=== hepqual oracle capture: {args.name} ===")
+                print(f"=== {prog} oracle capture: {args.name} ===")
                 print(f"  Metadata: {rep['metadata_path']}")
                 print(f"  Arrays:   {rep['npz_path']} (sha256={rep['metadata']['output_sha256'][:16]}...)")
                 print(f"  Threads:  {rep['metadata']['threads_tested']} (repeatability spread: max_abs={sp['max_abs']:.2e}, max_rel={sp['max_rel']:.2e})")
@@ -621,13 +741,15 @@ def main(argv: Optional[Sequence[str]] = None, *, prog: str = "verikon") -> int:
         if args.json:
             print(json.dumps(rep, indent=2))
         else:
-            print(f"=== hepqual oracle replay: {rep['verdict']} ===")
+            print(f"=== {prog} oracle replay: {rep['verdict']} ===")
             print(f"  {rep['detail']}")
         if rep["verdict"] == "PASS":
             return 0
         return 2 if rep["verdict"] == "ERROR" else 1
 
     if args.cmd == "mine":
+        from .mine import MineError, ParamSpec, make_command_runner, mine_legacy_oracle
+
         try:
             raw_spec = json.loads(args.spec.read_text(encoding="utf-8"))
             p_list = raw_spec.get("params", raw_spec) if isinstance(raw_spec, dict) else raw_spec
@@ -703,11 +825,15 @@ def main(argv: Optional[Sequence[str]] = None, *, prog: str = "verikon") -> int:
         return 0
 
     if args.cmd == "guard":
+        from . import __version__ as _vk_version
         from .guards import (
             audited_ffi_specs_from_results,
             audited_hlo_fws_from_results,
             audited_ptx_paths_from_results,
+            build_guard_json_report,
             compute_unverified_backends,
+            render_guard_sarif,
+            resolve_guard_verdict,
         )
 
         res = run_all_guards(
@@ -742,38 +868,45 @@ def main(argv: Optional[Sequence[str]] = None, *, prog: str = "verikon") -> int:
             audited_hlo_fws=audited_hlo,
             root=r_root,
         )
-        # Under `--auto`, incomplete backend coverage MUST fail closed (verdict FAIL + nonzero exit).
-        # Under targeted single-guard flags (e.g. `--fp-bounds`), preserve `verdict` for the requested
-        # check while reporting `unverified_backends` and `pass: False`.
-        eff_verdict = "FAIL" if (bool(args.auto) and unverified and verdict == "PASS") else verdict
-        if args.json:
+        strict_mode = (
+            bool(args.auto)
+            or bool(args.strict)
+            or (bool(args.ptx) and any(str(u).endswith(":cuda-ptx") for u in unverified))
+        )
+        eff_verdict, guard_pass = resolve_guard_verdict(verdict, unverified, strict=strict_mode)
+        out_fmt = "json" if args.json else args.format
+        if out_fmt == "json":
             fw_path = None if args.framework == "all" else framework_root(args.framework, root=r_root)
             g_rev, _, _, g_dirty = compute_source_identity(r_root, fw_path)
-            print(
-                json.dumps(
-                    {
-                        "schema": 1,
-                        "kind": "guard",
-                        "framework": args.framework,
-                        "git_revision": g_rev,
-                        "worktree_dirty": g_dirty,
-                        "unverified_backends": unverified,
-                        "verdict": eff_verdict,
-                        "pass": eff_verdict == "PASS" and not unverified,
-                        "checks": [c.to_dict() for c in res],
-                    },
-                    indent=2,
-                )
+            payload = build_guard_json_report(
+                framework=args.framework,
+                checks=res,
+                unverified_backends=unverified,
+                base_verdict=verdict,
+                git_revision=g_rev,
+                worktree_dirty=g_dirty,
+                strict=strict_mode,
             )
+            print(json.dumps(payload, indent=2))
+        elif out_fmt == "sarif":
+            sarif_doc = render_guard_sarif(
+                res,
+                unverified_backends=unverified,
+                strict=strict_mode,
+                version=_vk_version,
+            )
+            print(json.dumps(sarif_doc, indent=2))
         else:
             print(f"=== {prog} guard: {eff_verdict} ===")
             for c in res:
                 print(f"  [{c.verdict}] {c.name}: {c.detail}")
-            if bool(args.auto) and unverified:
-                print(f"  [FAIL] unverified_backends: {', '.join(unverified)}")
-        return 0 if eff_verdict == "PASS" else 1
+            if unverified:
+                lvl = "FAIL" if strict_mode else "INFO"
+                print(f"  [{lvl}] unverified_backends: {', '.join(unverified)}")
+        return 0 if guard_pass else 1
 
     if args.cmd == "check":
+        from .check import run_unified_check
         if args.framework_opt is not None:
             if args.framework != "auto" and args.framework != args.framework_opt:
                 print(
@@ -1057,6 +1190,8 @@ def main(argv: Optional[Sequence[str]] = None, *, prog: str = "verikon") -> int:
         return 0 if matched else 1
 
     if args.cmd == "compare":
+        from .compare import compare_profiles
+
         report = compare_profiles(
             args.baseline,
             args.candidate,
@@ -1099,6 +1234,14 @@ def main(argv: Optional[Sequence[str]] = None, *, prog: str = "verikon") -> int:
         return 0
 
     if args.cmd == "review":
+        eff_format = args.format
+        if args.json:
+            eff_format = "json"
+        elif args.html:
+            eff_format = "html"
+        elif args.markdown:
+            eff_format = "markdown"
+
         repo = (args.repo or repo_root()).resolve()
         manifest = build_review_manifest(
             repo,
@@ -1115,7 +1258,7 @@ def main(argv: Optional[Sequence[str]] = None, *, prog: str = "verikon") -> int:
             report_url=args.report_url,
         )
         html_doc: Optional[str] = None
-        if args.html_out is not None or args.format == "html":
+        if args.html_out is not None or eff_format == "html":
             html_doc = render_review_html(
                 manifest,
                 narrate=bool(args.narrate),
@@ -1132,16 +1275,30 @@ def main(argv: Optional[Sequence[str]] = None, *, prog: str = "verikon") -> int:
         if args.html_out is not None and html_doc is not None:
             args.html_out.parent.mkdir(parents=True, exist_ok=True)
             args.html_out.write_text(html_doc, encoding="utf-8")
-        if args.markdown_out is None and args.json_out is None and args.html_out is None:
-            if args.format == "html" and html_doc is not None:
+        if args.out is not None:
+            args.out.parent.mkdir(parents=True, exist_ok=True)
+            if eff_format == "html" and html_doc is not None:
+                args.out.write_text(html_doc, encoding="utf-8")
+            elif eff_format == "json":
+                args.out.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+            elif eff_format == "text":
+                args.out.write_text(render_review_text(manifest) + "\n", encoding="utf-8")
+            else:
+                args.out.write_text(md + ("\n" if md else ""), encoding="utf-8")
+        if args.out is None and args.markdown_out is None and args.json_out is None and args.html_out is None:
+            if eff_format == "html" and html_doc is not None:
                 print(html_doc, end="")
-            elif args.format == "json":
+            elif eff_format == "json":
                 print(json.dumps(manifest, indent=2, sort_keys=True))
+            elif eff_format == "text":
+                print(render_review_text(manifest))
             else:
                 print(md)
         return 1 if manifest["ci_blocked"] else 0
 
     if args.cmd == "delta":
+        from .delta import capture_scenario_snapshot, compare_snapshots, run_git_delta
+
         adapters, adapter_errors = _load_adapters_or_exit()
         target = _resolve_target(args.target)
         if args.base_snap is not None and args.head_snap is not None:
@@ -1215,6 +1372,9 @@ def main(argv: Optional[Sequence[str]] = None, *, prog: str = "verikon") -> int:
         return 0 if all_ok else 1
 
     if args.cmd == "bench":
+        from .bench import run_measured_bench
+        from .perf import run_structural_perf
+
         if args.profile and args.mode == "structural":
             print("ERROR: `--profile` is only supported with `--mode measured` (real-workload measurement).", file=sys.stderr)
             return 2

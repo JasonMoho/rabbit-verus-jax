@@ -25,10 +25,15 @@ import os
 import re
 import subprocess
 import sys
+from collections import Counter
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Set, Tuple
 
-from .audit import run_pr_check as _run_verus_pr_check
+from .audit import (
+    _load_git_tree_audit,
+    run_pr_check as _run_verus_pr_check,
+    summarize_audit,
+)
 from .behavior_card import (
     _collect_verus_contract_diffs,
     build_behavior_card,
@@ -60,13 +65,23 @@ _PROTECTED_PATTERNS = (
     "hepqual/",
     "hepqual.toml",
     "tools/hepqual/",
+    "tools/verikon/",
     "tools/install_verus.sh",
+    "install.sh",
+    "action.yml",
+    "action.yaml",
     "perf/",
     "tools/boundary_guard.py",
     "tools/verus_audit.py",
     "tools/ir_ad_fuzzer.py",
     ".github/workflows/",
-    ".github/CODEOWNERS",
+    ".github/codeowners",
+    "codeowners",
+    "docs/codeowners",
+    "engine/verus_hep_ir/",
+    "crates/verikon_ir/",
+    "engine/verikon_cli/",
+    "crates/verikon_cli/",
 )
 
 _PERF_KEYWORDS = (
@@ -368,7 +383,16 @@ def _is_adapter_or_test_file(rel: str) -> bool:
 
 
 def _is_protected_path(rel: str) -> bool:
-    return any(rel == p or rel.startswith(p) for p in _PROTECTED_PATTERNS)
+    low = _strip_dot_slash(rel).lower()
+    if low == "build.sh" or low.endswith("/build.sh"):
+        return True
+    for p in _PROTECTED_PATTERNS:
+        if p.endswith("/"):
+            if low.startswith(p):
+                return True
+        elif low == p:
+            return True
+    return False
 
 
 _NON_FRAMEWORK_POLICIES = frozenset({"fp_bounds", "hlo_guard"})
@@ -511,6 +535,102 @@ def _extract_inline_formula_diff(before_latex: str, after_latex: str) -> str:
     return "; ".join(changes[:4])
 
 
+def _split_top_level_delim(text: str, delim: str) -> List[str]:
+    """Split `text` on top-level occurrences of `delim` outside `()`, `[]`, `{}`, and string/char literals."""
+    out: List[str] = []
+    buf: List[str] = []
+    d_paren = 0
+    d_brack = 0
+    d_brace = 0
+    in_str: Optional[str] = None
+    esc = False
+    i = 0
+    n = len(text)
+    dlen = len(delim)
+    while i < n:
+        ch = text[i]
+        if in_str is not None:
+            buf.append(ch)
+            if esc:
+                esc = False
+            elif ch == "\\":
+                esc = True
+            elif ch == in_str:
+                in_str = None
+            i += 1
+            continue
+        if ch in ('"', "'"):
+            # Avoid treating Rust lifetime `'a` as a char literal
+            if ch == "'" and i + 2 < n and text[i + 1] != "\\" and text[i + 2] != "'":
+                buf.append(ch)
+                i += 1
+                continue
+            in_str = ch
+            buf.append(ch)
+            i += 1
+            continue
+        if ch == "(":
+            d_paren += 1
+        elif ch == ")":
+            d_paren = max(0, d_paren - 1)
+        elif ch == "[":
+            d_brack += 1
+        elif ch == "]":
+            d_brack = max(0, d_brack - 1)
+        elif ch == "{":
+            d_brace += 1
+        elif ch == "}":
+            d_brace = max(0, d_brace - 1)
+        if d_paren == 0 and d_brack == 0 and d_brace == 0 and text[i : i + dlen] == delim:
+            seg = "".join(buf).strip()
+            if seg:
+                out.append(seg)
+            buf = []
+            i += dlen
+            continue
+        buf.append(ch)
+        i += 1
+    seg = "".join(buf).strip()
+    if seg:
+        out.append(seg)
+    return out
+
+
+def _split_contract_conjuncts(clause: str) -> List[str]:
+    """Extract normalized top-level conjuncts from a Verus `ensures` clause."""
+    raw = clause.strip()
+    if not raw:
+        return []
+    conjuncts: List[str] = []
+    for part in _split_top_level_delim(raw, ","):
+        p = part.strip().rstrip(";").strip()
+        if not p:
+            continue
+        # Safely split top-level `&&` only when no quantifier/implication/disjunction can bind across it
+        has_outer_op = any(tok in p for tok in ("forall|", "exists|", "==>", "<==>", "||"))
+        if not has_outer_op and "&&" in p:
+            for sub in _split_top_level_delim(p, "&&"):
+                norm = " ".join(sub.strip().split())
+                if norm:
+                    conjuncts.append(norm)
+        else:
+            norm = " ".join(p.split())
+            if norm:
+                conjuncts.append(norm)
+    return conjuncts
+
+
+def _is_pure_postcondition_strengthening(ens_before: str, ens_after: str) -> bool:
+    """Return True iff every base `ensures` conjunct is preserved in head AND at least one new conjunct is added."""
+    b_conjs = _split_contract_conjuncts(ens_before)
+    h_conjs = _split_contract_conjuncts(ens_after)
+    if len(h_conjs) <= len(b_conjs):
+        return False
+    b_counts = Counter(b_conjs)
+    h_counts = Counter(h_conjs)
+    return all(h_counts[k] >= v for k, v in b_counts.items())
+
+
 def detect_weakened_checks(
     repo: Path,
     base: str,
@@ -521,21 +641,49 @@ def detect_weakened_checks(
     """Detect weakened proofs, raised policy ceilings, relaxed tolerances, added skips, or moved goalposts."""
     findings: List[Dict[str, Any]] = []
 
-    _REVIEW_ONLY_VERUS_FLAGS = frozenset({"CONST_VALUE_CHANGED", "CONST_REMOVED"})
+    # Spec/contract changes (requires/ensures edits, const changes) route to REVIEW
+    # (`domain_owner` / `behavior-changed` / `CLASS_S`), NOT hard BLOCKED.
+    # Hard BLOCKED is reserved for proof escapes (`NEW_ESCAPE_HATCH:*`),
+    # `DE_VERIFIED_FUNCTION`, `NO_DECREASES_ADDED`, `POSTCONDITION_REMOVED`, and
+    # `NEW_PROJECT_TRUSTED_AXIOM`.
+    _REVIEW_ONLY_VERUS_FLAGS = frozenset({
+        "CONST_VALUE_CHANGED",
+        "CONST_REMOVED",
+        "POSTCONDITION_CHANGED",
+        "POSTCONDITION_SHORTENED",
+        "PRECONDITION_CHANGED",
+    })
 
     has_formula_change = False
     for fw, rep in sorted(verus_reports.items()):
         if rep.get("formula_diffs"):
             has_formula_change = True
+        vc_details = ((rep.get("surfaces") or {}).get("verus_contracts") or {}).get("details") or []
+        detail_by_target: Dict[str, Mapping[str, Any]] = {}
+        for cd in vc_details:
+            if isinstance(cd, Mapping):
+                key_t = f"{cd.get('file', '')}::{cd.get('name', '')}"
+                detail_by_target[key_t] = cd
         flags = (rep.get("surfaces", {}).get("trust_hygiene", {}) or {}).get("anti_gaming_flags", [])
         for fl in flags:
             fl_kind = str(fl.get("kind", "ALERT"))
+            fl_target = str(fl.get("target", ""))
+            fl_detail = str(fl.get("detail", ""))
             sev = "REVIEW" if fl_kind in _REVIEW_ONLY_VERUS_FLAGS else "BLOCKED"
+            if fl_kind == "POSTCONDITION_CHANGED":
+                cd = detail_by_target.get(fl_target)
+                if cd is not None:
+                    ret_b = str(cd.get("returns_before") or "").strip()
+                    ret_a = str(cd.get("returns_after") or "").strip()
+                    ens_b = str(cd.get("ensures_before") or "").strip()
+                    ens_a = str(cd.get("ensures_after") or "").strip()
+                    if ret_b == ret_a and _is_pure_postcondition_strengthening(ens_b, ens_a):
+                        fl_detail = "postcondition strengthened — review new guarantee"
             findings.append({
                 "severity": sev,
                 "kind": f"verus:{fl_kind}",
-                "target": f"{fw}:{fl.get('target', '')}",
-                "detail": str(fl.get("detail", "")),
+                "target": f"{fw}:{fl_target}",
+                "detail": fl_detail,
             })
 
     # Policy JSON regressions (`hepqual/policies/*.json` or `tools/hepqual/policies/*.json`)
@@ -1537,6 +1685,8 @@ def _merge_verus_audit(live: Dict[str, Any], supplied: Optional[Mapping[str, Any
     )
     live_surf["numeric_ir_in_verus"] = l_nm
 
+    if "head_summary" not in merged and isinstance(supplied.get("head_summary"), Mapping):
+        merged["head_summary"] = dict(supplied["head_summary"])
     merged["surfaces"] = live_surf
     sup_blocked = _is_audit_blocking(supplied)
     merged["ci_blocked"] = bool(live.get("ci_blocked")) or sup_blocked
@@ -2988,6 +3138,11 @@ def build_review_manifest(
                     continue
         try:
             live_audit = _run_verus_pr_check(base, head, repo, subdir=subdir)
+            if "head_summary" not in live_audit:
+                try:
+                    live_audit["head_summary"] = summarize_audit(_load_git_tree_audit(repo, head, subdir))
+                except Exception:
+                    pass
             ev["verus_audit"][fw] = _merge_verus_audit(live_audit, ev["verus_audit"].get(fw))
             audited_subdirs.append(subdir)
         except Exception as exc:
@@ -3001,6 +3156,11 @@ def build_review_manifest(
     if has_unaudited_rs:
         try:
             live_audit = _run_verus_pr_check(base, head, repo, subdir="")
+            if "head_summary" not in live_audit:
+                try:
+                    live_audit["head_summary"] = summarize_audit(_load_git_tree_audit(repo, head, ""))
+                except Exception:
+                    pass
             ev["verus_audit"]["repository"] = _merge_verus_audit(live_audit, ev["verus_audit"].get("repository"))
         except Exception as exc:
             ev["integrity_errors"].append({"file": "verus_audit:repository", "kind": "AUDIT_ERROR", "detail": str(exc)})
@@ -3414,16 +3574,16 @@ def build_review_manifest(
     sevs = {f["severity"] for f in findings}
     if "BLOCKED" in sevs:
         decision = "BLOCKED"
-        disposition = "BLOCKED"
+        legacy_disposition = "BLOCKED"
     elif "NEEDS_EVIDENCE" in sevs:
         decision = "NEEDS_EVIDENCE"
-        disposition = "NEEDS_EVIDENCE"
+        legacy_disposition = "NEEDS_EVIDENCE"
     elif "REVIEW" in sevs or primary_type in ("M", "B"):
         decision = "REVIEW"
-        disposition = "OWNER_REVIEW_REQUIRED"
+        legacy_disposition = "OWNER_REVIEW_REQUIRED"
     else:
         decision = "CHECKS_PASSED"
-        disposition = "EXPEDITED_ELIGIBLE"
+        legacy_disposition = "EXPEDITED_ELIGIBLE"
 
     review_class, reviewer_role, routing_reasons = _compute_review_routing(
         decision=decision,
@@ -3436,6 +3596,16 @@ def build_review_manifest(
         repo=repo,
         require_evidence=require_evidence,
     )
+
+    if review_class == "BLOCKED":
+        unified_disposition = "blocked"
+        required_reviewer = "blocked"
+    elif review_class == "CLASS_E":
+        unified_disposition = "equivalent"
+        required_reviewer = "code_owner"
+    else:
+        unified_disposition = "behavior-changed"
+        required_reviewer = "domain_owner"
 
     behavior_card = build_behavior_card(
         frameworks=frameworks,
@@ -3464,9 +3634,11 @@ def build_review_manifest(
         "head": head_sha,
         "decision": decision,
         "overall_verdict": decision,
-        "disposition": disposition,
+        "disposition": unified_disposition,
+        "legacy_disposition": legacy_disposition,
         "review_class": review_class,
         "reviewer_role": reviewer_role,
+        "required_reviewer": required_reviewer,
         "routing_reasons": routing_reasons,
         "ci_blocked": decision == "BLOCKED",
         "skip_comment": skip_comment and decision != "BLOCKED" and not findings,
@@ -3543,6 +3715,63 @@ def _grounded_summary(manifest: Mapping[str, Any], *, narrate: bool = False, sum
     return ""
 
 
+_STICKY_CARD_MARKER = "<!-- verikon-review-card -->"
+
+
+def _md_inline_code(text: str) -> str:
+    """Format arbitrary text as a single-line CommonMark inline code span safely.
+
+    Collapses internal newlines/indentation so raw `\\n` never breaks single backticks,
+    and chooses a backtick fence strictly longer than any internal backtick run.
+    """
+    flat = " ".join(str(text).split())
+    if not flat:
+        return "`(empty)`"
+    runs = re.findall(r"`+", flat)
+    fence = "`" * (max((len(r) for r in runs), default=0) + 1)
+    if flat.startswith("`") or flat.endswith("`"):
+        return f"{fence} {flat} {fence}"
+    return f"{fence}{flat}{fence}"
+
+
+def _md_table_cell(text: str) -> str:
+    """Escape pipes and collapse newlines so a Markdown table cell never breaks."""
+    return " ".join(str(text).split()).replace("|", "\\|")
+
+
+def render_review_text(manifest: Mapping[str, Any]) -> str:
+    """Render a concise plain-text PR review summary for terminal output (`--format text`)."""
+    dec = str(manifest.get("decision") or "REVIEW")
+    disp = str(manifest.get("disposition") or "behavior-changed")
+    rcls = str(manifest.get("review_class") or "CLASS_S")
+    req_rev = str(manifest.get("required_reviewer") or manifest.get("reviewer_role") or "domain_owner")
+    fws = ", ".join(str(x) for x in (manifest.get("frameworks") or [])) or "repository"
+    base_ref = str(manifest.get("base") or "")[:8]
+    head_ref = str(manifest.get("head") or "")[:8]
+    changed_files = list(manifest.get("changed_files") or [])
+    findings = list(manifest.get("findings") or [])
+    reasons = list(manifest.get("routing_reasons") or [])
+    lines = [
+        f"=== Verikon Review: {disp} ({rcls} -> {req_rev}) ===",
+        f"  Decision: {dec}",
+        f"  Scope:    {fws}",
+        f"  Range:    {base_ref}..{head_ref} ({len(changed_files)} changed file(s))",
+    ]
+    if reasons:
+        lines.append("  Routing:")
+        for r in reasons[:6]:
+            lines.append(f"    - {r}")
+    if findings:
+        lines.append("  Findings:")
+        for f in findings[:10]:
+            tgt = f.get("target") or f.get("file") or ""
+            lines.append(f"    - [{f.get('severity', '')}] {f.get('kind', '')} ({tgt}): {f.get('detail', '')}")
+    approvals = "; ".join(str(x) for x in (manifest.get("required_reviews") or []))
+    if approvals:
+        lines.append(f"  Approve:  {approvals}")
+    return "\n".join(lines)
+
+
 def render_compact_card(
     manifest: Mapping[str, Any],
     *,
@@ -3586,7 +3815,11 @@ def render_compact_card(
         for fd in (rep.get("formula_diffs") or [])
     ]
 
-    lines: List[str] = [f"### {badge} · `{review_class}` (`{reviewer_role}`) · `{scope}` · {type_name}", ""]
+    lines: List[str] = [
+        _STICKY_CARD_MARKER,
+        f"### {badge} · `{review_class}` (`{reviewer_role}`) · `{scope}` · {type_name}",
+        "",
+    ]
 
     clean_report_url = sanitize_http_url(report_url)
     if clean_report_url:
@@ -3753,7 +3986,7 @@ def render_compact_card(
     if rows:
         lines.extend(["| Gate | Result | Notes |", "| :--- | :--- | :--- |"])
         for g, r, n in rows:
-            lines.append(f"| {g} | {r} | {n} |")
+            lines.append(f"| {_md_table_cell(g)} | {_md_table_cell(r)} | {_md_table_cell(n)} |")
         lines.append("")
 
     if ptype == "P" and not cmp_map:
@@ -3767,18 +4000,18 @@ def render_compact_card(
         lines.append(f"**Contract Changes (`Assumes` / `Proves` · {len(contract_diffs)}):**")
         for d in contract_diffs[:10]:
             diff_url = github_diff_anchor_url(clean_pr_url, d["file"])
-            fl = f"[`{d['file']}`]({diff_url})" if diff_url else f"`{d['file']}`"
-            lines.append(f"- **{d['kind']}** `{d['name']}` ({fl})")
+            fl = f"[{_md_inline_code(d['file'])}]({diff_url})" if diff_url else _md_inline_code(d["file"])
+            lines.append(f"- **{d['kind']}** {_md_inline_code(d['name'])} ({fl})")
             if d["req_before"] != d["req_after"]:
                 if d["req_before"]:
-                    lines.append(f"  - Assumes (before): `{d['req_before']}`")
+                    lines.append(f"  - Assumes (before): {_md_inline_code(d['req_before'])}")
                 if d["req_after"]:
-                    lines.append(f"  - Assumes (after): `{d['req_after']}`")
+                    lines.append(f"  - Assumes (after): {_md_inline_code(d['req_after'])}")
             if d["ens_before"] != d["ens_after"]:
                 if d["ens_before"]:
-                    lines.append(f"  - Proves (before): `{d['ens_before']}`")
+                    lines.append(f"  - Proves (before): {_md_inline_code(d['ens_before'])}")
                 if d["ens_after"]:
-                    lines.append(f"  - Proves (after): `{d['ens_after']}`")
+                    lines.append(f"  - Proves (after): {_md_inline_code(d['ens_after'])}")
         if len(contract_diffs) > 10:
             lines.append(f"- *… and {len(contract_diffs) - 10} additional contract change(s)*")
         lines.append("")
@@ -3844,7 +4077,7 @@ def render_review_html(
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
-    ap = argparse.ArgumentParser(description="Aggregate verus-audit & verikon receipts into a PR Review Card (Markdown or interactive HTML).")
+    ap = argparse.ArgumentParser(description="Aggregate verus-audit & verikon receipts into a PR Review Card (Markdown, HTML, JSON, or text).")
     ap.add_argument("--base", required=True, help="Base git revision")
     ap.add_argument("--head", default="WORKTREE", help="Head git revision or WORKTREE")
     ap.add_argument("--repo", type=Path, default=None)
@@ -3854,11 +4087,23 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     ap.add_argument("--summary-file", type=Path, default=None)
     ap.add_argument("--pr-url", default=None, help="Optional GitHub PR URL for direct #diff-<sha256> jump links")
     ap.add_argument("--report-url", default=None, help="Optional URL to uploaded interactive HTML review report")
-    ap.add_argument("--format", choices=["markdown", "html", "json"], default="markdown", help="Stdout output format (default: markdown)")
+    ap.add_argument("--format", choices=["markdown", "html", "json", "text"], default="markdown", help="Output format (default: markdown)")
+    ap.add_argument("--markdown", action="store_true", help="Alias for --format markdown")
+    ap.add_argument("--html", action="store_true", help="Alias for --format html")
+    ap.add_argument("--json", action="store_true", help="Alias for --format json")
+    ap.add_argument("--out", type=Path, default=None, help="Write output in the selected format to PATH")
     ap.add_argument("--json-out", type=Path, default=None)
     ap.add_argument("--markdown-out", type=Path, default=None)
     ap.add_argument("--html-out", type=Path, default=None)
     args = ap.parse_args(argv)
+
+    eff_format = args.format
+    if args.json:
+        eff_format = "json"
+    elif args.html:
+        eff_format = "html"
+    elif args.markdown:
+        eff_format = "markdown"
 
     repo = (args.repo or repo_root()).resolve()
     manifest = build_review_manifest(
@@ -3876,7 +4121,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         report_url=args.report_url,
     )
     html_doc: Optional[str] = None
-    if args.html_out is not None or args.format == "html":
+    if args.html_out is not None or eff_format == "html":
         html_doc = render_review_html(
             manifest,
             narrate=bool(args.narrate),
@@ -3894,11 +4139,23 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     if args.html_out is not None and html_doc is not None:
         args.html_out.parent.mkdir(parents=True, exist_ok=True)
         args.html_out.write_text(html_doc, encoding="utf-8")
-    if args.markdown_out is None and args.json_out is None and args.html_out is None:
-        if args.format == "html" and html_doc is not None:
+    if args.out is not None:
+        args.out.parent.mkdir(parents=True, exist_ok=True)
+        if eff_format == "html" and html_doc is not None:
+            args.out.write_text(html_doc, encoding="utf-8")
+        elif eff_format == "json":
+            args.out.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        elif eff_format == "text":
+            args.out.write_text(render_review_text(manifest) + "\n", encoding="utf-8")
+        else:
+            args.out.write_text(md + ("\n" if md else ""), encoding="utf-8")
+    if args.out is None and args.markdown_out is None and args.json_out is None and args.html_out is None:
+        if eff_format == "html" and html_doc is not None:
             print(html_doc, end="")
-        elif args.format == "json":
+        elif eff_format == "json":
             print(json.dumps(manifest, indent=2, sort_keys=True))
+        elif eff_format == "text":
+            print(render_review_text(manifest))
         else:
             print(md)
     return 1 if manifest["ci_blocked"] else 0
