@@ -81,12 +81,12 @@ jobs:
           python -m verikon bench rabbit --tier pr --mode structural --receipt /tmp/verikon_evidence/perf_rabbit.json
           python -m verikon verify /tmp/verikon_evidence/perf_rabbit.json
           if [ "${{ github.event_name }}" = "pull_request" ]; then
-            pytest -q tests/test_verus_jax_codegen.py --cov=rabbit_jax --cov-report=xml:/tmp/cov.xml || true
+            COVERAGE_FILE=/tmp/.coverage pytest -q tests/test_verus_jax_codegen.py --cov=rabbit_jax --cov-report=lcov:/tmp/cov.lcov || true
             python -m verikon diff-coverage \
               --base "${{ github.event.pull_request.base.sha }}" \
               --head HEAD \
               --framework rabbit \
-              --coverage /tmp/cov.xml \
+              --coverage /tmp/cov.lcov \
               --out /tmp/verikon_evidence/diff_coverage_rabbit.json || true
             set +e
             python -m verikon delta rabbit \
