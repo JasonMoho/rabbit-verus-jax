@@ -230,6 +230,7 @@ def compare_audits(
                 "kind": "added",
                 "file": hf.file,
                 "name": hf.qual_name,
+                "doc": hf.doc,
                 "contract_kind": hf.contract_kind,
                 "ensures": hf.ensures_pretty,
                 "requires": hf.requires_pretty,
@@ -239,6 +240,7 @@ def compare_audits(
                 "kind": "removed",
                 "file": bf.file,
                 "name": bf.qual_name,
+                "doc": bf.doc,
                 "contract_kind": bf.contract_kind,
             })
         elif bf is not None and hf is not None:
@@ -312,6 +314,7 @@ def compare_audits(
                     "kind": "modified" if (sig_chg or req_chg or ens_chg or ret_chg) else "transitive_spec_change",
                     "file": hf.file,
                     "name": hf.qual_name,
+                    "doc": hf.doc,
                     "sig_changed": sig_chg,
                     "requires_changed": req_chg,
                     "ensures_changed": ens_chg,

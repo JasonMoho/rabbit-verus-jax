@@ -41,26 +41,25 @@ If the repo has generated verification docs (`docs/verification/<target>/`), rea
 
 ---
 
-### 2. Reviewing a Refactor or Speedup PR From Your Agent (60 Seconds)
+### 2. Reviewing a Refactor or Speedup PR From Your Agent (30 Seconds)
 
-When your agent speeds up a kernel or refactors Rust code, you do **not** read the 800-line proof diff. Open the **Verikon PR Review Card** posted automatically on your GitHub PR (no CLI needed). Generated verification docs and FFI glue are auto-collapsed in GitHub's `Files changed` tab via `.gitattributes`.
+When your agent speeds up a kernel or refactors Rust code, you do **not** read the 800-line proof diff. Read the **Verikon PR Review Card** posted automatically on your GitHub PR (no CLI needed). Generated verification docs and FFI glue are auto-collapsed in GitHub's `Files changed` tab via `.gitattributes`.
 
-You can also open the interactive HTML report uploaded to the GitHub Actions run (or generate it locally with `verikon review --base main --format html --out /tmp/review.html`).
+Read the card top-to-bottom in three checks:
 
-Read the card top-to-bottom in four checks:
-
-1. **Banner color:**
-   - **Green (`Equivalent`):** Outputs matched bit-for-bit (`0.0` shift), specs/thresholds did not change, and all 6 receipts passed. Standard code review is enough.
-   - **Amber (`Behavior Changed`):** Either a formula/threshold/config changed, outputs shifted, or receipts are missing. Needs your domain sign-off.
-   - **Red (`Blocked`):** Proof escape, failed build, GPU/ABI violation, or weakened test/policy. Do not merge.
-2. **4-Box Assurance Grid (`Proved / Assumed / Tested / Not Checked`):**
-   - Look first at **Not Checked** — Verikon explicitly lists anything that was skipped (e.g., GPU not run, missing coverage receipt). Never mistake an empty check for proof.
-3. **Contract Changes (`Assumes / Proves`) & What Changed:**
-   - If any function's mathematical contract (`requires` / `ensures`) changed, the PR card shows the exact **Before / After** contract inline. If only proof bodies changed, this section stays quiet.
-   - Click any file link under **`Trust Boundary`** or **`Needs Domain Eyes`** to jump straight to that file in GitHub's `Files changed` view.
-   - Files under **`Verified Internals (contract unchanged)`** only changed inside proof-checked bodies — you can usually skim or skip them when the banner is green.
+1. **Headline status:**
+   - **Green (`Safe refactor`):** Outputs matched bit-for-bit (`0.0` diff), contracts and thresholds did not change, and all checks passed. Standard code review is enough.
+   - **Amber (`Needs your review`):** A formula, contract, threshold, or config changed, outputs shifted, or a check was not run. Needs your domain sign-off.
+   - **Red (`Blocked`):** Proof shortcut, failed build, GPU/ABI violation, or weakened test/policy. Do not merge.
+2. **What to review:**
+   - If any function's verified contract (`requires` / `ensures`) changed, the PR card shows a 1-line summary of what that function does and a green `+` / red `-` diff of the exact clause that changed, with a direct link to the file in GitHub's `Files changed` tab. If only proof bodies changed, this section stays quiet.
+3. **The 4-Question Table:**
+   - **Do the math proofs still hold?** (Verus build, `0` proof shortcuts, `0` termination waivers, custom vs. standard-library axioms)
+   - **Did the numerical outputs change?** (Bit-for-bit `0.0` diff vs. measured shift on tests)
+   - **Did runtime overhead regress?** (Extra recompiles and kernel calls per step)
+   - **What was NOT checked?** (Explicit list of anything skipped, e.g., GPU tests or line coverage — never mistake a skipped check for proof)
 4. **Bounce back if needed:**
-   - Copy the follow-up prompt from the card (or tell your agent *"fix the Verikon PR review card blockers on PR #N"* — `AGENTS.md` instructs coding agents to read the `<!-- verikon-review-card -->` comment directly).
+   - Tell your coding agent *"fix the Verikon PR review card blockers on PR #N"* — `AGENTS.md` instructs coding agents to read the `<!-- verikon-review-card -->` comment directly.
 
 ---
 

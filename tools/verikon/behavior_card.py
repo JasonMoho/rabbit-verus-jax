@@ -649,11 +649,16 @@ def _collect_verus_contract_diffs(ev: Mapping[str, Any], changed_files: Sequence
                 continue
             rel = _resolve_repo_rel(str(c.get("file") or ""), changed_files)
             name = str(c.get("name") or "")
+            raw_doc = str(c.get("doc") or "").strip()
+            doc_line = next((ln.strip() for ln in raw_doc.splitlines() if ln.strip()), "")
+            if len(doc_line) > 160:
+                doc_line = doc_line[:157].rstrip() + "..."
             if kind == "added":
                 out.append({
                     "kind": "added",
                     "file": rel,
                     "name": name,
+                    "doc": doc_line,
                     "req_before": "",
                     "req_after": str(c.get("requires") or "").strip(),
                     "ens_before": "",
@@ -664,6 +669,7 @@ def _collect_verus_contract_diffs(ev: Mapping[str, Any], changed_files: Sequence
                     "kind": "removed",
                     "file": rel,
                     "name": name,
+                    "doc": doc_line,
                     "req_before": str(c.get("requires") or "").strip(),
                     "req_after": "",
                     "ens_before": str(c.get("ensures") or "").strip(),
@@ -684,6 +690,7 @@ def _collect_verus_contract_diffs(ev: Mapping[str, Any], changed_files: Sequence
                         "kind": "modified",
                         "file": rel,
                         "name": name,
+                        "doc": doc_line,
                         "req_before": req_b,
                         "req_after": req_a,
                         "ens_before": ens_b,
