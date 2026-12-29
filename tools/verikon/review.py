@@ -4068,9 +4068,9 @@ def render_compact_card(
         fail_bits = [f"{_humanize_finding_label(str(b['kind']), str(b.get('detail', '')))} ({_humanize_target(str(b.get('target', '')))})" for b in weak_bad[:2]]
         if total_new_escapes > 0 and not any("shortcut" in s.lower() for s in fail_bits):
             fail_bits.append(f"{total_new_escapes} new proof shortcut(s)")
-        rows.append(("**Do the math proofs still hold?**", "**FAIL**", "; ".join(fail_bits)))
+        rows.append(("**Math proofs**", "**FAIL**", "; ".join(fail_bits)))
     elif lean_needs:
-        rows.append(("**Do the math proofs still hold?**", "**NEEDS EVIDENCE**", "; ".join(f"{a['kind']} (`{a['target']}`): {a['detail']}" for a in lean_needs[:2])))
+        rows.append(("**Math proofs**", "**NEEDS EVIDENCE**", "; ".join(f"{a['kind']} (`{a['target']}`): {a['detail']}" for a in lean_needs[:2])))
     elif vb_map or audit_map or lean_map:
         p_bits: List[str] = []
         if vb_map:
@@ -4085,17 +4085,17 @@ def render_compact_card(
             p_bits.append(ax_txt)
         if glue_cnt is not None and int(glue_cnt) > 0:
             p_bits.append(f"{glue_cnt} unverified wrapper file(s)")
-        rows.append(("**Do the math proofs still hold?**", "**PASS**", ", ".join(p_bits) + lean_badge))
+        rows.append(("**Math proofs**", "**PASS**", ", ".join(p_bits) + lean_badge))
     else:
-        rows.append(("**Do the math proofs still hold?**", "**NOT RUN**", "No Verus build or proof scan attached"))
+        rows.append(("**Math proofs**", "**NOT RUN**", "No Verus build or proof scan attached"))
 
-    # Question 2: Did the numerical outputs change?
+    # Check 2: Numerical outputs
     qual_map = ev.get("qualification") or {}
     delta_map = ev.get("delta") or {}
     if qual_map or delta_map:
         q_fail = [b for b in blockers if b["kind"] == "qualification_fail"]
         if q_fail:
-            rows.append(("**Did the numerical outputs change?**", "**FAIL**", "; ".join(f"`{b['target']}`: {b['detail']}" for b in q_fail[:2])))
+            rows.append(("**Numerical outputs**", "**FAIL**", "; ".join(f"`{b['target']}`: {b['detail']}" for b in q_fail[:2])))
         else:
             d_bits: List[str] = []
             for fw, d in sorted(delta_map.items()):
@@ -4126,9 +4126,9 @@ def render_compact_card(
             elif qual_map:
                 tgts = sorted({str(q.get("target", "cpu")).upper() for q in qual_map.values() if isinstance(q, Mapping)})
                 d_bits.append(f"{'/'.join(tgts)} parity tests passed")
-            rows.append(("**Did the numerical outputs change?**", "**PASS**", "; ".join(d_bits)))
+            rows.append(("**Numerical outputs**", "**PASS**", "; ".join(d_bits)))
 
-    # Question 3: Did runtime overhead regress?
+    # Check 3: Runtime overhead
     st_map = ev.get("structural") or {}
     cmp_map = ev.get("compare") or {}
     if st_map or cmp_map:
@@ -4145,25 +4145,38 @@ def render_compact_card(
             wm = (cr.get("metrics") or {}).get("wall_s_per_unit")
             if wm:
                 w_bits.append(f"`{fw}` `{cr.get('attributed_factor')}`: **{wm['speedup']:.2f}x** CI `[{wm['ci_low']:.3f}, {wm['ci_high']:.3f}]`")
-        rows.append(("**Did runtime overhead regress?**", w_res, "; ".join(w_bits)))
-
-    # Question 4: What was NOT checked? (honest gaps, deduplicated, concise)
-    bc_unk = bcard.get("unknown_untested") if isinstance(bcard.get("unknown_untested"), Mapping) else {}
-    not_checked: List[str] = list(bc_unk.get("bullets") or [])
-    if not ev.get("diff_coverage") and not all(_is_presentation_doc_only(f) for f in changed_files):
-        if not any("line coverage" in x.lower() for x in not_checked):
-            not_checked.append("Line coverage not run")
-    if not_checked:
-        nc_summary = "; ".join(not_checked[:4])
-        if len(not_checked) > 4:
-            nc_summary += f" (+{len(not_checked) - 4} more)"
-        rows.append(("**What was NOT checked?**", "Not run", nc_summary))
+        rows.append(("**Runtime overhead**", w_res, "; ".join(w_bits)))
 
     if rows:
-        lines.extend(["| Question | Result | Details |", "| :--- | :--- | :--- |"])
+        lines.extend(["| Check | Result | Details |", "| :--- | :--- | :--- |"])
         for g, r, n in rows:
             lines.append(f"| {_md_table_cell(g)} | {_md_table_cell(r)} | {_md_table_cell(n)} |")
         lines.append("")
+
+    # Honest list of checks not run on this PR (kept cleanly outside the Pass/Fail table)
+    def _clean_not_checked_item(raw: str) -> str:
+        s = str(raw).strip()
+        if s == "GPU not tested (CPU only)":
+            return "GPU tests (CPU only)"
+        if s == "Wall-clock speedup not benchmarked":
+            return "wall-clock speedup"
+        if s == "Line coverage not run":
+            return "line coverage"
+        for suffix in (" not run", " not tested", " not benchmarked"):
+            if s.lower().endswith(suffix):
+                s = s[: -len(suffix)].strip()
+        return s
+
+    bc_unk = bcard.get("unknown_untested") if isinstance(bcard.get("unknown_untested"), Mapping) else {}
+    not_checked: List[str] = [_clean_not_checked_item(x) for x in (bc_unk.get("bullets") or []) if str(x).strip()]
+    if not ev.get("diff_coverage") and not all(_is_presentation_doc_only(f) for f in changed_files):
+        if not any("line coverage" in x.lower() for x in not_checked):
+            not_checked.append("line coverage")
+    if not_checked:
+        nc_summary = ", ".join(not_checked[:4])
+        if len(not_checked) > 4:
+            nc_summary += f" (+{len(not_checked) - 4} more)"
+        lines.extend([f"**Not checked on this PR:** {nc_summary}.", ""])
 
     if ptype == "P" and not cmp_map:
         lines.append("*Wall-clock speedup: not benchmarked on dedicated hardware.*")
