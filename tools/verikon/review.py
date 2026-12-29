@@ -3616,17 +3616,32 @@ def build_review_manifest(
     )
 
     required_reviews: List[str] = []
+    delta_map_rr = ev.get("delta") or {}
+    all_deltas_bit_exact = bool(delta_map_rr) and all(_is_bit_identical_delta(d) for d in delta_map_rr.values() if isinstance(d, Mapping))
+    has_contract_finding = any(
+        f["kind"] in ("verus:POSTCONDITION_CHANGED", "verus:POSTCONDITION_SHORTENED", "verus:PRECONDITION_CHANGED")
+        for f in findings
+    )
+    missing_dc = not bool(ev.get("diff_coverage"))
+
     if review_class == "BLOCKED":
-        required_reviews.append("Blocked — resolve failing CI/verification gates before approval")
+        required_reviews.append("Blocked — fix the failing checks above before merging")
     elif review_class == "CLASS_S":
         if primary_type == "M" or typed_cut_files or any(f["kind"] == "physics_output_shifted" for f in findings):
-            required_reviews.append("Science owner (`science_owner`: verify physics model, cuts, units, and numerical shift)")
+            required_reviews.append("Domain owner (verify formula, threshold, and output changes)")
+        elif has_contract_finding and all_deltas_bit_exact:
+            extra = "; line coverage not run" if missing_dc else ""
+            required_reviews.append(f"Domain owner (review contract change; outputs matched bit-for-bit{extra})")
+        elif has_contract_finding:
+            required_reviews.append("Domain owner (review contract change)")
+        elif all_deltas_bit_exact and missing_dc:
+            required_reviews.append("Domain owner (outputs matched bit-for-bit, but line coverage was not run)")
         else:
-            required_reviews.append("Science owner (`science_owner`: code change without bit-identical equivalence proof)")
+            required_reviews.append("Domain owner (review behavior change)")
         if any(f["kind"].startswith(("verus:", "policy_", "tolerance_", "protected_")) for f in findings) or primary_type == "P":
-            required_reviews.append("Verification / CODEOWNERS maintainer")
+            required_reviews.append("Verification maintainer")
     else:
-        required_reviews.append("Code owner (`code_owner`: equivalence-proven refactor / doc change)")
+        required_reviews.append("Code owner (no behavior change detected)")
 
     return {
         "schema": 1,
@@ -3772,6 +3787,104 @@ def render_review_text(manifest: Mapping[str, Any]) -> str:
     return "\n".join(lines)
 
 
+def _humanize_finding_label(kind: str, detail: str = "") -> str:
+    """Translate internal finding machine codes into plain English for human PR comments."""
+    if kind == "verus:POSTCONDITION_CHANGED":
+        return "Contract strengthened" if "strengthened" in detail.lower() else "Contract changed"
+    mapping = {
+        "verus:POSTCONDITION_SHORTENED": "Contract shortened",
+        "verus:PRECONDITION_CHANGED": "Input requirement changed",
+        "verus:POSTCONDITION_REMOVED": "Guarantee removed",
+        "verus:DE_VERIFIED_FUNCTION": "Function removed from proofs",
+        "verus:NO_DECREASES_ADDED": "Termination waiver added",
+        "verus:NEW_PROJECT_TRUSTED_AXIOM": "New custom axiom added",
+        "verus:CONST_VALUE_CHANGED": "Constant value changed",
+        "verus:CONST_REMOVED": "Constant removed",
+        "missing_ci_evidence": "Missing CI check",
+        "physics_output_shifted": "Output values shifted",
+        "qualification_fail": "Parity check failed",
+        "verus_build_fail": "Verus proof build failed",
+        "DIRTY_WORKTREE_RECEIPT": "Dirty worktree during CI",
+        "UNMAPPED_DIFF_COVERAGE": "Unchecked lines in diff coverage",
+        "STALE_RECEIPT": "Outdated CI check result",
+    }
+    if kind in mapping:
+        return mapping[kind]
+    if kind.startswith("verus:NEW_ESCAPE_HATCH"):
+        return "Proof shortcut added"
+    return kind.replace("verus:", "").replace("_", " ").strip().capitalize()
+
+
+def _humanize_target(target: str) -> str:
+    """Turn `fw:path/to/file.rs::fn_name` into `` `fn_name` in `path/to/file.rs` ``."""
+    t = str(target or "").strip()
+    if not t:
+        return ""
+    if "::" in t:
+        left, sym = t.rsplit("::", 1)
+        if ":" in left:
+            _, path_part = left.split(":", 1)
+        else:
+            path_part = left
+        return f"`{sym}` in `{path_part}`"
+    return f"`{t}`"
+
+
+def _humanize_routing_reason(reason: str) -> str:
+    """Translate internal routing reason strings into plain English."""
+    r = str(reason or "").strip()
+    if r == "Missing valid `diff_coverage` receipt for code-bearing PR":
+        return "line coverage was not checked for this PR"
+    if r.startswith("Missing passing `diff_coverage` receipt for "):
+        return "line coverage was not checked for " + r[len("Missing passing `diff_coverage` receipt for "):]
+    if r.startswith("Finding `verus:POSTCONDITION_CHANGED`"):
+        if "strengthened" in r.lower():
+            return "a verified contract was strengthened"
+        return "a verified contract was modified"
+    if r.startswith("Finding `verus:PRECONDITION_CHANGED`"):
+        return "an input requirement (`requires`) changed"
+    if r.startswith("Finding `"):
+        # Strip `Finding \`code\` (SEV): ` prefix
+        m = re.match(r"^Finding `([^`]+)` \([^)]*\):\s*(.*)$", r)
+        if m:
+            lbl = _humanize_finding_label(m.group(1), m.group(2))
+            return f"{lbl.lower()} ({m.group(2)})" if m.group(2) else lbl.lower()
+    if r.endswith("modified public Verus spec/contract"):
+        return "a verified contract changed"
+    if r.endswith("triggered verus-audit anti-gaming flag(s)"):
+        return "a contract or proof-policy change needs review"
+    if r == "PR touches physics/model/config/data surface (`primary_type == M`)":
+        return "PR changes model, formula, or configuration files"
+    return r
+
+
+def _render_clause_diff_md(label: str, before: str, after: str) -> List[str]:
+    """Render a compact fenced `diff` block showing only changed lines of a Verus clause."""
+    import difflib
+
+    b_lines = [ln.strip() for ln in str(before or "").splitlines() if ln.strip()]
+    a_lines = [ln.strip() for ln in str(after or "").splitlines() if ln.strip()]
+    if not b_lines and not a_lines:
+        return []
+    if not b_lines:
+        body = [f"+ {ln}" for ln in a_lines]
+    elif not a_lines:
+        body = [f"- {ln}" for ln in b_lines]
+    else:
+        raw = list(difflib.unified_diff(b_lines, a_lines, n=1, lineterm=""))
+        body = [ln for ln in raw if not ln.startswith(("---", "+++", "@@"))]
+        if not body:
+            return []
+    fence = "````" if any("```" in ln for ln in body) else "```"
+    out = [f"  - **{label}:**", f"    {fence}diff"]
+    for ln in body[:18]:
+        out.append(f"    {ln}")
+    if len(body) > 18:
+        out.append(f"    ... ({len(body) - 18} more line(s))")
+    out.append(f"    {fence}")
+    return out
+
+
 def render_compact_card(
     manifest: Mapping[str, Any],
     *,
@@ -3780,44 +3893,47 @@ def render_compact_card(
     pr_url: Optional[str] = None,
     report_url: Optional[str] = None,
 ) -> str:
-    """Render one crisp, non-repetitive 3-row GitHub PR Review Card aligned to our 3-layer architecture."""
+    """Render one crisp, plain-English GitHub PR Review Card."""
     if manifest.get("skip_comment"):
         return ""
 
     dec = str(manifest["decision"])
-    badge = {
-        "BLOCKED": "🔴 BLOCKED",
-        "NEEDS_EVIDENCE": "🟠 NEEDS EVIDENCE",
-        "REVIEW": "🟡 REVIEW",
-        "CHECKS_PASSED": "🟢 CHECKS PASSED",
-    }.get(dec, dec)
-
     ptype = str(manifest["primary_type"])
-    type_name = {
-        "M": "Physics model / formula",
-        "B": "Numerical / I/O fix",
-        "P": "Performance / memory",
-        "D": "Diagnostic / CLI",
-        "T": "Toolchain / CI",
-    }.get(ptype, ptype)
-
     fws = list(manifest.get("frameworks") or [])
     scope = ", ".join(fws) if fws else "repository"
     ev = manifest.get("evidence", {})
     findings = list(manifest.get("findings") or [])
     changed_files = list(manifest.get("changed_files") or [])
     review_class = str(manifest.get("review_class") or ("BLOCKED" if dec == "BLOCKED" else "CLASS_S"))
-    reviewer_role = str(manifest.get("reviewer_role") or ("blocked" if review_class == "BLOCKED" else ("code_owner" if review_class == "CLASS_E" else "science_owner")))
     routing_reasons = list(manifest.get("routing_reasons") or [])
+    contract_diffs = _collect_verus_contract_diffs(ev, changed_files)
     all_fdiffs = [
         (fw, fd)
         for fw, rep in sorted((ev.get("verus_audit") or {}).items())
         for fd in (rep.get("formula_diffs") or [])
     ]
 
+    if dec == "BLOCKED" or review_class == "BLOCKED":
+        title_status = "🔴 Blocked"
+    elif review_class == "CLASS_E" and dec == "CHECKS_PASSED":
+        title_status = "🟢 Equivalent (No Behavior Change)"
+    else:
+        title_status = "🟡 Needs Domain Sign-Off"
+
+    if ptype == "B" and contract_diffs and not all_fdiffs:
+        type_name = "Verification contract"
+    else:
+        type_name = {
+            "M": "Model / formula",
+            "B": "Logic / numerical fix",
+            "P": "Performance / memory",
+            "D": "Diagnostic / CLI",
+            "T": "Toolchain / CI",
+        }.get(ptype, ptype)
+
     lines: List[str] = [
         _STICKY_CARD_MARKER,
-        f"### {badge} · `{review_class}` (`{reviewer_role}`) · `{scope}` · {type_name}",
+        f"### {title_status} · `{scope}` · {type_name}",
         "",
     ]
 
@@ -3835,53 +3951,73 @@ def render_compact_card(
     # Compact D / T card (<= 5 visible lines when clean) — computed strictly from actual evidence!
     if ptype in ("D", "T") and not blockers:
         for a in review_alerts[:2]:
-            lines.append(f"- **⚠ {a['kind']}** (`{a['target']}`): {a['detail']}")
+            lbl = _humanize_finding_label(str(a["kind"]), str(a.get("detail", "")))
+            tgt = _humanize_target(str(a.get("target") or a.get("file", "")))
+            lines.append(f"- **⚠ {lbl}**" + (f" ({tgt})" if tgt else "") + f": {a['detail']}")
         touched_proof_files = [f for f in changed_files if Path(f).suffix.lower() in (".rs", ".lean")]
         if all_fdiffs or touched_proof_files:
             scope_note = f"{len(all_fdiffs)} formula diff(s), {len(touched_proof_files)} proof file(s) touched."
         else:
             scope_note = "no emitted formula or proof files in diff."
-        lines.append(f"30-second orientation: changed {len(changed_files)} file(s); {scope_note}")
+        lines.append(f"Summary: changed {len(changed_files)} file(s); {scope_note}")
         if review_alerts:
-            status_note = f"**{len(review_alerts)} review alert(s).**"
+            status_note = f"**{len(review_alerts)} review note(s).**"
         else:
-            status_note = "**0 weakening alerts detected.**"
-        lines.append(f"{status_note} **Approve:** " + "; ".join(manifest.get("required_reviews", [])) + ".")
+            status_note = "**0 policy warnings.**"
+        lines.append(f"{status_note} **Sign-off needed:** " + "; ".join(manifest.get("required_reviews", [])) + ".")
         return "\n".join(lines)
 
-    # 30-second orientation banner (explicitly NOT auto-approval)
-    orient_why = routing_reasons[0] if routing_reasons else f"routed to `{review_class}` (`{reviewer_role}`)"
+    # Plain-English summary banner (explicitly NOT auto-approval)
+    human_reasons: List[str] = []
+    if contract_diffs:
+        sym_names = ", ".join(f"`{d['name']}`" for d in contract_diffs[:2])
+        human_reasons.append(f"contract changed ({sym_names})")
+    for r in routing_reasons:
+        hr = _humanize_routing_reason(r)
+        if hr and hr not in human_reasons and not (contract_diffs and "contract" in hr.lower()):
+            human_reasons.append(hr)
+        if len(human_reasons) >= 2:
+            break
+    orient_why = "; ".join(human_reasons) if human_reasons else "requires human review before merging"
+    if review_class == "BLOCKED":
+        orient_lead = "Blocked — fix before merging"
+    elif review_class == "CLASS_E":
+        orient_lead = "No behavior change detected"
+    else:
+        orient_lead = "Needs domain sign-off"
     lines.extend([
-        f"> **30-second orientation** *(human review required, not auto-approval)*: **{review_class}** → `{reviewer_role}` · {orient_why}",
+        f"> **Summary** *(human review required)*: **{orient_lead}** — {orient_why}.",
         "",
     ])
 
-    # Show weakened-check / integrity blockers directly (never duplicate qualification_fail already shown in Row 1)
+    # Show blockers & review notes in plain English (never duplicate qualification_fail already shown in Row 1)
     non_qual_blockers = [b for b in blockers if b["kind"] != "qualification_fail"]
     for b in non_qual_blockers[:5]:
-        tgt = b.get("target") or b.get("file", "")
-        lines.append(f"- **🔴 {b['kind']}** (`{tgt}`): {b['detail']}")
+        lbl = _humanize_finding_label(str(b["kind"]), str(b.get("detail", "")))
+        tgt = _humanize_target(str(b.get("target") or b.get("file", "")))
+        lines.append(f"- **🔴 {lbl}**" + (f" ({tgt})" if tgt else "") + f": {b['detail']}")
     for a in review_alerts[:3]:
-        tgt = a.get("target") or a.get("file", "")
-        lines.append(f"- **⚠ {a['kind']}** (`{tgt}`): {a['detail']}")
+        lbl = _humanize_finding_label(str(a["kind"]), str(a.get("detail", "")))
+        tgt = _humanize_target(str(a.get("target") or a.get("file", "")))
+        lines.append(f"- **⚠ {lbl}**" + (f" ({tgt})" if tgt else "") + f": {a['detail']}")
     if non_qual_blockers or review_alerts:
         lines.append("")
 
-    # Unified 3-Row Gate Table (Layer 1 Proofs & Policies · Layer 2/3 Physics · Layer 3 Work & Memory)
+    # Unified 3-Row Gate Table
     rows: List[Tuple[str, str, str]] = []
 
-    # Row 1: Physics (`hepqual run` + `hepqual delta`)
+    # Row 1: Output parity (`verikon run` + `verikon delta`)
     qual_map = ev.get("qualification") or {}
     delta_map = ev.get("delta") or {}
     if qual_map or delta_map:
         q_fail = [b for b in blockers if b["kind"] == "qualification_fail"]
         if q_fail:
-            rows.append(("Physics (`verikon run`)", "**FAIL**", "; ".join(f"`{b['target']}`: {b['detail']}" for b in q_fail[:2])))
+            rows.append(("Output parity (`verikon run`)", "**FAIL**", "; ".join(f"`{b['target']}`: {b['detail']}" for b in q_fail[:2])))
         else:
             d_bits: List[str] = []
             for fw, d in sorted(delta_map.items()):
                 if _is_bit_identical_delta(d):
-                    d_bits.append(f"`{fw}` identical (`0.0`)")
+                    d_bits.append(f"`{fw}` bit-identical (`0.0` diff)")
                 else:
                     rel_s = _extract_delta_shift(d, _DELTA_REL_ALIASES)
                     abs_s = _extract_delta_shift(d, _DELTA_ABS_ALIASES)
@@ -3901,10 +4037,10 @@ def render_compact_card(
                         d_bits.append(f"`{fw}` `{top_k}` shift `{float(rel_s):.2e}`" + (f" at `{pt}`" if pt else ""))
                     elif abs_s is not None and not _is_zero_shift(abs_s):
                         d_bits.append(f"`{fw}` `{top_k}` abs shift `{float(abs_s):.2e}`" + (f" at `{pt}`" if pt else ""))
-            note = ", ".join(d_bits) if d_bits else f"Parity & derivatives clean ({', '.join(sorted(qual_map))})"
-            rows.append(("Physics (`verikon run`)", "**PASS**", note))
+            note = ", ".join(d_bits) if d_bits else f"Parity & derivatives passed ({', '.join(sorted(qual_map))})"
+            rows.append(("Output parity (`verikon run`)", "**PASS**", note))
 
-    # Row 2: Work & Memory (`verikon bench` + optional `compare`)
+    # Row 2: Runtime & memory (`verikon bench` + optional `compare`)
     st_map = ev.get("structural") or {}
     cmp_map = ev.get("compare") or {}
     if st_map or cmp_map:
@@ -3913,15 +4049,14 @@ def render_compact_card(
         w_bits: List[str] = []
         for fw, st in sorted(st_map.items()):
             cnt = st.get("counters") or {}
-            w_bits.append(f"`{fw}`: shape_growths={int(cnt.get('steady.shape_growths', 0))}, dispatches/call={cnt.get('dispatches.per_call', 0):.1f}")
+            w_bits.append(f"`{fw}`: {int(cnt.get('steady.shape_growths', 0))} extra compiles, {cnt.get('dispatches.per_call', 0):.1f} calls/step")
         for fw, cr in sorted(cmp_map.items()):
             wm = (cr.get("metrics") or {}).get("wall_s_per_unit")
             if wm:
                 w_bits.append(f"`{fw}` `{cr.get('attributed_factor')}`: **{wm['speedup']:.2f}x** CI `[{wm['ci_low']:.3f}, {wm['ci_high']:.3f}]`")
-        rows.append(("Work & memory (`verikon bench`)", w_res, "; ".join(w_bits)))
+        rows.append(("Runtime & memory (`verikon bench`)", w_res, "; ".join(w_bits)))
 
-    # Row 3: Proofs & Policies (`verus-audit` + live Verus build + Lean 4 proofs + weakening checks)
-    # Computed strictly from actual audit/evidence results — NEVER hard-coded literal green strings!
+    # Row 3: Proofs & policies (`verikon`)
     audit_map = ev.get("verus_audit") or {}
     vb_map = ev.get("verus_build") or {}
     lean_map = ev.get("lean_proofs") or {}
@@ -3936,7 +4071,7 @@ def render_compact_card(
         l_sorry = sum(int(r.get("sorry_count", 0)) for r in seen_ldirs.values())
         any_unbuilt = any(r.get("build_ran") is False for r in seen_ldirs.values())
         if any_unbuilt:
-            lean_badge = f" + Lean 4: {l_thms} declarations scanned (not built), {l_sorry} sorry"
+            lean_badge = f" + Lean 4: {l_thms} scanned (not built), {l_sorry} sorry"
         else:
             lean_badge = f" + Lean 4: {l_thms} theorems, {l_sorry} sorry"
 
@@ -3963,25 +4098,26 @@ def render_compact_card(
     ]
     lean_needs = [a for a in review_alerts if a["kind"].startswith("lean_proofs_")]
     if weak_bad or total_new_escapes > 0:
-        fail_bits = [f"{b['kind']} (`{b['target']}`)" for b in weak_bad[:2]]
-        if total_new_escapes > 0 and not any("ESCAPE" in s.upper() for s in fail_bits):
-            fail_bits.append(f"{total_new_escapes} new proof escape(s) in verus-audit")
-        rows.append(("Proofs & policies (`verus-audit`)", "**FAIL**", "; ".join(fail_bits)))
+        fail_bits = [f"{_humanize_finding_label(str(b['kind']), str(b.get('detail', '')))} ({_humanize_target(str(b.get('target', '')))})" for b in weak_bad[:2]]
+        if total_new_escapes > 0 and not any("shortcut" in s.lower() for s in fail_bits):
+            fail_bits.append(f"{total_new_escapes} new proof shortcut(s)")
+        rows.append(("Proofs & policies (`verikon`)", "**FAIL**", "; ".join(fail_bits)))
     elif lean_needs:
-        rows.append(("Proofs & policies (`verus-audit`)", "**NEEDS EVIDENCE**", "; ".join(f"{a['kind']} (`{a['target']}`): {a['detail']}" for a in lean_needs[:2])))
+        rows.append(("Proofs & policies (`verikon`)", "**NEEDS EVIDENCE**", "; ".join(f"{a['kind']} (`{a['target']}`): {a['detail']}" for a in lean_needs[:2])))
     elif vb_map or audit_map or lean_map:
         note_parts: List[str] = []
         if vb_map:
             passed_vb = [fw for fw, r in sorted(vb_map.items()) if str(r.get("verdict")) == "PASS"]
-            note_parts.append(f"Verus build PASS ({', '.join(passed_vb)})")
+            note_parts.append(f"Verus build passed ({', '.join(passed_vb)})")
         if audit_map:
-            note_parts.append(f"verus-audit: {total_new_escapes} new proof escapes, {total_ag_flags} flag(s)")
+            note_lbl = "contract note" if total_ag_flags == 1 else "contract notes"
+            note_parts.append(f"{total_new_escapes} proof shortcuts, {total_ag_flags} {note_lbl}")
         elif not vb_map:
-            note_parts.append("policy diff clean (no verus-audit attached)")
-        note_str = ", ".join(note_parts) + lean_badge
-        rows.append(("Proofs & policies (`verus-audit`)", "**PASS**", note_str))
+            note_parts.append("policy check passed (no source scan attached)")
+        note_str = "; ".join(note_parts) + lean_badge
+        rows.append(("Proofs & policies (`verikon`)", "**PASS**", note_str))
     elif qual_map or st_map:
-        rows.append(("Proofs & policies (`verus-audit`)", "**NOT RUN**", "No verus-audit, Verus build, or Lean 4 evidence attached"))
+        rows.append(("Proofs & policies (`verikon`)", "**NOT RUN**", "No Verus build, source scan, or Lean 4 check attached"))
 
     if rows:
         lines.extend(["| Gate | Result | Notes |", "| :--- | :--- | :--- |"])
@@ -3990,12 +4126,11 @@ def render_compact_card(
         lines.append("")
 
     if ptype == "P" and not cmp_map:
-        lines.append("*Wall-clock speedup: not measured (no dedicated-hardware `compare` receipt attached).*")
+        lines.append("*Wall-clock speedup: not benchmarked on dedicated hardware.*")
         lines.append("")
 
-    # Inline Before/After Verus Contract Changes (silent on body-only edits)
+    # Inline Verus Contract Changes (compact diff highlighting only changed lines; silent on body-only edits)
     clean_pr_url = sanitize_http_url(pr_url)
-    contract_diffs = _collect_verus_contract_diffs(ev, changed_files)
     if contract_diffs:
         lines.append(f"**Contract Changes (`Assumes` / `Proves` · {len(contract_diffs)}):**")
         for d in contract_diffs[:10]:
@@ -4003,26 +4138,20 @@ def render_compact_card(
             fl = f"[{_md_inline_code(d['file'])}]({diff_url})" if diff_url else _md_inline_code(d["file"])
             lines.append(f"- **{d['kind']}** {_md_inline_code(d['name'])} ({fl})")
             if d["req_before"] != d["req_after"]:
-                if d["req_before"]:
-                    lines.append(f"  - Assumes (before): {_md_inline_code(d['req_before'])}")
-                if d["req_after"]:
-                    lines.append(f"  - Assumes (after): {_md_inline_code(d['req_after'])}")
+                lines.extend(_render_clause_diff_md("Assumes", d["req_before"], d["req_after"]))
             if d["ens_before"] != d["ens_after"]:
-                if d["ens_before"]:
-                    lines.append(f"  - Proves (before): {_md_inline_code(d['ens_before'])}")
-                if d["ens_after"]:
-                    lines.append(f"  - Proves (after): {_md_inline_code(d['ens_after'])}")
+                lines.extend(_render_clause_diff_md("Proves", d["ens_before"], d["ens_after"]))
         if len(contract_diffs) > 10:
             lines.append(f"- *… and {len(contract_diffs) - 10} additional contract change(s)*")
         lines.append("")
 
-    # Compact 4-section Behavioral Review Summary (PROVED / ASSUMED / OBSERVED / UNKNOWN / UNTESTED)
+    # Compact 4-section Assurance Summary (Proved / Assumed / Tested / Not Checked)
     bcard = manifest.get("behavior_card")
     if isinstance(bcard, Mapping):
         lines.append(render_behavior_card_markdown(bcard, compact=True))
         lines.append("")
 
-    lines.append("**Approve:** " + "; ".join(manifest.get("required_reviews", [])) + ".")
+    lines.append("**Sign-off needed:** " + "; ".join(manifest.get("required_reviews", [])) + ".")
 
     # Collapsed details: full equations, receipts, changed files
     det_title = "Before/after equations, receipts &amp; changed files" if all_fdiffs else "Receipts &amp; changed files"

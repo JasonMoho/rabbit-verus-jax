@@ -156,29 +156,32 @@ def build_behavior_card(
 
     if failed_vb or has_escape_blocker:
         verus_status = "FAIL"
-        bounds_safety = "FAILED (Verus build failed or proof escape detected)"
+        bounds_safety = "Failed (Verus build failed or proof shortcut detected)"
         no_cheating_status = "FAIL"
     elif passed_vb:
         verus_status = "PASS"
-        bounds_safety = f"PROVED for {', '.join(passed_vb)} (array/slice bounds, integer overflow, memory safety)"
+        bounds_safety = f"Memory & bounds safety proved ({', '.join(passed_vb)})"
         if no_cheating_flags and not all(no_cheating_flags):
             no_cheating_status = "FAIL"
         else:
-            no_cheating_status = "PASS (`--no-cheating` clean; 0 new proof escapes)"
+            no_cheating_status = "0 proof shortcuts"
     else:
         verus_status = "NOT_RUN"
-        bounds_safety = "NOT VERIFIED IN THIS RUN (no passing `verus_build` receipt attached)"
-        no_cheating_status = "NOT_RUN"
+        bounds_safety = "Not verified in this run (no Verus build result attached)"
+        no_cheating_status = "Not checked"
 
-    proved_bullets: List[str] = [
-        f"Bounds/index/memory safety: {bounds_safety}",
-        f"`--no-cheating` status: {no_cheating_status}",
-    ]
+    proved_bullets: List[str] = [bounds_safety]
+    if no_cheating_status == "FAIL":
+        proved_bullets.append("Proof integrity: FAIL (proof shortcut detected)")
+    elif no_cheating_status == "0 proof shortcuts":
+        proved_bullets.append("0 proof shortcuts")
+    else:
+        proved_bullets.append("Proof shortcuts: not checked")
     if no_decreases_count is None:
-        proved_bullets.append("`exec_allows_no_decreases_clause` waivers: unknown (source audit not attached)")
+        proved_bullets.append("Termination waivers: unknown (source scan not attached)")
     else:
         nd_loc = f" ({', '.join(no_decreases_details[:5])})" if no_decreases_details else ""
-        proved_bullets.append(f"`exec_allows_no_decreases_clause` waivers: {no_decreases_count}{nd_loc}")
+        proved_bullets.append(f"Termination waivers: {no_decreases_count}{nd_loc}")
 
     proved_section: Dict[str, Any] = {
         "verus_build_status": verus_status,
@@ -271,9 +274,9 @@ def build_behavior_card(
 
     assumed_bullets: List[str] = []
     if project_axioms_count is None:
-        assumed_bullets.append("`project_trusted_axioms`: unknown (source audit not attached)")
+        assumed_bullets.append("Custom axioms: unknown (source scan not attached)")
     elif project_axioms_count == 0:
-        assumed_bullets.append("`project_trusted_axioms`: 0")
+        assumed_bullets.append("Custom axioms: 0")
     else:
         locs = ", ".join(
             f"`{a['loc']}` ({a['target']})" if a.get("target") else f"`{a['loc']}`"
@@ -281,22 +284,22 @@ def build_behavior_card(
         )
         more = f" (+{project_axioms_count - 6} more)" if project_axioms_count > 6 else ""
         if locs:
-            assumed_bullets.append(f"`project_trusted_axioms`: {project_axioms_count} — {locs}{more}")
+            assumed_bullets.append(f"Custom axioms: {project_axioms_count} — {locs}{more}")
         else:
-            assumed_bullets.append(f"`project_trusted_axioms`: {project_axioms_count}")
+            assumed_bullets.append(f"Custom axioms: {project_axioms_count}")
 
     if std_axioms_count is None:
-        assumed_bullets.append("`std_axioms`: unknown (source audit not attached)")
+        assumed_bullets.append("Standard-library axioms: unknown (source scan not attached)")
     else:
-        assumed_bullets.append(f"`std_axioms`: {std_axioms_count}")
+        assumed_bullets.append(f"Standard-library axioms: {std_axioms_count}")
 
     if unverified_glue_count is None:
-        assumed_bullets.append("Unverified glue files: unknown (source audit not attached)")
+        assumed_bullets.append("Unverified wrapper files: unknown (source scan not attached)")
     else:
         sample = ", ".join(f"`{p}`" for p in unverified_glue_files[:5])
         more_g = f" (+{len(unverified_glue_files) - 5} more)" if len(unverified_glue_files) > 5 else ""
         suffix = f" ({sample}{more_g})" if sample else ""
-        assumed_bullets.append(f"Unverified glue files: {unverified_glue_count}{suffix}")
+        assumed_bullets.append(f"Unverified wrapper files: {unverified_glue_count}{suffix}")
 
     assumed_section: Dict[str, Any] = {
         "project_trusted_axioms_count": project_axioms_count,
@@ -379,21 +382,23 @@ def build_behavior_card(
             "affected_events": d.get("affected_events"),
         }
         if ident and str(d.get("verdict")) == "PASS":
-            observed_bullets.append(f"Delta `{fw}`: bit-identical (`max_abs=0.0`, `max_rel=0.0`)")
+            observed_bullets.append(f"`{fw}` outputs matched bit-for-bit (`0.0` diff)")
         else:
             obs_names = ", ".join(
-                f"`{o['observable']}` (max_abs={_fmt_shift(o.get('max_abs'))}, max_rel={_fmt_shift(o.get('max_rel'))})"
+                f"`{o['observable']}` (max abs `{_fmt_shift(o.get('max_abs'))}`, max rel `{_fmt_shift(o.get('max_rel'))}`)"
                 for o in affected_obs[:3]
             )
-            ev_txt = f", affected_events={d['affected_events']}" if d.get("affected_events") is not None else ""
+            ev_txt = f", affected events={d['affected_events']}" if d.get("affected_events") is not None else ""
             obs_txt = f" — {obs_names}" if obs_names else ""
             observed_bullets.append(
-                f"Delta `{fw}` ({d.get('verdict')}): `max_abs={_fmt_shift(max_abs)}`, `max_rel={_fmt_shift(max_rel)}`{ev_txt}{obs_txt}"
+                f"`{fw}` output shift ({d.get('verdict')}): max abs `{_fmt_shift(max_abs)}`, max rel `{_fmt_shift(max_rel)}`{ev_txt}{obs_txt}"
             )
 
     for fw, q in sorted(qual_map.items()):
+        tgt_lbl = str(q.get("target", "cpu")).upper()
+        verd_lbl = str(q.get("verdict", "UNKNOWN"))
         observed_bullets.append(
-            f"Parity/qualification `{fw}` (`{q.get('target', 'cpu')}`): `{q.get('verdict', 'UNKNOWN')}`"
+            f"`{fw}` {tgt_lbl} parity tests: {'passed' if verd_lbl == 'PASS' else verd_lbl}"
         )
 
     for m_name, m_rep in sorted((ev.get("mine") or {}).items()):
@@ -489,11 +494,11 @@ def build_behavior_card(
         if fw not in vb_map:
             _add_unknown(f"Verus proof build not run for `{fw}`")
         if not _has_fw_entry(qual_map, fw):
-            _add_unknown(f"Qualification parity suite not run for `{fw}`")
+            _add_unknown(f"Parity tests not run for `{fw}`")
         if fw not in delta_map:
-            _add_unknown(f"Numerical base-vs-head `delta` receipt missing for `{fw}`")
+            _add_unknown(f"Base-vs-head output comparison not run for `{fw}`")
         if not _has_fw_entry(st_map, fw):
-            _add_unknown(f"Structural work/memory benchmark not run for `{fw}`")
+            _add_unknown(f"Runtime/memory check not run for `{fw}`")
 
     # Explicitly surface unexercised GPU targets
     gpu_targets_passed = sorted({
@@ -502,11 +507,11 @@ def build_behavior_card(
         if str(q.get("target", "cpu")).lower() != "cpu" and str(q.get("verdict", "")) == "PASS"
     })
     if fws and not gpu_targets_passed:
-        _add_unknown("GPU target not run (CPU-only or absent qualification receipts)")
+        _add_unknown("GPU not tested (CPU only)")
     elif fws:
         missing_gpu = [fw for fw in fws if fw not in gpu_targets_passed]
         if missing_gpu:
-            _add_unknown(f"GPU target not run for {', '.join(f'`{x}`' for x in missing_gpu)}")
+            _add_unknown(f"GPU not tested for {', '.join(f'`{x}`' for x in missing_gpu)}")
 
     # Surface untested config branches or receipt limitations
     for fw, q in sorted(qual_map.items()):
@@ -522,7 +527,7 @@ def build_behavior_card(
 
     # Dedicated-hardware wall-clock speedup not measured
     if fws and not cmp_map:
-        _add_unknown("Dedicated-hardware wall-clock speedup (`verikon compare`) not measured")
+        _add_unknown("Wall-clock speedup not benchmarked")
 
     # Caller-provided explicit untested items
     for item in (untested_items or []):
@@ -550,16 +555,16 @@ def build_behavior_card(
 
 
 def render_behavior_card_markdown(card: Mapping[str, Any], *, compact: bool = False) -> str:
-    """Render the 4-section Behavioral Native-Engine Review Card to scientist-readable Markdown."""
+    """Render the 4-section Assurance Summary to plain-English Markdown."""
     sections = [
-        ("PROVED (Verus)", (card.get("proved") or {}).get("bullets") or []),
-        ("ASSUMED (Trusted Boundary)", (card.get("assumed") or {}).get("bullets") or []),
-        ("OBSERVED (Parity & Delta)", (card.get("observed") or {}).get("bullets") or []),
-        ("UNKNOWN / UNTESTED", (card.get("unknown_untested") or {}).get("bullets") or []),
+        ("Proved (Verus)", (card.get("proved") or {}).get("bullets") or []),
+        ("Assumed (Boundary)", (card.get("assumed") or {}).get("bullets") or []),
+        ("Tested (Outputs)", (card.get("observed") or {}).get("bullets") or []),
+        ("Not Checked", (card.get("unknown_untested") or {}).get("bullets") or []),
     ]
 
     if compact:
-        lines: List[str] = ["#### Behavioral Review Summary", ""]
+        lines: List[str] = ["#### Assurance Summary", ""]
         for title, bullets in sections:
             shown = list(bullets)[:4]
             summary = "; ".join(shown) if shown else "none"
