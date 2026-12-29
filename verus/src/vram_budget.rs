@@ -46,6 +46,7 @@ pub proof fn lemma_div_budget_bound(budget: int, bpi: int)
 }
 
 /// Generic verified chunk-size solver shared by fold, Hessian, and global-impacts paths.
+/// Guarantees `chunk` stays within `min(n_items, max_chunk, vram_budget_bytes / bytes_per_item)`.
 pub fn choose_chunk_within_budget(
     n_items: u64,
     bytes_per_item: u64,
@@ -61,6 +62,7 @@ pub fn choose_chunk_within_budget(
         chunk >= 1,
         chunk <= n_items,
         chunk <= max_chunk,
+        chunk <= vram_budget_bytes / bytes_per_item,
         (chunk as int) * (bytes_per_item as int) <= (vram_budget_bytes as int),
         (chunk < n_items && chunk < max_chunk)
             ==> ((chunk as int + 1) * (bytes_per_item as int) > (vram_budget_bytes as int)),
