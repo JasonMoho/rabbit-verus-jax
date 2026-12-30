@@ -147,7 +147,7 @@ def direct_hessian_ineligibility_reason(fitter: Any) -> Optional[str]:
         return "sparse_tensor"
     if getattr(fitter, "covarianceFit", False):
         return "covariance_fit"
-    if getattr(fitter, "regularizer", None) is not None:
+    if getattr(fitter, "regularizer", None) is not None or bool(getattr(fitter, "regularizers", None)):
         return "regularizer"
     if getattr(fitter, "external_terms", None):
         return "external_terms"

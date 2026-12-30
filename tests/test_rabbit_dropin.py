@@ -139,11 +139,14 @@ res_asimov = io_tools.get_fitresult({str(fit_h5)!r}, result="asimov")
 labels, pulls, errs = io_tools.get_pulls_and_constraints(res_data)
 imp, imp_labels = io_tools.read_impacts_poi(res_data, "sig")
 gimp, gimp_labels = io_tools.read_impacts_poi(res_data, "sig", grouped=True, add_total=False)
+gimp_tot, gimp_tot_labels = io_tools.read_impacts_poi(res_data, "sig", grouped=True, add_total=True)
 _, pulls_a, _ = io_tools.get_pulls_and_constraints(res_asimov)
 assert abs(pulls_a[0] - 1.0) < 1e-6, pulls_a
 assert pulls[0] > 1.0, pulls
 assert "lumi" in list(imp_labels) and "Total" in list(imp_labels)
-assert "stat" in list(gimp_labels) and "Total" in list(gimp_labels)
+assert "stat" in list(gimp_labels) and "binByBinStat" in list(gimp_labels), gimp_labels
+assert "Total" not in list(gimp_labels), gimp_labels
+assert "Total" in list(gimp_tot_labels), gimp_tot_labels
 print("FITRESULTS_OK")
 """
         p_rd = subprocess.run([sys.executable, "-c", check_code], env=_env(), capture_output=True, text=True, check=False)

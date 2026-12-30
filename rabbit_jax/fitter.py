@@ -56,6 +56,7 @@ from .constraints import (
     solve_trust_constr,
     validate_minimizer_method,
 )
+from .observables import ObservableUncertaintyMixin
 from .diagnostics import (
     JaxBlinding,
     check_limit_covariance,
@@ -247,7 +248,7 @@ class _FitterCallback:
                 logger.warning(f"Failed to write periodic snapshot: {exc}")
 
 
-class JaxFitter:
+class JaxFitter(ObservableUncertaintyMixin):
     """Pure-JAX FP64 1:1 equivalent of `rabbit.fitter.Fitter` (zero TensorFlow)."""
 
     def __init__(
@@ -259,12 +260,20 @@ class JaxFitter:
         do_blinding: bool = False,
         constraints: Optional[Sequence[Constraint]] = None,
         regularizer: Optional[Callable[[jax.Array], jax.Array]] = None,
+        regularizers: Optional[Sequence[Any]] = None,
     ) -> None:
         self.indata = indata
         self.param_model = param_model
         self.options = _default_options() if options is None else options
         self.dtype = jnp.float64
         self.regularizer = regularizer
+        self._regularizers: list[Any] = list(regularizers or [])
+        self._regularizers_armed: bool = False
+        self._tau: float = float(getattr(self.options, "regularizationStrength", 0.0) or 0.0)
+        self.prefit_unconstrained_nuisance_uncertainty: float = float(
+            getattr(self.options, "prefitUnconstrainedNuisanceUncertainty", 0.0) or 0.0
+        )
+        self._jit_kernels_built: bool = False
         self.constraints: list[Constraint] = list(constraints or [])
 
         # Validate likelihood flags matching upstream WMass/rabbit
@@ -343,11 +352,19 @@ class JaxFitter:
         if xparam_def.size != self.nparams:
             xparam_def = np.ones(self.nparams, dtype=np.float64)
         self.x0default_np = np.concatenate([xparam_def, np.zeros(self.nsyst, dtype=np.float64)])
+        for pname, val_s in getattr(self.options, "setConstraintMinimum", []) or []:
+            pname_s = pname.decode("utf-8") if isinstance(pname, bytes) else str(pname)
+            if pname_s not in self._parm_to_idx:
+                raise RuntimeError(
+                    f"Expect to find exactly one match for {pname_s!r} to set constraint minimum, "
+                    f"but found 0 (available parameters: {list(self.parms)})"
+                )
+            self.x0default_np[self._parm_to_idx[pname_s]] = float(val_s)
         self.x = self.x0default_np.copy()
         self.x0 = self.x0default_np.copy()
         self.frozen_params: list[str] = []
         self.frozen_mask = np.zeros(self.npar, dtype=bool)
-        self.cov = np.zeros((self.npar, self.npar), dtype=np.float64)
+        self.cov = self.prefit_covariance()
         self.cov_curv: Optional[np.ndarray] = None
         self.bread: Optional[np.ndarray] = None
         self.mcstat_extra_var: Optional[np.ndarray] = None
@@ -768,13 +785,78 @@ class JaxFitter:
         self._lin_hvp_last_x = None
         self._cached_mt = None
 
+    @property
+    def tau(self) -> float:
+        return self._tau
+
+    @tau.setter
+    def tau(self, val: float) -> None:
+        self._tau = float(val)
+        self._invalidate_lin_cache()
+
+    @property
+    def regularizers(self) -> list[Any]:
+        return self._regularizers
+
+    @regularizers.setter
+    def regularizers(self, regs: Optional[Sequence[Any]]) -> None:
+        self._regularizers = list(regs or [])
+        self._regularizers_armed = False
+        self._invalidate_lin_cache()
+        if self._jit_kernels_built:
+            self._build_jit_kernels()
+
+    def _regularizers_need_observables(self) -> bool:
+        return any(getattr(reg, "needs_observables", True) for reg in self._regularizers)
+
+    def arm_regularizers(self) -> None:
+        """Initialize each regularizer's expectations against the current parameter layout."""
+        if not self._regularizers:
+            self._regularizers_armed = True
+            return
+        xinit = self._to_physical_x(jnp.asarray(self.x, dtype=self.dtype))
+        nexp0 = (
+            self.expected_yield(profile=False, full=True)
+            if self._regularizers_need_observables()
+            else None
+        )
+        for reg in self._regularizers:
+            reg.set_expectations(
+                xinit,
+                nexp0 if getattr(reg, "needs_observables", True) else None,
+                parms=self.parms,
+            )
+        self._regularizers_armed = True
+
+    def prefit_variance(self, unconstrained_err: Optional[float] = None) -> np.ndarray:
+        """Per-parameter prefit variance vector matching upstream `Fitter.prefit_variance`."""
+        uerr = (
+            self.prefit_unconstrained_nuisance_uncertainty
+            if unconstrained_err is None
+            else float(unconstrained_err)
+        )
+        return np.where(
+            self.cw_np > 0.0,
+            1.0 / np.where(self.cw_np > 0.0, self.cw_np, 1.0),
+            uerr ** 2,
+        )
+
+    def prefit_covariance(self, unconstrained_err: Optional[float] = None) -> np.ndarray:
+        """Diagonal prefit covariance matrix."""
+        return np.diag(self.prefit_variance(unconstrained_err=unconstrained_err))
+
     def defaultassign(self) -> None:
         self.xdefaultassign()
         self.bbstat.beta0_default_assign()
         self.bbstat.beta_default_assign()
+        if self.blinding.enabled:
+            self.blinding.arm(False)
         self.external_cov_loaded = False
         self.external_cov_mask = None
+        self.cov = self.prefit_covariance()
         self._invalidate_lin_cache()
+        if self._regularizers:
+            self.arm_regularizers()
 
     def xdefaultassign(self) -> None:
         self.x = self.x0default_np.copy()
@@ -992,6 +1074,7 @@ class JaxFitter:
             self._mcstat_bb_vref_j,
             self._mcstat_asimov_x0_j,
             self._mcstat_asimov_g0_j,
+            jnp.asarray(self._tau, dtype=self.dtype),
         )
         self._cached_mt = mt
         return mt
@@ -1261,6 +1344,7 @@ class JaxFitter:
         profile: bool = True,
         full_nll: bool = False,
         add_ubeta: bool = True,
+        fixed_beta: Optional[jax.Array] = None,
     ) -> jax.Array:
         lbeta_val = jnp.asarray(0.0, dtype=self.dtype)
         nexp_p = nexp
@@ -1273,6 +1357,7 @@ class JaxFitter:
                 lognobs,
                 profile=profile,
                 full=False,
+                fixed_beta=fixed_beta,
                 add_ubeta=add_ubeta,
                 beta0=beta0,
             )
@@ -1296,15 +1381,19 @@ class JaxFitter:
         full_nll: bool = False,
         use_kfold: bool = True,
         meat: bool = False,
+        fixed_beta: Optional[jax.Array] = None,
     ) -> jax.Array:
         mt = self._model_tensors() if model_tensors is None else model_tensors
         dref_j = mt[5]
         vref_j = mt[6]
         asimov_x0_j = mt[7]
         asimov_g0_j = mt[8]
+        tau_j = mt[9] if len(mt) > 9 else jnp.asarray(self._tau, dtype=self.dtype)
 
         x_phys = self._to_physical_x(x)
-        norm_full = self._expected_norm_jax(x, mt, full=False)
+        reg_need_obs = bool(self._regularizers) and self._regularizers_need_observables()
+        norm_eval = self._expected_norm_jax(x, mt, full=reg_need_obs)
+        norm_full = norm_eval[: self.nbins]
         nexp_full = jnp.sum(norm_full, axis=-1)
 
         kfold_active = (
@@ -1324,6 +1413,7 @@ class JaxFitter:
             profile=profile,
             full_nll=full_nll,
             add_ubeta=True,
+            fixed_beta=fixed_beta,
         )
 
         if kfold_active:
@@ -1332,6 +1422,33 @@ class JaxFitter:
             n_halves, norm_halves = self._compute_fold_yields_jax(
                 x, mt, halves=True, return_norm=True
             )
+            half_fixed_A = None
+            half_fixed_B = None
+            if (not profile) and self.bbstat.enabled:
+                _, _, beta_A_hat = self.bbstat.profile_and_apply(
+                    n_halves[0],
+                    norm_halves[0],
+                    nobs,
+                    varnobs,
+                    lognobs,
+                    profile=True,
+                    full=False,
+                    add_ubeta=False,
+                    beta0=beta0,
+                )
+                _, _, beta_B_hat = self.bbstat.profile_and_apply(
+                    n_halves[1],
+                    norm_halves[1],
+                    nobs,
+                    varnobs,
+                    lognobs,
+                    profile=True,
+                    full=False,
+                    add_ubeta=False,
+                    beta0=beta0,
+                )
+                half_fixed_A = jax.lax.stop_gradient(beta_A_hat) if beta_A_hat is not None else None
+                half_fixed_B = jax.lax.stop_gradient(beta_B_hat) if beta_B_hat is not None else None
             term_A = self._profile_single_term(
                 n_halves[0],
                 norm_halves[0],
@@ -1342,6 +1459,7 @@ class JaxFitter:
                 profile=profile,
                 full_nll=full_nll,
                 add_ubeta=False,
+                fixed_beta=half_fixed_A,
             )
             term_B = self._profile_single_term(
                 n_halves[1],
@@ -1353,6 +1471,7 @@ class JaxFitter:
                 profile=profile,
                 full_nll=full_nll,
                 add_ubeta=False,
+                fixed_beta=half_fixed_B,
             )
             data_and_bb = w_full * full_term - w_A * term_A - w_B * term_B
         else:
@@ -1380,6 +1499,34 @@ class JaxFitter:
         total = data_and_bb + lc + (ext if ext is not None else 0.0)
         if self.regularizer is not None:
             total = total + self.regularizer(x_phys)
+        if self._regularizers:
+            if not self._regularizers_armed:
+                raise RuntimeError(
+                    "Regularizers not armed against the current parameter layout; "
+                    "call arm_regularizers() (or defaultassign()) first."
+                )
+            nexp_reg: Optional[jax.Array] = None
+            if reg_need_obs:
+                nexp_all = jnp.sum(norm_eval, axis=-1)
+                if self.bbstat.enabled:
+                    nexp_reg, _, _ = self.bbstat.profile_and_apply(
+                        nexp_all,
+                        norm_eval,
+                        nobs,
+                        varnobs,
+                        lognobs,
+                        profile=profile,
+                        full=True,
+                        fixed_beta=fixed_beta,
+                        add_ubeta=True,
+                        beta0=beta0,
+                    )
+                else:
+                    nexp_reg = nexp_all
+            scale_reg = jnp.exp(2.0 * tau_j)
+            for reg in self._regularizers:
+                obs_arg = nexp_reg if getattr(reg, "needs_observables", True) else None
+                total = total + scale_reg * reg.compute_nll_penalty(x_phys, obs_arg)
         if asimov_g0_j is not None and asimov_x0_j is not None and use_kfold and not meat:
             total = total - jnp.dot(asimov_g0_j, x - asimov_x0_j)
         return total
@@ -1474,6 +1621,20 @@ class JaxFitter:
         total = s_gn + lc + (ext if ext is not None else 0.0)
         if self.regularizer is not None:
             total = total + self.regularizer(x_phys)
+        if self._regularizers:
+            tau_j = (
+                model_tensors[9]
+                if len(model_tensors) > 9
+                else jnp.asarray(self._tau, dtype=self.dtype)
+            )
+            nexp_reg_f: Optional[jax.Array] = None
+            if self._regularizers_need_observables():
+                norm_all_f = self._expected_norm_jax(x, model_tensors, full=True)
+                nexp_reg_f = jnp.sum(norm_all_f, axis=-1)
+            scale_reg = jnp.exp(2.0 * tau_j)
+            for reg in self._regularizers:
+                obs_arg = nexp_reg_f if getattr(reg, "needs_observables", True) else None
+                total = total + scale_reg * reg.compute_nll_penalty(x_phys, obs_arg)
         return total
 
     def _build_jit_kernels(self) -> None:
@@ -1584,8 +1745,9 @@ class JaxFitter:
             jax.vmap(_val_grad_hess, in_axes=(0, None, None, None, None, None, None))
         )
 
-        # Lazy-compiled split-meat, linearized HVP/Fisher/split-meat, GPU Cholesky, and global-impact kernels
+        # Lazy-compiled split-meat, linearized HVP/Fisher/split-meat, GPU Cholesky, no-bbb Hessian, and global-impact kernels
         self._jit_split_meat_chunk: Optional[Callable[..., Any]] = None
+        self._jit_hessp_no_bbb_chunk: Optional[Callable[..., Any]] = None
         self._jit_beta_jvp_single: Optional[Callable[..., Any]] = None
         self._jit_beta_jvp_batch: Optional[Callable[..., Any]] = None
         self._jit_lbeta_d2: Optional[Callable[..., Any]] = None
@@ -1604,6 +1766,7 @@ class JaxFitter:
         self._jit_bin_dgemm_fisher_kernels: dict[tuple[Any, ...], tuple[Any, ...]] = {}
         self._jit_bin_dgemm_split_meat_kernels: dict[tuple[Any, ...], tuple[Any, ...]] = {}
         self._bin_dgemm_k_partition_cache: dict[tuple[Any, ...], Any] = {}
+        self._jit_kernels_built = True
 
     def _can_use_linearized_hvp(self) -> bool:
         """True when exact per-bin cached linearization applies (zero approximation)."""
@@ -1612,6 +1775,7 @@ class JaxFitter:
             and (self.allowNegativeParam or self.npoi == 0)
             and (not self._logk_is_sparse)
             and self._has_logk
+            and (not self._regularizers)
         )
 
     def _eval_rnorm_pm(self, x_pm: jax.Array) -> jax.Array:
@@ -3703,6 +3867,8 @@ class JaxFitter:
         no_edm: Optional[bool] = None,
         compute_postfit: Optional[bool] = None,
     ) -> Any:
+        if self._regularizers and not self._regularizers_armed:
+            self.arm_regularizers()
         m = str(method or getattr(self.options, "minimizerMethod", "trust-exact"))
         active = np.where(~self.frozen_mask)[0]
         eff_no_hessian = (
@@ -3751,6 +3917,8 @@ class JaxFitter:
                 compute_hessian=eff_compute_hessian,
             )
             self.x = np.asarray(res["x"], dtype=np.float64).copy()
+            if self.bbstat.enabled:
+                self._profile_beta()
             pf = res.get("postfit")
             if eff_compute_postfit and isinstance(pf, dict) and pf.get("cov_held") is not None:
                 self.cov = np.asarray(pf["cov_held"], dtype=np.float64).copy()
@@ -3919,6 +4087,103 @@ class JaxFitter:
             dtype=np.float64,
         )
         return grid, d2nll, edms
+
+    def traditional_impact_group_labels(self, *, has_mcstat_extra: bool = False) -> list[str]:
+        """Exact upstream `getGroupedImpactsAxes` column ordering for traditional impacts (no extra Total)."""
+        names = [
+            g.decode("utf-8") if isinstance(g, bytes) else str(g)
+            for g in getattr(self.indata, "systgroups", [])
+        ]
+        names.append("stat")
+        if self.bbstat.enabled:
+            names.append("binByBinStat")
+        if has_mcstat_extra:
+            names.extend(["mcStatDebias", "mcStat"])
+        return names
+
+    def hess_stat_no_bbb(
+        self, stat_indices: Sequence[int], x: Optional[Any] = None
+    ) -> Optional[np.ndarray]:
+        """Exact `(nstat, nstat)` sub-Hessian with bin-by-bin stat `beta` frozen (`profile=False`).
+
+        Matches upstream `WMass/rabbit` `Fitter.impacts_parms` (`loss_val_grad_hess(profile=False)` /
+        `hessian_from_hvps(block=..., profile=False)`) so grouped traditional impacts separate
+        pure data statistics (`stat`) from MC template statistics (`binByBinStat`).
+        """
+        if not self.bbstat.enabled:
+            return None
+        s_idx = [int(i) for i in stat_indices]
+        nstat = len(s_idx)
+        if nstat == 0:
+            return np.zeros((0, 0), dtype=np.float64)
+
+        if self._jit_hessp_no_bbb_chunk is None:
+            use_jit = bool(getattr(self.options, "jitCompile", True))
+            wrap = jax.jit if use_jit else (lambda fn: fn)
+
+            def _obj_no_bbb(xv, nobs, lognobs, varnobs, x0, beta0, fixed_beta, mt):
+                return self._compute_nll_jax(
+                    xv,
+                    nobs,
+                    lognobs,
+                    varnobs,
+                    x0,
+                    beta0,
+                    mt,
+                    profile=False,
+                    full_nll=False,
+                    use_kfold=True,
+                    meat=False,
+                    fixed_beta=fixed_beta,
+                )
+
+            def _hessp_no_bbb(xv, pv, nobs, lognobs, varnobs, x0, beta0, fixed_beta, mt):
+                _, hv = jax.jvp(
+                    lambda z: jax.grad(_obj_no_bbb, argnums=0)(
+                        z, nobs, lognobs, varnobs, x0, beta0, fixed_beta, mt
+                    ),
+                    (xv,),
+                    (pv,),
+                )
+                return hv
+
+            self._jit_hessp_no_bbb_chunk = wrap(
+                jax.vmap(
+                    _hessp_no_bbb,
+                    in_axes=(None, 0, None, None, None, None, None, None, None),
+                )
+            )
+
+        if self.bbstat.beta is None:
+            self._profile_beta()
+        fixed_beta_j = jnp.asarray(self.bbstat.beta, dtype=self.dtype)
+        x_np = np.asarray(self.x if x is None else x, dtype=np.float64).ravel()
+        xv = jnp.asarray(x_np, dtype=self.dtype)
+        nobs, lognobs, varnobs, x0, beta0, mt = self._current_args()
+
+        h_sub = np.zeros((nstat, nstat), dtype=np.float64)
+        chunk = max(1, min(64, nstat))
+        for start in range(0, nstat, chunk):
+            end = min(start + chunk, nstat)
+            e_blk = np.zeros((end - start, self.npar), dtype=np.float64)
+            for k, col_idx in enumerate(s_idx[start:end]):
+                e_blk[k, col_idx] = 1.0
+            hv_blk = np.asarray(
+                self._jit_hessp_no_bbb_chunk(
+                    xv,
+                    jnp.asarray(e_blk, dtype=self.dtype),
+                    nobs,
+                    lognobs,
+                    varnobs,
+                    x0,
+                    beta0,
+                    fixed_beta_j,
+                    mt,
+                ),
+                dtype=np.float64,
+            )
+            h_sub[:, start:end] = hv_blk[:, s_idx].T
+        return 0.5 * (h_sub + h_sub.T)
 
     def global_impact_group_labels(self, *, has_mcstat_extra: bool = False) -> list[str]:
         """Exact upstream `getGroupedImpactsAxes` column ordering for global impacts."""
@@ -4112,18 +4377,21 @@ class JaxFitter:
         self,
         mapping_fn: Optional[Callable[[jax.Array], jax.Array]] = None,
         *,
+        obs_fn: Optional[Callable[[jax.Array], jax.Array]] = None,
         ndf_reduction: int = 0,
         rtol: float = 1e-10,
     ) -> dict[str, Any]:
         """Compute postfit mapping chi2 via exact JAX fit-response scores & rank-reduced pseudo-inverse."""
         if mapping_fn is None:
             mapping_fn = lambda xv: self.expected_yield(xv, profile=True, full=False)
+        if obs_fn is None:
+            obs_fn = lambda nv: nv
 
         x_j = jnp.asarray(self.x, dtype=self.dtype)
         nobs_j, lognobs_j, varnobs_j, x0_j, beta0_j, mt = self._current_args()
 
         def _res_fn(xv, nobs_v):
-            return mapping_fn(xv) - nobs_v
+            return mapping_fn(xv) - obs_fn(nobs_v)
 
         def _nll_fn(xv, nobs_v, x0_v):
             ln_v = jnp.log(jnp.where(nobs_v > 0.0, nobs_v, 1.0))
@@ -4243,6 +4511,7 @@ def make_fitter(
     do_blinding: bool = False,
     constraints: Optional[Sequence[Constraint]] = None,
     regularizer: Optional[Callable[[jax.Array], jax.Array]] = None,
+    regularizers: Optional[Sequence[Any]] = None,
 ) -> JaxFitter:
     return JaxFitter(
         indata,
@@ -4251,6 +4520,7 @@ def make_fitter(
         do_blinding=do_blinding,
         constraints=constraints,
         regularizer=regularizer,
+        regularizers=regularizers,
     )
 
 

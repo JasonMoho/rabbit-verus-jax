@@ -380,6 +380,7 @@ def can_use_bin_dgemm(fitter: Any, *, use_kfold: bool = True, meat: bool = False
         and fitter.symmetric_tensor
         and (not ext_terms)
         and (fitter.regularizer is None)
+        and (not getattr(fitter, "regularizers", None))
         and (fitter._force_bin_dgemm or fitter.nsyst >= 256)
     )
 

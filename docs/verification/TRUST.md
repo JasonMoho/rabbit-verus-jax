@@ -16,9 +16,9 @@
 | Boundary | What Can Go Wrong | How It Is Checked | Files |
 | :--- | :--- | :--- | :---: |
 | **Model Dispatch, FP Execution & AD** | Wrong model selected, floating-point rounding/TF32 loss, or NaN gradients | `verikon check` (`run` FP64 parity, Taylor `R1`/`R2`, Hessian symmetry, and AD-NaN corner fuzzing) | 9 |
-| **Cache, I/O & Serialization** | Binary ABI drift, stale cache reuse, or malformed HDF5/TFLite output | `boundary_guard.py` (C++17 ABI & sentinels) + round-trip / schema tests | 6 |
-| **FFI & Native Library Bridge** | C-ABI signature mismatch, missing shared library, or unhandled error code | Fail-closed `MissingArtifactError` / error-code tests + `boundary_guard.py` | 3 |
-| **CLI, Diagnostics & Wrappers** | Wrong CLI default, mislabeled plot/table output, or broken packaging | Unit tests, CLI regression tests, and PR review | 112 |
+| **Cache, I/O & Serialization** | Binary ABI drift, stale cache reuse, or malformed HDF5/TFLite output | `boundary_guard.py` (C++17 ABI & sentinels) + round-trip / schema tests | 7 |
+| **FFI & Native Library Bridge** | C-ABI signature mismatch, missing shared library, or unhandled error code | Fail-closed `MissingArtifactError` / error-code tests + `boundary_guard.py` | 4 |
+| **CLI, Diagnostics & Wrappers** | Wrong CLI default, mislabeled plot/table output, or broken packaging | Unit tests, CLI regression tests, and PR review | 118 |
 
 ## Generated & Byte-Checked Files (Not Hand-Edited Glue)
 
@@ -41,12 +41,14 @@
 ### Cache, I/O & Serialization
 - `bin/rabbit_text2hdf5.py`
 - `rabbit/io_tools.py`
+- `rabbit/mappings/ratio.py`
 - `rabbit/tensorwriter.py`
 - `rabbit_jax/io_and_aux.py`
 - `tools/hepqual/behavior_card.py`
 - `tools/verikon/behavior_card.py`
 
 ### FFI & Native Library Bridge
+- `rabbit/mappings/angular_coefficients.py`
 - `tools/hepqual/ffi_gen.py`
 - `tools/verikon/ffi_gen.py`
 - `verus/src/lib.rs`
@@ -70,12 +72,17 @@
 - `rabbit/debugdata.py`
 - `rabbit/inputdata.py`
 - `rabbit/mappings/__init__.py`
+- `rabbit/mappings/helpers.py`
 - `rabbit/mappings/mapping.py`
+- `rabbit/mappings/project.py`
 - `rabbit/param_models/__init__.py`
 - `rabbit/param_models/helpers.py`
 - `rabbit/parsing.py`
 - `rabbit/regularization/__init__.py`
+- `rabbit/regularization/helpers.py`
+- `rabbit/regularization/lcurve.py`
 - `rabbit/regularization/regularizer.py`
+- `rabbit/regularization/svd.py`
 - `rabbit/snapshot.py`
 - `rabbit_jax/__init__.py`
 - `rabbit_jax/bbstat.py`
@@ -85,6 +92,7 @@
 - `rabbit_jax/gpu_trust_exact.py`
 - `rabbit_jax/hybrid_logk.py`
 - `rabbit_jax/mcstat.py`
+- `rabbit_jax/observables.py`
 - `tools/hepqual/__init__.py`
 - `tools/hepqual/__main__.py`
 - `tools/hepqual/ad_fuzz.py`

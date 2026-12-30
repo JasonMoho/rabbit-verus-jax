@@ -23,7 +23,7 @@
 | Verus proof lemmas & functional contracts | **PROVED (Verus)** | 67 `proof fn` lemma(s), 34 `spec fn`(s), 255 exec fn(s) with `ensures` |
 | Formal real & algebraic theorems (Lean 4) | **SCANNED (not built)** | 168 Lean 4 theorem declarations scanned across 3 files (not built; 0 `sorry`, 0 `admit`, 0 custom `axiom`) |
 | Floating-point math, derivatives & GPU codegen | **TESTED (parity / `verikon`)** | FP64 reference parity, multi-scale Taylor `R1`/`R2`, XLA memory & work budgets |
-| Runtime glue, I/O & wrappers outside proof | **TESTED / REVIEWED** | [Risk-boundary guide (`TRUST.md`)](TRUST.md) (9 core + 120 wrapper files) |
+| Runtime glue, I/O & wrappers outside proof | **TESTED / REVIEWED** | [Risk-boundary guide (`TRUST.md`)](TRUST.md) (10 core + 127 wrapper files) |
 
 ## Verus-Emitted Model Families (163 formulas)
 

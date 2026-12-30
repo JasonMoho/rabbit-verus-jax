@@ -7,14 +7,99 @@ self-consistent pure-`h5py` fallback reader/writer when running in minimal Pytho
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
+import json
+import logging
 import re
+import subprocess
+import sys
 from pathlib import Path
 from typing import Any, Mapping, Optional, Sequence
 
 import h5py
 import numpy as np
 
+logger = logging.getLogger(__name__)
+
 CONTOUR_SCAN = "contour_scan"
+
+
+def _get_git_hash(repo_root: Optional[Path] = None) -> str:
+    root = Path(__file__).resolve().parents[1] if repo_root is None else Path(repo_root)
+    try:
+        res = subprocess.run(
+            ["git", "-C", str(root), "rev-parse", "HEAD"],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=2.0,
+        )
+        if res.returncode == 0:
+            val = res.stdout.strip()
+            if val:
+                return val
+    except Exception:
+        pass
+    return "unknown"
+
+
+def _get_package_version() -> str:
+    try:
+        from importlib.metadata import version as _pkg_version
+
+        return str(_pkg_version("rabbit-verus-jax"))
+    except Exception:
+        return "0.1.0"
+
+
+def _sanitize_meta_value(val: Any) -> Any:
+    if val is None or isinstance(val, (str, bool, int, float)):
+        return val
+    if isinstance(val, (np.bool_,)):
+        return bool(val)
+    if isinstance(val, (np.integer,)):
+        return int(val)
+    if isinstance(val, (np.floating,)):
+        return float(val)
+    if isinstance(val, bytes):
+        return val.decode("utf-8", errors="replace")
+    if isinstance(val, Path):
+        return str(val)
+    if isinstance(val, Mapping):
+        return {str(k): _sanitize_meta_value(v) for k, v in val.items()}
+    if isinstance(val, (list, tuple, np.ndarray)):
+        return [_sanitize_meta_value(x) for x in list(val)]
+    return str(val)
+
+
+def make_meta_info_dict(
+    args: Optional[Any] = None,
+    *,
+    argv: Optional[Sequence[str]] = None,
+    repo_root: Optional[Path] = None,
+) -> dict[str, Any]:
+    """Build upstream-compatible `meta_info` dictionary (command, timestamp, git hash/version, args)."""
+    base: dict[str, Any] = {}
+    try:
+        from wums import output_tools  # type: ignore[import-not-found]
+
+        if args is not None and hasattr(output_tools, "make_meta_info_dict"):
+            wums_meta = output_tools.make_meta_info_dict(args=args)
+            if isinstance(wums_meta, Mapping):
+                base.update(dict(wums_meta))
+    except Exception:
+        pass
+
+    cmd_tokens = sys.argv if argv is None else [sys.argv[0], *[str(x) for x in argv]]
+    base.setdefault("time", datetime.now(timezone.utc).isoformat())
+    base.setdefault("command", " ".join(str(x) for x in cmd_tokens))
+    base.setdefault("git_hash", _get_git_hash(repo_root))
+    base.setdefault("version", _get_package_version())
+    base.setdefault("engine", "rabbit_verus_jax")
+    if args is not None and "args" not in base:
+        raw_args = vars(args) if hasattr(args, "__dict__") else (dict(args) if isinstance(args, Mapping) else {})
+        base["args"] = {str(k): _sanitize_meta_value(v) for k, v in raw_args.items()}
+    return base
 
 
 class _SimpleHistView:
@@ -326,6 +411,131 @@ def get_postfit_hist_cov(
     return h_data, cov, found
 
 
+def _is_hist_spec(obj: Any) -> bool:
+    return isinstance(obj, Mapping) and bool(obj.get("__hist_spec__", False))
+
+
+def _to_hist_axis(ax: Any) -> Any:
+    """Convert a `SimpleAxis` or axis descriptor dict to a real `hist.axis.*` object."""
+    import hist  # type: ignore[import-not-found]
+
+    if isinstance(ax, Mapping):
+        kind = str(ax.get("kind", "str"))
+        name = str(ax.get("name", ""))
+        if kind == "str":
+            return hist.axis.StrCategory([str(x) for x in ax["labels"]], name=name)
+        if kind == "int":
+            return hist.axis.Integer(
+                int(ax["start"]),
+                int(ax["stop"]),
+                name=name,
+                underflow=bool(ax.get("underflow", False)),
+                overflow=bool(ax.get("overflow", False)),
+            )
+        if kind == "regular":
+            return hist.axis.Regular(
+                int(ax["bins"]),
+                float(ax["start"]),
+                float(ax["stop"]),
+                name=name,
+                underflow=bool(ax.get("underflow", False)),
+                overflow=bool(ax.get("overflow", False)),
+            )
+        return hist.axis.Variable(
+            np.asarray(ax["edges"], dtype=np.float64),
+            name=name,
+            underflow=bool(ax.get("underflow", False)),
+            overflow=bool(ax.get("overflow", False)),
+        )
+
+    # Already a real hist/boost_histogram axis?
+    if not hasattr(ax, "categories") and hasattr(ax, "traits") and type(ax).__module__.startswith(("hist", "boost_histogram")):
+        return ax
+
+    name = str(getattr(ax, "name", ""))
+    cats = getattr(ax, "categories", None)
+    if cats is not None:
+        return hist.axis.StrCategory([str(x) for x in cats], name=name)
+    edges = np.asarray(ax.edges, dtype=np.float64)
+    traits = getattr(ax, "traits", None)
+    uf = bool(getattr(traits, "underflow", False)) if traits is not None else False
+    of = bool(getattr(traits, "overflow", False)) if traits is not None else False
+    return hist.axis.Variable(edges, name=name, underflow=uf, overflow=of)
+
+
+def _axis_labels_and_edges(ax: Any) -> tuple[str, list[str], Optional[np.ndarray]]:
+    """Return `(name, string_labels, optional_edges)` for fallback pure-h5py serialization."""
+    if isinstance(ax, Mapping):
+        name = str(ax.get("name", ""))
+        kind = str(ax.get("kind", "str"))
+        if kind == "str":
+            return name, [str(x) for x in ax["labels"]], None
+        if kind == "int":
+            start, stop = int(ax["start"]), int(ax["stop"])
+            edges = np.arange(start, stop + 1, dtype=np.float64)
+            return name, [str(i) for i in range(start, stop)], edges
+        if kind == "regular":
+            edges = np.linspace(float(ax["start"]), float(ax["stop"]), int(ax["bins"]) + 1, dtype=np.float64)
+            return name, [str(i) for i in range(int(ax["bins"]))], edges
+        edges = np.asarray(ax["edges"], dtype=np.float64)
+        return name, [str(i) for i in range(max(0, edges.size - 1))], edges
+
+    name = str(getattr(ax, "name", ""))
+    cats = getattr(ax, "categories", None)
+    if cats is not None:
+        return name, [str(x) for x in cats], None
+    if hasattr(ax, "edges"):
+        edges = np.asarray(ax.edges, dtype=np.float64)
+        return name, [str(i) for i in range(max(0, edges.size - 1))], edges
+    # Fallback for hist.axis.StrCategory when hist is installed
+    try:
+        lbls = [str(x) for x in ax]
+        return name, lbls, None
+    except Exception:
+        size = int(getattr(ax, "size", 0))
+        return name, [str(i) for i in range(size)], None
+
+
+def _build_wums_hist_proxy(spec: Mapping[str, Any]) -> Any:
+    import hist  # type: ignore[import-not-found]
+    from wums import ioutils  # type: ignore[import-not-found]
+
+    axes = [_to_hist_axis(a) for a in spec["axes"]]
+    vals = np.asarray(spec["values"], dtype=np.float64)
+    variances = None if spec.get("variances") is None else np.asarray(spec["variances"], dtype=np.float64)
+    flow = bool(spec.get("flow", False))
+    storage_type = hist.storage.Weight() if variances is not None else hist.storage.Double()
+    h = hist.Hist(*axes, storage=storage_type, name=str(spec["name"]), label=spec.get("label"))
+
+    if flow:
+        shape = [len(a) if isinstance(a, hist.axis.StrCategory) else a.extent for a in h.axes]
+        vals_r = vals.reshape(shape)
+        var_r = None if variances is None else variances.reshape(shape)
+        for i, a in enumerate(h.axes):
+            if isinstance(a, hist.axis.StrCategory):
+                pad_shape = list(vals_r.shape)
+                pad_shape[i] = 1
+                vals_r = np.concatenate([vals_r, np.ones(pad_shape, dtype=vals_r.dtype)], axis=i)
+                if var_r is not None:
+                    var_r = np.concatenate([var_r, np.ones(pad_shape, dtype=var_r.dtype)], axis=i)
+        h.values(flow=True)[...] = vals_r
+        if var_r is not None:
+            h.variances(flow=True)[...] = var_r
+    else:
+        h.values()[...] = vals.reshape(h.shape)
+        if variances is not None:
+            h.variances()[...] = variances.reshape(h.shape)
+    return ioutils.H5PickleProxy(h)
+
+
+def _convert_tree_for_wums(obj: Any) -> Any:
+    if _is_hist_spec(obj):
+        return _build_wums_hist_proxy(obj)
+    if isinstance(obj, Mapping):
+        return {str(k): _convert_tree_for_wums(v) for k, v in obj.items()}
+    return obj
+
+
 def write_fitresults_hdf5(
     out_path: str | Path,
     results_by_key: Mapping[str, Mapping[str, Any]],
@@ -344,6 +554,10 @@ def write_fitresults_hdf5(
         has_wums_hist = False
 
     out_meta = dict(meta)
+    if "meta_info" not in out_meta or not isinstance(out_meta["meta_info"], Mapping):
+        out_meta["meta_info"] = make_meta_info_dict()
+    if "meta_info_input" not in out_meta or out_meta["meta_info_input"] is None:
+        out_meta["meta_info_input"] = {}
     for k in ("pois", "signals", "nois", "procs", "systs", "systgroups"):
         if k in out_meta:
             out_meta[k] = np.asarray(out_meta[k], dtype=str)
@@ -394,6 +608,12 @@ def write_fitresults_hdf5(
                     ("impacts_grouped", "impact_group_labels", "impacts_grouped"),
                     ("global_impacts", "global_impact_labels", "global_impacts"),
                     ("global_impacts_grouped", "global_impact_group_labels", "global_impacts_grouped"),
+                    ("gaussian_global_impacts", "gaussian_global_impact_labels", "gaussian_global_impacts"),
+                    (
+                        "gaussian_global_impacts_grouped",
+                        "gaussian_global_impact_group_labels",
+                        "gaussian_global_impacts_grouped",
+                    ),
                 ):
                     if r.get(mat_key) is not None and len(target_names) > 0:
                         mat = np.asarray(r[mat_key], dtype=np.float64)
@@ -407,6 +627,13 @@ def write_fitresults_hdf5(
                             )
                             h_m.values()[...] = mat
                             res_obj[hname] = ioutils.H5PickleProxy(h_m)
+
+                if r.get("mappings"):
+                    res_obj["mappings"] = _convert_tree_for_wums(r["mappings"])
+
+                for hspec_key in ("step_tau", "step_lcurve", "best_tau", "best_lcurve"):
+                    if r.get(hspec_key) is not None:
+                        res_obj[hspec_key] = _convert_tree_for_wums(r[hspec_key])
 
                 for extra in (
                     "chi2",
@@ -425,40 +652,81 @@ def write_fitresults_hdf5(
             ioutils.pickle_dump_h5py("meta", out_meta, hf)
         return {"format": "wums_hist", "path": str(path)}
 
+    logger.warning(
+        "Package 'wums' (and/or 'hist') is not installed; writing pure-h5py fallback "
+        "format to %s. Upstream rabbit plotting scripts (e.g. rabbit_plot_*.py) "
+        "require wums-formatted HDF5 output; install 'wums' and 'hist' for full "
+        "upstream plotting compatibility.",
+        path,
+    )
+
     vlen_str = h5py.special_dtype(vlen=str)
 
+    def _write_hist_spec_group(parent: h5py.Group, name: str, spec: Mapping[str, Any]) -> None:
+        gh = parent.create_group(str(name))
+        axis_names: list[str] = []
+        for idx_a, ax in enumerate(spec["axes"]):
+            aname, lbls, edges = _axis_labels_and_edges(ax)
+            if not aname:
+                aname = f"axis_{idx_a}"
+            axis_names.append(aname)
+            gh.create_dataset(
+                f"axes_{aname}",
+                data=np.array(lbls, dtype=object),
+                dtype=vlen_str,
+            )
+            if edges is not None:
+                gh.create_dataset(f"edges_{aname}", data=np.asarray(edges, dtype=np.float64))
+        gh.attrs["axis_names"] = axis_names
+        if spec.get("label") is not None:
+            gh.attrs["label"] = str(spec["label"])
+        gh.create_dataset("values", data=np.asarray(spec["values"], dtype=np.float64))
+        if spec.get("variances") is not None:
+            gh.create_dataset("variances", data=np.asarray(spec["variances"], dtype=np.float64))
+
     def _write_dict_group(parent: h5py.Group, name: str, data: Mapping[str, Any]) -> None:
+        if _is_hist_spec(data):
+            _write_hist_spec_group(parent, name, data)
+            return
         sub = parent.create_group(str(name))
         for k, v in data.items():
             if v is None:
                 continue
-            if isinstance(v, Mapping):
-                _write_dict_group(sub, str(k), v)
+            key_s = str(k)
+            if _is_hist_spec(v):
+                _write_hist_spec_group(sub, key_s, v)
+            elif isinstance(v, Mapping):
+                _write_dict_group(sub, key_s, v)
             elif isinstance(v, (bool, np.bool_)):
-                sub.attrs[str(k)] = bool(v)
+                sub.attrs[key_s] = bool(v)
             elif isinstance(v, (int, np.integer)):
-                sub.attrs[str(k)] = int(v)
+                sub.attrs[key_s] = int(v)
             elif isinstance(v, (float, np.floating)):
-                sub.attrs[str(k)] = float(v)
+                sub.attrs[key_s] = float(v)
             elif isinstance(v, bytes):
-                sub.attrs[str(k)] = v.decode("utf-8")
+                sub.attrs[key_s] = v.decode("utf-8", errors="replace")
             elif isinstance(v, str):
-                sub.attrs[str(k)] = v
+                sub.attrs[key_s] = v
             elif isinstance(v, (list, tuple, np.ndarray)):
-                arr = np.asarray(v)
+                try:
+                    arr = np.asarray(v)
+                except ValueError:
+                    sub.attrs[key_s] = json.dumps(_sanitize_meta_value(v))
+                    continue
                 if arr.dtype.kind in ("U", "S", "O"):
+                    flat_strs = [
+                        x.decode("utf-8", errors="replace") if isinstance(x, bytes) else str(x)
+                        for x in arr.ravel()
+                    ]
                     sub.create_dataset(
-                        str(k),
-                        data=np.array(
-                            [x.decode("utf-8") if isinstance(x, bytes) else str(x) for x in arr.ravel()],
-                            dtype=object,
-                        ),
+                        key_s,
+                        data=np.array(flat_strs, dtype=object),
                         dtype=vlen_str,
                     )
                 else:
-                    sub.create_dataset(str(k), data=arr)
+                    sub.create_dataset(key_s, data=arr)
             else:
-                sub.attrs[str(k)] = str(v)
+                sub.attrs[key_s] = str(v)
 
     with h5py.File(str(path), "w") as hf:
         hf.attrs["engine"] = str(out_meta.get("engine", "rabbit_jax"))
@@ -496,6 +764,12 @@ def write_fitresults_hdf5(
                 ("impacts_grouped", "impact_group_labels", "impacts_grouped"),
                 ("global_impacts", "global_impact_labels", "global_impacts"),
                 ("global_impacts_grouped", "global_impact_group_labels", "global_impacts_grouped"),
+                ("gaussian_global_impacts", "gaussian_global_impact_labels", "gaussian_global_impacts"),
+                (
+                    "gaussian_global_impacts_grouped",
+                    "gaussian_global_impact_group_labels",
+                    "gaussian_global_impacts_grouped",
+                ),
             ):
                 if r.get(mat_key) is not None and len(target_names) > 0:
                     mat = np.asarray(r[mat_key], dtype=np.float64)
@@ -506,6 +780,13 @@ def write_fitresults_hdf5(
                         gm.create_dataset("axes_parms", data=np.array(target_names, dtype=object), dtype=vlen_str)
                         gm.create_dataset("axes_impacts", data=np.array(lbls, dtype=object), dtype=vlen_str)
                         gm.create_dataset("values", data=mat)
+
+            if r.get("mappings"):
+                _write_dict_group(g, "mappings", r["mappings"])
+
+            for hspec_key in ("step_tau", "step_lcurve", "best_tau", "best_lcurve"):
+                if r.get(hspec_key) is not None:
+                    _write_hist_spec_group(g, hspec_key, r[hspec_key])
 
             if r.get("chi2") is not None:
                 g.attrs["chi2"] = float(r["chi2"])
@@ -530,16 +811,32 @@ def write_fitresults_hdf5(
 
         gm = hf.create_group("meta")
         for k, v in out_meta.items():
-            if isinstance(v, (str, int, float, bool, np.number, np.bool_)):
-                gm.attrs[str(k)] = v
+            if v is None:
+                continue
+            key_s = str(k)
+            if isinstance(v, Mapping):
+                _write_dict_group(gm, key_s, v)
+            elif isinstance(v, (bool, np.bool_)):
+                gm.attrs[key_s] = bool(v)
+            elif isinstance(v, (str, int, float, np.number)):
+                gm.attrs[key_s] = v
             elif isinstance(v, (list, tuple, np.ndarray)):
-                arr = np.asarray(v)
+                try:
+                    arr = np.asarray(v)
+                except ValueError:
+                    gm.attrs[key_s] = json.dumps(_sanitize_meta_value(v))
+                    continue
                 if arr.dtype.kind in ("U", "S", "O"):
                     gm.create_dataset(
-                        str(k),
-                        data=np.array([x.decode("utf-8") if isinstance(x, bytes) else str(x) for x in arr.ravel()], dtype=object),
+                        key_s,
+                        data=np.array(
+                            [x.decode("utf-8", errors="replace") if isinstance(x, bytes) else str(x) for x in arr.ravel()],
+                            dtype=object,
+                        ),
                         dtype=vlen_str,
                     )
                 else:
-                    gm.create_dataset(str(k), data=arr)
+                    gm.create_dataset(key_s, data=arr)
+            else:
+                gm.attrs[key_s] = str(v)
     return {"format": "h5py_fallback", "path": str(path)}
